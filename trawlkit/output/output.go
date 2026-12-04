@@ -61,6 +61,9 @@ func ErrorDescriptionFor(err error) ErrorDescription {
 	} else {
 		description.Message = err.Error()
 		switch {
+		case errors.Is(err, context.Canceled):
+			description.Code = "cancelled"
+			description.Message = "command cancelled"
 		case errors.Is(err, context.DeadlineExceeded):
 			description.Code = "deadline_exceeded"
 			description.Message = "command timed out"

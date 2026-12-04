@@ -1,6 +1,7 @@
 package log
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -221,6 +222,21 @@ func TestLogContract(t *testing.T) {
 					t.Fatalf("after success: got=%v err=%v, want zero", got, err)
 				}
 
+				cancelledAfterOK := newTestRunAt(t, stateRoot, "run-cancel-ok", base.Add(30*time.Minute))
+				if err := cancelledAfterOK.Finish(context.Canceled); err != nil {
+					t.Fatal(err)
+				}
+				if _, hasErr, err := reader.MostRecentError("run-cancel-ok"); err != nil || hasErr {
+					t.Fatalf("cancelled run recorded an error line: hasErr=%v err=%v", hasErr, err)
+				}
+				if summary, ok, err := reader.LastRun("run-cancel-ok"); err != nil || !ok || summary.Outcome != "cancelled" {
+					t.Fatalf("cancelled summary: ok=%v summary=%+v err=%v, want outcome=cancelled", ok, summary, err)
+				}
+				got, err = reader.FirstConsecutiveArchiveUpdateFailureTime()
+				if err != nil || !got.IsZero() {
+					t.Fatalf("after cancelled run: got=%v err=%v, want zero", got, err)
+				}
+
 				firstFailAt := base.Add(time.Hour)
 				fail1 := newTestRunAt(t, stateRoot, "run-f1", firstFailAt)
 				if err := fail1.Finish(errors.New("sync failed")); err != nil {
@@ -228,6 +244,10 @@ func TestLogContract(t *testing.T) {
 				}
 				rejected := newTestRunAt(t, stateRoot, "run-rej", base.Add(90*time.Minute))
 				if err := rejected.FinishRejected(); err != nil {
+					t.Fatal(err)
+				}
+				cancelledDuringStreak := newTestRunAt(t, stateRoot, "run-cancel-fail", base.Add(105*time.Minute))
+				if err := cancelledDuringStreak.Finish(fmt.Errorf("wrapped cancel: %w", context.Canceled)); err != nil {
 					t.Fatal(err)
 				}
 				// Pad beyond one reverse-scan chunk so multi-chunk stitching is exercised.

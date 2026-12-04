@@ -599,15 +599,15 @@ func (e TrawlerExecutor) ReconcilePeople(
 }
 
 func (e TrawlerExecutor) Update(ctx context.Context, trawler Trawler, args []string) (*update.TrawlerArchiveUpdateReport, error) {
-	if external, ok := trawler.(ExternalPluginExecutor); ok {
-		return external.ExecuteExternalPluginUpdate(ctx, e.opts, args)
-	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	r := e.runner()
 	ctx, stop := r.opts.signalContext(ctx)
 	defer stop()
+	if external, ok := trawler.(ExternalPluginExecutor); ok {
+		return external.ExecuteExternalPluginUpdate(ctx, e.opts, args)
+	}
 	argv := append([]string{"update"}, args...)
 	result := r.dispatch(ctx, trawler, argv, e.globals(), false)
 	if result.err != nil {

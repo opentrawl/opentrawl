@@ -353,6 +353,8 @@ func finishOutcome(line Line) string {
 		return "error"
 	case "rejected":
 		return "rejected"
+	case "cancelled", "canceled":
+		return "cancelled"
 	}
 	if line.Level == LevelError {
 		return "error"

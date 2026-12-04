@@ -124,7 +124,7 @@ public enum TrawlerRestingCopy {
     if trawlerStatus.sourceAppSyncLiveness == .sourceAppNotRunning {
       return "App closed"
     }
-    if let failedSince = trawlerStatus.firstConsecutiveArchiveUpdateFailureTime {
+    if let failedSince = trawlerStatus.ongoingArchiveUpdateFailureTimeReplacingWorkingStatus {
       let formattedSince = failedSince.formatted(date: .abbreviated, time: .shortened)
       return "Updates failing since \(formattedSince)"
     }
@@ -165,7 +165,7 @@ public enum TrawlerRestingCopy {
       || trawlerStatus.sourceAppSyncLiveness == .sourceAppNotRunning
       || trawlerStatus.archiveLiveSyncCredentialStatus == .requiresSignedApp
       || trawlerStatus.archiveLiveSyncCredentialStatus == .notConnected
-      || trawlerStatus.firstConsecutiveArchiveUpdateFailureTime != nil
+      || trawlerStatus.ongoingArchiveUpdateFailureTimeReplacingWorkingStatus != nil
   }
 
   private static func firstByTrawler<Value>(

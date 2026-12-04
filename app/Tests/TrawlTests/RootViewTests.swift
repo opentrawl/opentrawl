@@ -712,6 +712,168 @@ struct RootViewTests {
     )
   }
 
+  @Test func ongoingUpdateFailureOnlyReplacesWorkingArchiveStatus() {
+    let failedSince = Date(timeIntervalSince1970: 1_795_530_431)
+    func manifest(
+      id: String,
+      displayName: String,
+      bundleIdentifier: String = ""
+    ) -> RegisteredTrawlerManifest {
+      RegisteredTrawlerManifest(
+        registeredTrawler: RegisteredTrawlerIdentity(registeredTrawlerIdentity: id),
+        registeredTrawlerCommandName: id,
+        registeredTrawlerDisplayName: displayName,
+        trawlerBranding: TrawlerBranding(
+          symbolName: "tray",
+          accentColor: "#111111",
+          iconNameInMacAppAssetCatalog: "",
+          bundleIdentifier: bundleIdentifier,
+          artworkBundleIdentifier: bundleIdentifier
+        ),
+        registeredTrawlerAliases: [],
+        registeredTrawlerPrivacyBoundary: TrawlerPrivacyBoundary(
+          archiveContentReadByTrawler: "",
+          archiveContentThatLeavesMachine: "",
+          networkRequestsMadeByTrawler: ""
+        ),
+        registeredTrawlerCommandDeclarations: [],
+        sourceFreshnessDependency: .none
+      )
+    }
+
+    let unconnectedGmailStatus = TrawlerStatus(
+      registeredTrawlerManifest: manifest(id: "gmail", displayName: "Gmail"),
+      archiveContentCountsAfterLastSuccessfullyCompletedUpdate: [],
+      lastSuccessfullyCompletedArchiveUpdateTime: nil,
+      newestArchivedRecordTime: nil,
+      trawlerArchiveCanAnswerCurrentCommands: false,
+      sourceAppSyncLiveness: .notApplicable,
+      archiveLiveSyncCredentialStatus: .notApplicable,
+      firstConsecutiveArchiveUpdateFailureTime: failedSince
+    )
+    let unconnectedGmailTrawler = TrawlerRestingCopy.trawlers(
+      from: [unconnectedGmailStatus],
+      failures: [],
+      trawlersSkippedFromOperation: []
+    )[0]
+
+    #expect(TrawlerRestingCopy.detail(for: unconnectedGmailStatus) == nil)
+    let localUnconnected = AppOperabilityState.resolve(
+      trawler: unconnectedGmailTrawler,
+      status: unconnectedGmailStatus,
+      updateProgress: nil,
+      operationFailure: nil,
+      isRemoteArchive: false,
+      isInstalledOnThisMac: true,
+      fullDiskAccessChoice: .included
+    )
+    #expect(localUnconnected.statusLine == "No items yet")
+    #expect(!localUnconnected.needsAttention)
+    #expect(localUnconnected.action == nil)
+
+    let remoteUnconnected = AppOperabilityState.resolve(
+      trawler: unconnectedGmailTrawler,
+      status: unconnectedGmailStatus,
+      updateProgress: nil,
+      operationFailure: nil,
+      isRemoteArchive: true,
+      isInstalledOnThisMac: true,
+      fullDiskAccessChoice: .included
+    )
+    #expect(remoteUnconnected.statusLine == "No items yet")
+    #expect(!remoteUnconnected.needsAttention)
+
+    let workingFailingStatus = TrawlerStatus(
+      registeredTrawlerManifest: manifest(id: "twitter", displayName: "Twitter"),
+      archiveContentCountsAfterLastSuccessfullyCompletedUpdate: [
+        ArchiveContentCountAfterLastSuccessfullyCompletedUpdate(
+          archiveContentKindName: "authored",
+          archiveContentKindDisplayName: "authored",
+          archiveContentCount: 42
+        )
+      ],
+      lastSuccessfullyCompletedArchiveUpdateTime: failedSince.addingTimeInterval(-3600),
+      newestArchivedRecordTime: failedSince.addingTimeInterval(-3600),
+      trawlerArchiveCanAnswerCurrentCommands: true,
+      sourceAppSyncLiveness: .notApplicable,
+      archiveLiveSyncCredentialStatus: .available,
+      firstConsecutiveArchiveUpdateFailureTime: failedSince
+    )
+    let workingFailingTrawler = TrawlerRestingCopy.trawlers(
+      from: [workingFailingStatus],
+      failures: [],
+      trawlersSkippedFromOperation: []
+    )[0]
+
+    #expect(
+      TrawlerRestingCopy.detail(for: workingFailingStatus)?.hasPrefix("Updates failing since ")
+        == true
+    )
+    let localFailing = AppOperabilityState.resolve(
+      trawler: workingFailingTrawler,
+      status: workingFailingStatus,
+      updateProgress: nil,
+      operationFailure: nil,
+      isRemoteArchive: false,
+      isInstalledOnThisMac: true,
+      fullDiskAccessChoice: .included
+    )
+    #expect(localFailing.statusLine.hasPrefix("Updates failing since "))
+    #expect(localFailing.needsAttention)
+    #expect(localFailing.action == AppAttentionAction.retryUpdate)
+
+    let remoteFailing = AppOperabilityState.resolve(
+      trawler: workingFailingTrawler,
+      status: workingFailingStatus,
+      updateProgress: nil,
+      operationFailure: nil,
+      isRemoteArchive: true,
+      isInstalledOnThisMac: true,
+      fullDiskAccessChoice: .included
+    )
+    #expect(remoteFailing.statusLine.hasPrefix("Updates failing since "))
+    #expect(remoteFailing.needsAttention)
+    #expect(remoteFailing.action == nil)
+
+    let closedAppStatus = TrawlerStatus(
+      registeredTrawlerManifest: manifest(
+        id: "whatsapp",
+        displayName: "WhatsApp",
+        bundleIdentifier: "net.whatsapp.WhatsApp"
+      ),
+      archiveContentCountsAfterLastSuccessfullyCompletedUpdate: [
+        ArchiveContentCountAfterLastSuccessfullyCompletedUpdate(
+          archiveContentKindName: "messages",
+          archiveContentKindDisplayName: "messages",
+          archiveContentCount: 10
+        )
+      ],
+      lastSuccessfullyCompletedArchiveUpdateTime: failedSince.addingTimeInterval(-3600),
+      newestArchivedRecordTime: failedSince.addingTimeInterval(-3600),
+      trawlerArchiveCanAnswerCurrentCommands: true,
+      sourceAppSyncLiveness: .sourceAppNotRunning,
+      archiveLiveSyncCredentialStatus: .notApplicable,
+      firstConsecutiveArchiveUpdateFailureTime: failedSince
+    )
+    let closedAppTrawler = TrawlerRestingCopy.trawlers(
+      from: [closedAppStatus],
+      failures: [],
+      trawlersSkippedFromOperation: []
+    )[0]
+    #expect(TrawlerRestingCopy.detail(for: closedAppStatus) == "App closed")
+    let remoteClosed = AppOperabilityState.resolve(
+      trawler: closedAppTrawler,
+      status: closedAppStatus,
+      updateProgress: nil,
+      operationFailure: nil,
+      isRemoteArchive: true,
+      isInstalledOnThisMac: true,
+      fullDiskAccessChoice: .included
+    )
+    #expect(remoteClosed.statusLine == "10 items")
+    #expect(!remoteClosed.needsAttention)
+  }
+
 }
 
 @MainActor

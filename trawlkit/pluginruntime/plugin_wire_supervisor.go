@@ -245,7 +245,11 @@ func supervisePluginStream(
 		case decodeErr := <-decodeErrs:
 			waitErr := waitForPluginProcessExit(ctx, cmd, waitDone, watchdogWindow)
 			stderrText := stderrCapture.String()
-			return finalizePluginInvocationOutcome(terminalResult, stagedBatches, sideEffectErrors, decodeErr, waitErr, stderrText)
+			outcome, err := finalizePluginInvocationOutcome(terminalResult, stagedBatches, sideEffectErrors, decodeErr, waitErr, stderrText)
+			if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+				return pluginInvocationOutcome{StderrExcerpt: stderrText}, ctx.Err()
+			}
+			return outcome, err
 		}
 	}
 }

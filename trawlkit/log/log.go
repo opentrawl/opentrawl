@@ -2,6 +2,7 @@
 package log
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -228,6 +229,9 @@ func (r *Run) Finish(err error) error {
 
 	if err == nil {
 		return r.write(LevelInfo, "finish", "outcome=success", VisibilityInternal)
+	}
+	if errors.Is(err, context.Canceled) {
+		return r.write(LevelInfo, "finish", "outcome=cancelled", VisibilityInternal)
 	}
 	if logErr := r.Error("run_failed", err); logErr != nil {
 		return logErr

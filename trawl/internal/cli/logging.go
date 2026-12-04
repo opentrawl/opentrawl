@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	goruntime "runtime"
 	"strconv"
@@ -70,9 +71,12 @@ func (r *Runtime) logTrawlerDone(trawler InstalledTrawler, commandName string, s
 		elapsedField(started, r.now()),
 	}
 	if err != nil {
-		if isTimeoutError(err) {
+		switch {
+		case isTimeoutError(err):
 			out = append(out, "outcome=timeout")
-		} else {
+		case errors.Is(err, context.Canceled):
+			out = append(out, "outcome=cancelled")
+		default:
 			out = append(out, "outcome=error")
 		}
 		out = append(out, "error="+logQuote(cklog.InternalErrorLogMessage(err)))

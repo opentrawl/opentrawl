@@ -193,6 +193,22 @@ public struct TrawlerStatus: Sendable, Equatable, Identifiable {
     registeredTrawlerManifest.registeredTrawler
   }
 
+  /// Ongoing consecutive update failure timestamp only when the archive would
+  /// otherwise report as working, matching the CLI renderer's precedence.
+  public var ongoingArchiveUpdateFailureTimeReplacingWorkingStatus: Date? {
+    guard trawlerArchiveCanAnswerCurrentCommands else { return nil }
+    switch archiveLiveSyncCredentialStatus {
+    case .requiresSignedApp, .notConnected:
+      return nil
+    case .available, .notApplicable:
+      break
+    }
+    if sourceAppSyncLiveness == .sourceAppNotRunning {
+      return nil
+    }
+    return firstConsecutiveArchiveUpdateFailureTime
+  }
+
   public init(
     registeredTrawlerManifest: RegisteredTrawlerManifest,
     archiveContentCountsAfterLastSuccessfullyCompletedUpdate:

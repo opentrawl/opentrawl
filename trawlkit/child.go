@@ -98,6 +98,10 @@ func (e childRunError) ErrorDescription() output.ErrorDescription {
 	return e.description
 }
 
+func (e childRunError) Is(target error) bool {
+	return target == context.Canceled && strings.EqualFold(strings.TrimSpace(e.description.Code), "cancelled")
+}
+
 type childWireEnvError struct {
 	name    string
 	invalid bool
@@ -445,16 +449,25 @@ func waitForChild(ctx context.Context, cmd *exec.Cmd, stdout io.Reader, stderr f
 		case err := <-decodeErrs:
 			waitErr := waitForChildExit(ctx, cmd, done, watchdog, grace, newTimer)
 			if !errors.Is(err, io.EOF) {
+				if errors.Is(ctx.Err(), context.Canceled) {
+					return terminalFailure(terminal, ctx.Err()), nil
+				}
 				if waitErr != nil {
 					return executionResult{err: childExitError(waitErr, stderr())}, nil
 				}
 				return executionResult{err: fmt.Errorf("read child wire: %w", err)}, nil
 			}
 			if terminal == nil {
+				if errors.Is(ctx.Err(), context.Canceled) {
+					return terminalFailure(terminal, ctx.Err()), nil
+				}
 				if waitErr != nil {
 					return executionResult{err: childExitError(waitErr, stderr())}, nil
 				}
 				return executionResult{err: errors.New("child exited without a result frame")}, nil
+			}
+			if (terminal.errorDescription != nil || waitErr != nil) && errors.Is(ctx.Err(), context.Canceled) {
+				return terminalFailure(terminal, ctx.Err()), nil
 			}
 			return terminalResult(*terminal, waitErr, stderr()), stagedIndexBatches
 		}

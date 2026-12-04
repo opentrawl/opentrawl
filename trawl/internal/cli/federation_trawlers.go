@@ -45,7 +45,8 @@ func (r *Runtime) federationStatusTrawlers(installedTrawlers []InstalledTrawler)
 				if archiveStatus.GetSourceAppSyncLiveness() == status.SourceAppSyncLiveness_SOURCE_APP_SYNC_LIVENESS_UNSPECIFIED {
 					archiveStatus.SourceAppSyncLiveness = sourceAppSyncLivenessForManifest(manifest)
 				}
-				if archiveStatus.GetFirstConsecutiveArchiveUpdateFailureTime() == nil {
+				if archiveStatus.GetFirstConsecutiveArchiveUpdateFailureTime() == nil &&
+					archiveStatusWouldOtherwiseReportWorking(archiveStatus) {
 					if failedSince, logErr := r.firstConsecutiveArchiveUpdateFailureTime(manifest); logErr == nil && !failedSince.IsZero() {
 						archiveStatus.FirstConsecutiveArchiveUpdateFailureTime = timestamppb.New(failedSince)
 					}
@@ -55,6 +56,21 @@ func (r *Runtime) federationStatusTrawlers(installedTrawlers []InstalledTrawler)
 		}})
 	}
 	return trawlers
+}
+
+func archiveStatusWouldOtherwiseReportWorking(archiveStatus *status.TrawlerArchiveStatus) bool {
+	if !archiveStatus.GetTrawlerArchiveCanAnswerCurrentCommands() {
+		return false
+	}
+	switch archiveStatus.GetArchiveLiveSyncCredentialStatus() {
+	case status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_REQUIRES_SIGNED_APP,
+		status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_NOT_CONNECTED:
+		return false
+	case status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_UNSPECIFIED,
+		status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_NOT_APPLICABLE,
+		status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_AVAILABLE:
+	}
+	return archiveStatus.GetSourceAppSyncLiveness() != status.SourceAppSyncLiveness_SOURCE_APP_SYNC_LIVENESS_SOURCE_APP_NOT_RUNNING
 }
 
 func (r *Runtime) firstConsecutiveArchiveUpdateFailureTime(manifest *federationcontract.RegisteredTrawlerManifest) (time.Time, error) {

@@ -120,7 +120,7 @@ public struct AppOperabilityState: Sendable, Equatable {
     }
 
     if isRemoteArchive {
-      if let failedSince = status?.firstConsecutiveArchiveUpdateFailureTime {
+      if let failedSince = status?.ongoingArchiveUpdateFailureTimeReplacingWorkingStatus {
         let formattedSince = failedSince.formatted(date: .abbreviated, time: .shortened)
         let line =
           count > 0
@@ -243,7 +243,7 @@ public struct AppOperabilityState: Sendable, Equatable {
       )
     }
 
-    if let status, let failedSince = status.firstConsecutiveArchiveUpdateFailureTime {
+    if let failedSince = status?.ongoingArchiveUpdateFailureTimeReplacingWorkingStatus {
       let formattedSince = failedSince.formatted(date: .abbreviated, time: .shortened)
       let line =
         count > 0

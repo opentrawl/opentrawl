@@ -86,6 +86,8 @@ func FailureForError(
 
 func failureCode(value string) federation.FailureCode {
 	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "cancelled", "canceled":
+		return federation.FailureCode_FAILURE_CODE_CANCELLED
 	case "deadline_exceeded", "timeout":
 		return federation.FailureCode_FAILURE_CODE_TIMEOUT
 	case "permission", "permission_denied":
