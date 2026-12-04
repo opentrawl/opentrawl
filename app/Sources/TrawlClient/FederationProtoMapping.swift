@@ -290,7 +290,10 @@ extension Trawl_Federation_FederatedTrawlerStatusOperation {
           .decodedArchiveLiveSyncCredentialStatus(),
         archiveWeeklyHistory:
           trawlerArchiveStatus.hasArchiveWeeklyHistory
-          ? trawlerArchiveStatus.archiveWeeklyHistory.decodedArchiveWeeklyHistory() : nil)
+          ? trawlerArchiveStatus.archiveWeeklyHistory.decodedArchiveWeeklyHistory() : nil,
+        firstConsecutiveArchiveUpdateFailureTime:
+          trawlerArchiveStatus.hasFirstConsecutiveArchiveUpdateFailureTime
+          ? trawlerArchiveStatus.firstConsecutiveArchiveUpdateFailureTime.date : nil)
     }
     return FederatedTrawlerStatusOperation(
       trawlerStatuses: trawlerStatuses,

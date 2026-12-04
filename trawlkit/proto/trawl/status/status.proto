@@ -53,6 +53,7 @@ message TrawlerArchiveStatus {
   ArchiveLiveSyncCredentialStatus archive_live_sync_credential_status = 6;
   ArchiveWeeklyHistory archive_weekly_history = 7;
   repeated ArchiveCoverageLimitation archive_coverage_limitations = 8;
+  google.protobuf.Timestamp first_consecutive_archive_update_failure_time = 9;
 }
 
 message TrawlerStatusResponse {

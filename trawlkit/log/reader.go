@@ -2,6 +2,7 @@ package log
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 )
+
+const reverseLogScanChunkBytes = 32 * 1024
 
 var linePattern = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) +(INFO|WARN|ERROR|DEBUG) +([^ ]+) +([^ ]+) +([a-z][a-z0-9_]*): (.*)$`)
 
@@ -113,6 +116,95 @@ func (r *Reader) RecentLines(runID string, limit int) ([]Line, error) {
 		return lines, nil
 	}
 	return append([]Line(nil), lines[len(lines)-limit:]...), nil
+}
+
+// FirstConsecutiveArchiveUpdateFailureTime returns the timestamp of the first
+// failed archive update in the current unbroken tail of completed update runs
+// retained in this log. It returns the zero time when the latest completed
+// update succeeded or no failed update is retained.
+func (r *Reader) FirstConsecutiveArchiveUpdateFailureTime() (time.Time, error) {
+	if r == nil {
+		return time.Time{}, nil
+	}
+	file, err := os.Open(r.logPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("open log reader: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+
+	info, err := file.Stat()
+	if err != nil {
+		return time.Time{}, fmt.Errorf("stat log reader: %w", err)
+	}
+	offset := info.Size()
+	if offset == 0 {
+		return time.Time{}, nil
+	}
+
+	var firstFailure time.Time
+	var carry []byte
+	chunk := make([]byte, reverseLogScanChunkBytes)
+	for offset > 0 {
+		readSize := min(int64(len(chunk)), offset)
+		offset -= readSize
+		n, readErr := file.ReadAt(chunk[:readSize], offset)
+		if readErr != nil {
+			return time.Time{}, fmt.Errorf("read log reader: %w", readErr)
+		}
+		block := make([]byte, n+len(carry))
+		copy(block, chunk[:n])
+		copy(block[n:], carry)
+
+		var linesRegion []byte
+		if offset > 0 {
+			firstNewline := bytes.IndexByte(block, '\n')
+			if firstNewline < 0 {
+				carry = block
+				continue
+			}
+			carry = append([]byte(nil), block[:firstNewline]...)
+			linesRegion = block[firstNewline+1:]
+		} else {
+			carry = nil
+			linesRegion = block
+		}
+
+		for len(linesRegion) > 0 {
+			newlineIdx := bytes.LastIndexByte(linesRegion, '\n')
+			var lineBytes []byte
+			if newlineIdx >= 0 {
+				lineBytes = linesRegion[newlineIdx+1:]
+				linesRegion = linesRegion[:newlineIdx]
+			} else {
+				lineBytes = linesRegion
+				linesRegion = nil
+			}
+			if len(lineBytes) == 0 {
+				continue
+			}
+			if lineBytes[len(lineBytes)-1] == '\r' {
+				lineBytes = lineBytes[:len(lineBytes)-1]
+			}
+			raw := string(lineBytes)
+			if !strings.Contains(raw, " update finish: ") {
+				continue
+			}
+			line, ok := ParseLine(raw)
+			if !ok || line.Command != "update" || line.Event != "finish" {
+				continue
+			}
+			switch finishOutcome(line) {
+			case "success":
+				return firstFailure, nil
+			case "error":
+				firstFailure = line.Timestamp
+			}
+		}
+	}
+	return firstFailure, nil
 }
 
 func (r *Reader) LastRun(runID string) (RunSummary, bool, error) {

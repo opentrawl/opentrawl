@@ -1,3 +1,4 @@
+import Foundation
 import TrawlClient
 
 public enum RestingTrawlerState: Sendable, Equatable {
@@ -123,6 +124,10 @@ public enum TrawlerRestingCopy {
     if trawlerStatus.sourceAppSyncLiveness == .sourceAppNotRunning {
       return "App closed"
     }
+    if let failedSince = trawlerStatus.firstConsecutiveArchiveUpdateFailureTime {
+      let formattedSince = failedSince.formatted(date: .abbreviated, time: .shortened)
+      return "Updates failing since \(formattedSince)"
+    }
     return primaryArchiveCountSummary(for: trawlerStatus)
   }
 
@@ -160,6 +165,7 @@ public enum TrawlerRestingCopy {
       || trawlerStatus.sourceAppSyncLiveness == .sourceAppNotRunning
       || trawlerStatus.archiveLiveSyncCredentialStatus == .requiresSignedApp
       || trawlerStatus.archiveLiveSyncCredentialStatus == .notConnected
+      || trawlerStatus.firstConsecutiveArchiveUpdateFailureTime != nil
   }
 
   private static func firstByTrawler<Value>(

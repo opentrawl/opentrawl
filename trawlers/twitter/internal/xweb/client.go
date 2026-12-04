@@ -568,7 +568,7 @@ func checkGraphQLErrors(body []byte, hasInstructions bool) error {
 		return nil
 	}
 	for _, e := range env.Errors {
-		if e.Extensions.Code == "GRAPHQL_VALIDATION_FAILED" || strings.Contains(e.Message, "Query: Unspecified") {
+		if e.Extensions.Code == "GRAPHQL_VALIDATION_FAILED" {
 			return errGraphQLValidationFailed
 		}
 	}
@@ -673,7 +673,7 @@ func searchFeatures() map[string]bool {
 		"post_ctas_fetch_enabled":                                                 true,
 		"responsive_web_grok_share_attachment_enabled":                            true,
 		"responsive_web_edit_tweet_api_enabled":                                   true,
-		"graphql_is_translatable_rweb_tweet_is_translatable_enabled":              true,
+		"graphql_is_translatable_rweb_tweet_is_translatable_enabled":              false,
 		"view_counts_everywhere_api_enabled":                                      true,
 		"longform_notetweets_consumption_enabled":                                 true,
 		"responsive_web_twitter_article_tweet_consumption_enabled":                true,

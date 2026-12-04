@@ -120,6 +120,14 @@ public struct AppOperabilityState: Sendable, Equatable {
     }
 
     if isRemoteArchive {
+      if let failedSince = status?.firstConsecutiveArchiveUpdateFailureTime {
+        let formattedSince = failedSince.formatted(date: .abbreviated, time: .shortened)
+        let line =
+          count > 0
+          ? "Updates failing since \(formattedSince). Earlier items are still searchable."
+          : "Updates failing since \(formattedSince)."
+        return Self(archivedItemCount: count, statusLine: line, needsAttention: true)
+      }
       let line = count > 0 ? "\(count.formatted()) items" : "No items yet"
       return Self(archivedItemCount: count, statusLine: line, needsAttention: false)
     }
@@ -232,6 +240,21 @@ public struct AppOperabilityState: Sendable, Equatable {
         needsAttention: true,
         actionTitle: "Open \(name)",
         action: .openSourceApp(bundleIdentifier: bundleID, displayName: name)
+      )
+    }
+
+    if let status, let failedSince = status.firstConsecutiveArchiveUpdateFailureTime {
+      let formattedSince = failedSince.formatted(date: .abbreviated, time: .shortened)
+      let line =
+        count > 0
+        ? "Updates failing since \(formattedSince). Earlier items are still searchable."
+        : "Updates failing since \(formattedSince)."
+      return Self(
+        archivedItemCount: count,
+        statusLine: line,
+        needsAttention: true,
+        actionTitle: "Try again",
+        action: .retryUpdate
       )
     }
 

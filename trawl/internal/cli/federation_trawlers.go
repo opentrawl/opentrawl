@@ -3,14 +3,17 @@ package cli
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/opentrawl/opentrawl/trawl/internal/federation"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	cklog "github.com/opentrawl/opentrawl/trawlkit/log"
 	federationcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
 	search "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/search"
 	status "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 func (r *Runtime) federationStatusTrawlers(installedTrawlers []InstalledTrawler) []federation.StatusTrawler {
@@ -38,14 +41,36 @@ func (r *Runtime) federationStatusTrawlers(installedTrawlers []InstalledTrawler)
 			if err != nil {
 				return nil, federation.FailureForError(manifest, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS, err)
 			}
-			if archiveStatus := statusResponse.GetTrawlerArchiveStatus(); archiveStatus != nil &&
-				archiveStatus.GetSourceAppSyncLiveness() == status.SourceAppSyncLiveness_SOURCE_APP_SYNC_LIVENESS_UNSPECIFIED {
-				archiveStatus.SourceAppSyncLiveness = sourceAppSyncLivenessForManifest(manifest)
+			if archiveStatus := statusResponse.GetTrawlerArchiveStatus(); archiveStatus != nil {
+				if archiveStatus.GetSourceAppSyncLiveness() == status.SourceAppSyncLiveness_SOURCE_APP_SYNC_LIVENESS_UNSPECIFIED {
+					archiveStatus.SourceAppSyncLiveness = sourceAppSyncLivenessForManifest(manifest)
+				}
+				if archiveStatus.GetFirstConsecutiveArchiveUpdateFailureTime() == nil {
+					if failedSince, logErr := r.firstConsecutiveArchiveUpdateFailureTime(manifest); logErr == nil && !failedSince.IsZero() {
+						archiveStatus.FirstConsecutiveArchiveUpdateFailureTime = timestamppb.New(failedSince)
+					}
+				}
 			}
 			return statusResponse, nil
 		}})
 	}
 	return trawlers
+}
+
+func (r *Runtime) firstConsecutiveArchiveUpdateFailureTime(manifest *federationcontract.RegisteredTrawlerManifest) (time.Time, error) {
+	root, err := trawlkit.ResolveStateRoot(r.stateRoot)
+	if err != nil {
+		return time.Time{}, err
+	}
+	owner, err := cklog.NewRegisteredTrawlerLogOwner(manifest.GetRegisteredTrawler())
+	if err != nil {
+		return time.Time{}, err
+	}
+	reader, err := cklog.NewReader(root, owner)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return reader.FirstConsecutiveArchiveUpdateFailureTime()
 }
 
 func (r *Runtime) federationSearchTrawlers(installedTrawlers []InstalledTrawler) []federation.SearchTrawler {

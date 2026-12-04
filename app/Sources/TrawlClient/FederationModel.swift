@@ -187,6 +187,7 @@ public struct TrawlerStatus: Sendable, Equatable, Identifiable {
   public let sourceAppSyncLiveness: SourceAppSyncLiveness
   public let archiveLiveSyncCredentialStatus: ArchiveLiveSyncCredentialStatus
   public let archiveWeeklyHistory: ArchiveWeeklyHistory?
+  public let firstConsecutiveArchiveUpdateFailureTime: Date?
 
   public var id: RegisteredTrawlerIdentity {
     registeredTrawlerManifest.registeredTrawler
@@ -201,7 +202,8 @@ public struct TrawlerStatus: Sendable, Equatable, Identifiable {
     trawlerArchiveCanAnswerCurrentCommands: Bool,
     sourceAppSyncLiveness: SourceAppSyncLiveness,
     archiveLiveSyncCredentialStatus: ArchiveLiveSyncCredentialStatus,
-    archiveWeeklyHistory: ArchiveWeeklyHistory? = nil
+    archiveWeeklyHistory: ArchiveWeeklyHistory? = nil,
+    firstConsecutiveArchiveUpdateFailureTime: Date? = nil
   ) {
     self.registeredTrawlerManifest = registeredTrawlerManifest
     self.archiveContentCountsAfterLastSuccessfullyCompletedUpdate =
@@ -212,6 +214,7 @@ public struct TrawlerStatus: Sendable, Equatable, Identifiable {
     self.sourceAppSyncLiveness = sourceAppSyncLiveness
     self.archiveLiveSyncCredentialStatus = archiveLiveSyncCredentialStatus
     self.archiveWeeklyHistory = archiveWeeklyHistory
+    self.firstConsecutiveArchiveUpdateFailureTime = firstConsecutiveArchiveUpdateFailureTime
   }
 }
 

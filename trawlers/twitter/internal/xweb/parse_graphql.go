@@ -13,23 +13,24 @@ const legacyTwitterTimeLayout = "Mon Jan 02 15:04:05 -0700 2006"
 // WebTweet represents one normalized tweet decoded from an X web GraphQL
 // timeline response.
 type WebTweet struct {
-	ID             string
-	CreatedAt      time.Time
-	AuthorID       string
-	AuthorHandle   string
-	AuthorName     string
-	Text           string
-	InReplyToID    string
-	ConversationID string
-	QuotedTweetID  string
-	LikeCount      int64
-	RetweetCount   int64
-	ReplyCount     int64
-	ViewCount      int64
-	QuoteCount     int64
-	BookmarkCount  int64
-	HasMedia       bool
-	RawJSON        string
+	ID               string
+	CreatedAt        time.Time
+	AuthorID         string
+	AuthorHandle     string
+	AuthorName       string
+	Text             string
+	InReplyToID      string
+	ConversationID   string
+	QuotedTweetID    string
+	LikeCount        int64
+	RetweetCount     int64
+	ReplyCount       int64
+	ViewCount        int64
+	QuoteCount       int64
+	BookmarkCount    int64
+	HasMedia         bool
+	PinnedInTimeline bool
+	RawJSON          string
 }
 
 // WebProfile represents one X user profile observed in a tweet or DM payload.
@@ -176,7 +177,7 @@ func parseTimelineInstructions(instructions []graphqlTimelineInstruction) ([]Web
 		profiles = append(profiles, p)
 	}
 
-	collectEntry := func(entry graphqlTimelineEntry) {
+	collectEntry := func(entry graphqlTimelineEntry, pinnedInTimeline bool) {
 		if entry.Content.CursorType == "Bottom" && strings.TrimSpace(entry.Content.Value) != "" && nextCursor == "" {
 			nextCursor = strings.TrimSpace(entry.Content.Value)
 		}
@@ -189,17 +190,19 @@ func parseTimelineInstructions(instructions []graphqlTimelineInstruction) ([]Web
 				continue
 			}
 			seenTweets[tweet.ID] = struct{}{}
+			tweet.PinnedInTimeline = pinnedInTimeline
 			tweets = append(tweets, tweet)
 			addProfile(profile)
 		}
 	}
 
 	for _, instruction := range instructions {
+		pinnedInTimeline := instruction.Type == "TimelinePinEntry"
 		if instruction.Entry != nil {
-			collectEntry(*instruction.Entry)
+			collectEntry(*instruction.Entry, pinnedInTimeline)
 		}
 		for _, entry := range instruction.Entries {
-			collectEntry(entry)
+			collectEntry(entry, pinnedInTimeline)
 		}
 	}
 	return tweets, profiles, nextCursor

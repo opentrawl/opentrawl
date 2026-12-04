@@ -287,6 +287,11 @@ func (s *webUpdateRunner) syncTimelineFeed(
 				return err
 			}
 			if !s.r.c.updateOpts.full && knownRole {
+				// A pinned post can predate every chronological item on the page
+				// and must not trigger the incremental catch-up stop.
+				if wt.PinnedInTimeline {
+					continue
+				}
 				consecutiveKnown++
 				if consecutiveKnown >= knownStopThreshold {
 					hitKnownBoundary = true
@@ -294,7 +299,9 @@ func (s *webUpdateRunner) syncTimelineFeed(
 				}
 				continue
 			}
-			consecutiveKnown = 0
+			if !wt.PinnedInTimeline {
+				consecutiveKnown = 0
+			}
 			if !knownRole {
 				pageNewCount++
 			}

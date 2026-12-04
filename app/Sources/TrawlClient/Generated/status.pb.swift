@@ -239,6 +239,15 @@ public nonisolated struct Trawl_Status_TrawlerArchiveStatus: Sendable {
 
   public var archiveCoverageLimitations: [Trawl_Status_ArchiveCoverageLimitation] = []
 
+  public var firstConsecutiveArchiveUpdateFailureTime: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_firstConsecutiveArchiveUpdateFailureTime ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_firstConsecutiveArchiveUpdateFailureTime = newValue}
+  }
+  /// Returns true if `firstConsecutiveArchiveUpdateFailureTime` has been explicitly set.
+  public var hasFirstConsecutiveArchiveUpdateFailureTime: Bool {self._firstConsecutiveArchiveUpdateFailureTime != nil}
+  /// Clears the value of `firstConsecutiveArchiveUpdateFailureTime`. Subsequent reads from it will return its default value.
+  public mutating func clearFirstConsecutiveArchiveUpdateFailureTime() {self._firstConsecutiveArchiveUpdateFailureTime = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -246,6 +255,7 @@ public nonisolated struct Trawl_Status_TrawlerArchiveStatus: Sendable {
   fileprivate var _lastSuccessfullyCompletedArchiveUpdateTime: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
   fileprivate var _newestArchivedRecordTime: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
   fileprivate var _archiveWeeklyHistory: Trawl_Status_ArchiveWeeklyHistory? = nil
+  fileprivate var _firstConsecutiveArchiveUpdateFailureTime: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 public nonisolated struct Trawl_Status_TrawlerStatusResponse: Sendable {
@@ -416,7 +426,7 @@ nonisolated extension Trawl_Status_ArchiveWeeklyHistory: SwiftProtobuf.Message, 
 
 nonisolated extension Trawl_Status_TrawlerArchiveStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TrawlerArchiveStatus"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}archive_content_counts_after_last_successfully_completed_update\0\u{3}last_successfully_completed_archive_update_time\0\u{3}trawler_archive_can_answer_current_commands\0\u{3}newest_archived_record_time\0\u{3}source_app_sync_liveness\0\u{3}archive_live_sync_credential_status\0\u{3}archive_weekly_history\0\u{3}archive_coverage_limitations\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}archive_content_counts_after_last_successfully_completed_update\0\u{3}last_successfully_completed_archive_update_time\0\u{3}trawler_archive_can_answer_current_commands\0\u{3}newest_archived_record_time\0\u{3}source_app_sync_liveness\0\u{3}archive_live_sync_credential_status\0\u{3}archive_weekly_history\0\u{3}archive_coverage_limitations\0\u{3}first_consecutive_archive_update_failure_time\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -432,6 +442,7 @@ nonisolated extension Trawl_Status_TrawlerArchiveStatus: SwiftProtobuf.Message, 
       case 6: try { try decoder.decodeSingularEnumField(value: &self.archiveLiveSyncCredentialStatus) }()
       case 7: try { try decoder.decodeSingularMessageField(value: &self._archiveWeeklyHistory) }()
       case 8: try { try decoder.decodeRepeatedEnumField(value: &self.archiveCoverageLimitations) }()
+      case 9: try { try decoder.decodeSingularMessageField(value: &self._firstConsecutiveArchiveUpdateFailureTime) }()
       default: break
       }
     }
@@ -466,6 +477,9 @@ nonisolated extension Trawl_Status_TrawlerArchiveStatus: SwiftProtobuf.Message, 
     if !self.archiveCoverageLimitations.isEmpty {
       try visitor.visitPackedEnumField(value: self.archiveCoverageLimitations, fieldNumber: 8)
     }
+    try { if let v = self._firstConsecutiveArchiveUpdateFailureTime {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -478,6 +492,7 @@ nonisolated extension Trawl_Status_TrawlerArchiveStatus: SwiftProtobuf.Message, 
     if lhs.archiveLiveSyncCredentialStatus != rhs.archiveLiveSyncCredentialStatus {return false}
     if lhs._archiveWeeklyHistory != rhs._archiveWeeklyHistory {return false}
     if lhs.archiveCoverageLimitations != rhs.archiveCoverageLimitations {return false}
+    if lhs._firstConsecutiveArchiveUpdateFailureTime != rhs._firstConsecutiveArchiveUpdateFailureTime {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -192,6 +192,73 @@ func TestLogContract(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "consecutive archive update failures report start time and clear after success",
+			run: func(t *testing.T) {
+				stateRoot := t.TempDir()
+				logOwner, err := NewRegisteredTrawlerLogOwner(
+					&identity.RegisteredTrawlerIdentity{RegisteredTrawlerIdentity: "crawl"},
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reader, err := NewReader(stateRoot, logOwner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := reader.FirstConsecutiveArchiveUpdateFailureTime()
+				if err != nil || !got.IsZero() {
+					t.Fatalf("missing log: got=%v err=%v, want zero", got, err)
+				}
+
+				base := time.Date(2026, 7, 2, 10, 0, 0, 0, time.Local)
+				okRun := newTestRunAt(t, stateRoot, "run-ok", base)
+				if err := okRun.Finish(nil); err != nil {
+					t.Fatal(err)
+				}
+				got, err = reader.FirstConsecutiveArchiveUpdateFailureTime()
+				if err != nil || !got.IsZero() {
+					t.Fatalf("after success: got=%v err=%v, want zero", got, err)
+				}
+
+				firstFailAt := base.Add(time.Hour)
+				fail1 := newTestRunAt(t, stateRoot, "run-f1", firstFailAt)
+				if err := fail1.Finish(errors.New("sync failed")); err != nil {
+					t.Fatal(err)
+				}
+				rejected := newTestRunAt(t, stateRoot, "run-rej", base.Add(90*time.Minute))
+				if err := rejected.FinishRejected(); err != nil {
+					t.Fatal(err)
+				}
+				// Pad beyond one reverse-scan chunk so multi-chunk stitching is exercised.
+				fail2 := newTestRunAt(t, stateRoot, "run-f2", base.Add(2*time.Hour))
+				for i := 0; i < 400; i++ {
+					if err := fail2.Info("chunk", fmt.Sprintf("line=%03d pad=%s", i, strings.Repeat("a", 80))); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := fail2.Finish(errors.New("sync failed")); err != nil {
+					t.Fatal(err)
+				}
+
+				got, err = reader.FirstConsecutiveArchiveUpdateFailureTime()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !got.Equal(firstFailAt) {
+					t.Fatalf("first failure time=%v, want %v", got, firstFailAt)
+				}
+
+				recovered := newTestRunAt(t, stateRoot, "run-rec", base.Add(3*time.Hour))
+				if err := recovered.Finish(nil); err != nil {
+					t.Fatal(err)
+				}
+				got, err = reader.FirstConsecutiveArchiveUpdateFailureTime()
+				if err != nil || !got.IsZero() {
+					t.Fatalf("after recovery: got=%v err=%v, want zero", got, err)
+				}
+			},
+		},
 	}
 
 	for _, tc := range cases {

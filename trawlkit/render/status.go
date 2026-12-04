@@ -107,6 +107,9 @@ func statusWorks(archiveStatus *status.TrawlerArchiveStatus) string {
 	if archiveStatus.GetSourceAppSyncLiveness() == status.SourceAppSyncLiveness_SOURCE_APP_SYNC_LIVENESS_SOURCE_APP_NOT_RUNNING {
 		return archiveWorksAppClosed
 	}
+	if since := archiveStatus.GetFirstConsecutiveArchiveUpdateFailureTime(); since != nil {
+		return "updates failing since " + formatExactTimeInThisComputerTimeZone(since, localTimeWithUTCOffsetForListRow)
+	}
 	return archiveWorksYes
 }
 
