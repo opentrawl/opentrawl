@@ -76,7 +76,7 @@ func (r *Runtime) runAppUpdateUntilParentExits(args []string) error {
 	updateContext, cancelUpdate := context.WithCancel(signalContext)
 	defer cancelUpdate()
 	r.ctx = updateContext
-	go cancelAppUpdateOnReparenting(updateContext, appParentPID, cancelUpdate)
+	go cancelContextWhenParentProcessExits(updateContext, appParentPID, cancelUpdate)
 
 	err := r.runAppUpdate(args)
 	if updateContext.Err() != nil || errors.Is(err, syscall.EPIPE) {
@@ -85,17 +85,17 @@ func (r *Runtime) runAppUpdateUntilParentExits(args []string) error {
 	return err
 }
 
-func cancelAppUpdateOnReparenting(updateContext context.Context, appParentPID int, cancelUpdate context.CancelFunc) {
+func cancelContextWhenParentProcessExits(parentWatchContext context.Context, expectedParentProcessID int, cancelChild context.CancelFunc) {
 	parentCheck := time.NewTicker(100 * time.Millisecond)
 	defer parentCheck.Stop()
-	for os.Getppid() == appParentPID {
+	for os.Getppid() == expectedParentProcessID {
 		select {
-		case <-updateContext.Done():
+		case <-parentWatchContext.Done():
 			return
 		case <-parentCheck.C:
 		}
 	}
-	cancelUpdate()
+	cancelChild()
 }
 
 func (r *Runtime) runAppStatus() error {

@@ -52,9 +52,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       await MacSourceAppLauncher.launchClosedSourceAppsHidden(for: manifests)
     }
   )
-  lazy var updates = UpdateController(archiveRefreshIsRunning: { [weak self] in
-    self?.model.isUpdating ?? false
-  })
+  lazy var updates = UpdateController(
+    archiveRefreshIsRunning: { [weak self] in
+      self?.model.isUpdating ?? false
+    },
+    managedHelperProcessIdentifiers: { [weak self] in
+      guard let processIdentifier = self?.remoteArchiveServer.managedRemoteArchiveServerProcessIdentifier else {
+        return []
+      }
+      return [processIdentifier]
+    }
+  )
   lazy var onboarding = OnboardingModel(openFullDiskAccess: requestFullDiskAccess)
 
   func applicationDidFinishLaunching(_ notification: Notification) {

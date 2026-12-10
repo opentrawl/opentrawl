@@ -94,6 +94,7 @@ struct RemoteArchiveLocalAccessTokenSummary: Sendable, Equatable {
 @Observable
 final class RemoteArchiveServerController {
   nonisolated static let serveArchiveOverTailscaleKey = "OpenTrawlServeArchiveOverTailscale"
+  nonisolated static let exitWithParentEnvironmentVariableName = "OPENTRAWL_EXIT_WITH_PARENT"
   nonisolated static let defaultListenAddress = "127.0.0.1:7391"
   nonisolated static let defaultPortDisplay = "7391"
 
@@ -135,6 +136,10 @@ final class RemoteArchiveServerController {
 
   var activeLocalTokenCount: Int {
     localAccessTokenSummary.activeLocalTokenCount
+  }
+
+  var managedRemoteArchiveServerProcessIdentifier: pid_t? {
+    activeProcess?.runningProcessIdentifier
   }
 
   var serverArguments: [String] {
@@ -460,6 +465,7 @@ private final class ManagedServerProcess: @unchecked Sendable {
     process.arguments = arguments
     var environment = ProcessInfo.processInfo.environment
     environment["COLUMNS"] = "200"
+    environment[RemoteArchiveServerController.exitWithParentEnvironmentVariableName] = "1"
     if let stateRoot, !stateRoot.isEmpty {
       environment[TrawlRuntimeConfiguration.stateRootEnvironmentKey] = stateRoot
     }
@@ -470,6 +476,10 @@ private final class ManagedServerProcess: @unchecked Sendable {
     process.terminationHandler = { [weak self] finishedProcess in
       self?.recordExit(finishedProcess.terminationStatus)
     }
+  }
+
+  var runningProcessIdentifier: pid_t? {
+    process.isRunning ? process.processIdentifier : nil
   }
 
   func start() throws {

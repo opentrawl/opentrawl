@@ -19,6 +19,8 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit/render"
 )
 
+const managedRemoteArchiveServerExitWithParentEnvironmentVariable = "OPENTRAWL_EXIT_WITH_PARENT"
+
 // McpCmd serves the read-only OpenTrawl MCP tools over stdio (default),
 // local/Tailscale Streamable HTTP (--http), or the blind SNI-passthrough
 // internet relay (--relay) with Mac-side CertMagic TLS and built-in OAuth 2.1.
@@ -543,8 +545,17 @@ func (c *McpCmd) runHTTP(r *Runtime) error {
 		return err
 	}
 
-	serverCtx, stopSignals := signal.NotifyContext(r.ctx, os.Interrupt, syscall.SIGTERM)
+	signalCtx, stopSignals := signal.NotifyContext(r.ctx, os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
+	serverCtx, cancelServer := context.WithCancel(signalCtx)
+	defer cancelServer()
+	if os.Getenv(managedRemoteArchiveServerExitWithParentEnvironmentVariable) == "1" {
+		parentProcessID := os.Getppid()
+		if parentProcessID == 1 {
+			return nil
+		}
+		go cancelContextWhenParentProcessExits(serverCtx, parentProcessID, cancelServer)
+	}
 
 	httpServer := &http.Server{
 		Handler: &agentMCPHTTPHandler{
