@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/alecthomas/kong"
@@ -190,10 +193,12 @@ func execute(
 	if len(args) == 0 {
 		return output.WriteTrawlOverview(trawlOverviewHelp(parser.Model))
 	}
+	signalContext, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	// A first token that is not a built-in command opens a trawler namespace.
 	if token, ok := namespaceCandidate(args); ok {
 		runtime := &Runtime{
-			ctx:               context.Background(),
+			ctx:               signalContext,
 			output:            output,
 			root:              namespaceRoot(args),
 			now:               time.Now,
@@ -209,7 +214,7 @@ func execute(
 	args = rewriteHelp(normalizeGlobalFlags(args))
 	if helpTrawler, ok := trawlerNamedByHelpCommand(args); ok {
 		runtime := &Runtime{
-			ctx:       context.Background(),
+			ctx:       signalContext,
 			output:    output,
 			root:      &CLI{},
 			now:       time.Now,
@@ -235,7 +240,7 @@ func execute(
 		return commandFailureFromParserError(err)
 	}
 	runtime := &Runtime{
-		ctx:                                 context.Background(),
+		ctx:                                 signalContext,
 		output:                              output,
 		machineReadableProtocolOutputStream: machineReadableProtocolOutputStream,
 		root:                                &root,

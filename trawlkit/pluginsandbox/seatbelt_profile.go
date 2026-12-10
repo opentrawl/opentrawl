@@ -45,6 +45,17 @@ func RenderSeatbeltProfile(policy PluginSandboxPolicy) (string, error) {
 	b.WriteString("))\n")
 	b.WriteString("(allow signal (target self))\n")
 	b.WriteString("(allow sysctl-read)\n")
+	// CoreFoundation and libsystem_info look up these standard Darwin services
+	// before main() (the same subset Apple's system.sb grants). Denying them in
+	// Seatbelt causes macOS 27.2+ launchd bootstrap_look_up2 calls to deadlock
+	// intermittently before the plugin worker starts.
+	b.WriteString("(allow ipc-posix-shm-read* (ipc-posix-name \"apple.shm.notification_center\"))\n")
+	b.WriteString("(allow mach-lookup\n")
+	b.WriteString("  (global-name \"com.apple.system.notification_center\")\n")
+	b.WriteString("  (global-name \"com.apple.system.opendirectoryd.libinfo\")\n")
+	b.WriteString("  (global-name \"com.apple.logd\")\n")
+	b.WriteString("  (global-name \"com.apple.diagnosticd\")\n")
+	b.WriteString(")\n")
 	b.WriteString("(allow file-read-metadata)\n")
 	b.WriteString("(allow file-read*\n")
 	b.WriteString("  (literal ")

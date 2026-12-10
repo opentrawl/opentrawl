@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -81,5 +82,37 @@ func TestMacOSSeatbeltBlocksUnauthorizedReadsWritesAndProtectedConfigFile(t *tes
 	}
 	if out, err := writeAllowedCmd.CombinedOutput(); err != nil {
 		t.Fatalf("expected Seatbelt to allow writing %s: %v (%s)", siblingPath, err, string(out))
+	}
+}
+
+func TestMacOSSeatbeltAllowsCoreFoundationStartupWithoutDeniedMachLookups(t *testing.T) {
+	profile, err := RenderSeatbeltProfile(PluginSandboxPolicy{
+		ExecutablePath: "/usr/bin/plutil",
+	})
+	if err != nil {
+		t.Fatalf("RenderSeatbeltProfile(plutil): %v", err)
+	}
+	for _, requiredRule := range []string{
+		`(ipc-posix-name "apple.shm.notification_center")`,
+		`(global-name "com.apple.system.notification_center")`,
+		`(global-name "com.apple.system.opendirectoryd.libinfo")`,
+		`(global-name "com.apple.logd")`,
+		`(global-name "com.apple.diagnosticd")`,
+	} {
+		if !strings.Contains(profile, requiredRule) {
+			t.Fatalf("expected Seatbelt profile to contain %s", requiredRule)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd, err := CommandContext(ctx, PluginSandboxPolicy{
+		ExecutablePath: "/usr/bin/plutil",
+	}, "-help")
+	if err != nil {
+		t.Fatalf("CommandContext(plutil): %v", err)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("expected CoreFoundation-linked executable to run under Seatbelt: %v (%s)", err, string(out))
 	}
 }
