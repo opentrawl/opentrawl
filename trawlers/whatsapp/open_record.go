@@ -2,7 +2,6 @@ package whatsapp
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/opentrawl/opentrawl/trawlers/whatsapp/internal/store"
 	"github.com/opentrawl/opentrawl/trawlkit"
@@ -30,9 +29,6 @@ func (c *Crawler) OpenCanonicalRecord(
 	if err != nil {
 		return nil, err
 	}
-	if err := validateOpenTimestamps(value); err != nil {
-		return nil, err
-	}
 	openedMessageRecord := projectOpenedMessageRecordWithConversationContext(value)
 	record := &open.OpenRecord{
 		RecordTrawler:            c.RegisteredTrawlerDeclaration().RegisteredTrawler,
@@ -45,18 +41,6 @@ func (c *Crawler) OpenCanonicalRecord(
 		return nil, err
 	}
 	return record, nil
-}
-
-func validateOpenTimestamps(value openValue) error {
-	if value.target.Timestamp.IsZero() {
-		return fmt.Errorf("message timestamp is missing")
-	}
-	for _, message := range value.context {
-		if message.Timestamp.IsZero() {
-			return fmt.Errorf("message timestamp is missing")
-		}
-	}
-	return nil
 }
 
 func projectOpenedMessageRecordWithConversationContext(value openValue) *message.OpenedMessageRecordWithConversationContext {

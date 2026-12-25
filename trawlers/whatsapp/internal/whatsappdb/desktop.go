@@ -565,9 +565,9 @@ func messageType(raw int) string {
 	case 3:
 		return "audio"
 	case 4:
-		return "location"
-	case 5:
 		return "contact"
+	case 5:
+		return "location"
 	case 6:
 		return "system"
 	case 7:
@@ -579,7 +579,7 @@ func messageType(raw int) string {
 	case 11:
 		return "gif"
 	case 14:
-		return "reaction"
+		return "deleted_message"
 	case 15:
 		return "sticker"
 	case 59:

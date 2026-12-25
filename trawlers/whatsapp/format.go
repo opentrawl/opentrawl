@@ -72,7 +72,7 @@ func messageSnippet(message store.Message) string {
 }
 
 func messageText(message store.Message) string {
-	if text := outputField(message.Text); text != "" && !messageTextIsKnownProviderMetadata(message, text) {
+	if text := strings.TrimSpace(message.Text); text != "" && !messageTextIsKnownProviderMetadata(message, outputField(text)) {
 		return text
 	}
 	if projectWhatsAppMessageMediaForHumanPresentation(message) != nil {
@@ -99,7 +99,7 @@ func whatsappMessageMedia(whatsappMessage store.Message) *message.MessageMedia {
 
 func projectWhatsAppMessageMediaForHumanPresentation(whatsappMessage store.Message) *whatsappMessageMediaHumanProjection {
 	messageMediaTitle := safeMediaTitle(whatsappMessage)
-	providerMediaType := normalizeMessageKind(whatsappMessage.MediaType)
+	providerMediaType := whatsappMessage.MediaType
 	if strings.EqualFold(messageMediaTitle, providerMediaType) {
 		messageMediaTitle = ""
 	}
@@ -146,7 +146,7 @@ func messageTextIsKnownProviderMetadata(message store.Message, text string) bool
 		return true
 	}
 	switch messageKind(message) {
-	case "system", "group_event", "reaction":
+	case "system", "group_event", "deleted_message":
 		return containsProviderInternalMetadataToken(text)
 	}
 	return messageCarriesMedia(message) && len(strings.Fields(text)) == 1 && opaqueProviderToken(text)
@@ -180,87 +180,18 @@ func safeMediaLabel(value string) string {
 
 func readableMessageType(message store.Message) string {
 	kind := messageKind(message)
-	if kind == "" && (message.RawType != 0 || message.MessageType != "" || message.MediaType != "") {
-		return "[unsupported message]"
-	}
 	if kind == "" {
-		return ""
+		return "[unsupported message]"
 	}
 	return "[" + strings.ReplaceAll(kind, "_", " ") + "]"
 }
 
+// messageKind is empty for a type of message that OpenTrawl does not know.
 func messageKind(message store.Message) string {
-	for _, kind := range []string{message.MediaType, message.MessageType} {
-		kind = normalizeMessageKind(kind)
-		if kind != "" {
-			return kind
-		}
+	if message.MediaType != "" {
+		return message.MediaType
 	}
-	return knownMessageType(message.RawType)
-}
-
-func normalizeMessageKind(kind string) string {
-	kind = strings.ToLower(strings.TrimSpace(kind))
-	if kind == "" || numericInternalKind(kind) {
-		return ""
-	}
-	return kind
-}
-
-func knownMessageType(raw int) string {
-	switch raw {
-	case 0:
-		return "text"
-	case 1:
-		return "image"
-	case 2:
-		return "video"
-	case 3:
-		return "audio"
-	case 4:
-		return "location"
-	case 5:
-		return "contact"
-	case 6:
-		return "system"
-	case 7:
-		return "link"
-	case 8:
-		return "document"
-	case 10:
-		return "group_event"
-	case 11:
-		return "gif"
-	case 14:
-		return "reaction"
-	case 15:
-		return "sticker"
-	case 59:
-		return "status_update"
-	default:
-		return ""
-	}
-}
-
-func numericInternalKind(kind string) bool {
-	for _, prefix := range []string{"type_", "status_"} {
-		if suffix, ok := strings.CutPrefix(kind, prefix); ok {
-			return allDigits(suffix)
-		}
-	}
-	return false
-}
-
-func allDigits(value string) bool {
-	if value == "" {
-		return false
-	}
-	for _, r := range value {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
+	return message.MessageType
 }
 
 func containsProviderInternalMetadataToken(value string) bool {
