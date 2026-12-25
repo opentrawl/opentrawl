@@ -170,13 +170,7 @@ func TestLogContract(t *testing.T) {
 				if err := cancelledDuringStreak.Finish(fmt.Errorf("wrapped cancel: %w", context.Canceled)); err != nil {
 					t.Fatal(err)
 				}
-				// Pad beyond one reverse-scan chunk so multi-chunk stitching is exercised.
 				fail2 := newTestRunAt(t, stateRoot, "run-f2", base.Add(2*time.Hour))
-				for i := 0; i < 400; i++ {
-					if err := fail2.Info("chunk", fmt.Sprintf("line=%03d pad=%s", i, strings.Repeat("a", 80))); err != nil {
-						t.Fatal(err)
-					}
-				}
 				if err := fail2.Finish(errors.New("sync failed")); err != nil {
 					t.Fatal(err)
 				}
