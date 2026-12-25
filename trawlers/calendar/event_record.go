@@ -50,6 +50,7 @@ func calendarEventRecordValuesFromListItem(
 		location:                              archiveEvent.Location,
 		organizer:                             archiveEvent.Organizer,
 		attendees:                             attendeesWithoutCurrentUser,
+		status:                                archiveEvent.Status,
 	}
 }
 

@@ -196,6 +196,7 @@ type EventListItem struct {
 	End                              string `json:"end"`
 	AllDay                           bool   `json:"all_day"`
 	Title                            string `json:"title"`
+	Status                           string `json:"status,omitempty"`
 	Calendar                         string `json:"calendar,omitempty"`
 	Account                          string `json:"account,omitempty"`
 	CalendarOwnerOrPurposeAnnotation *CalendarOwnerOrPurposeAnnotation

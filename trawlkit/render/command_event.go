@@ -36,7 +36,7 @@ func writeCalendarEventListResponse(
 				calendarEventRecord.GetCalendarEventEndTime(),
 				localTimeWithUTCOffsetForListRow,
 			),
-			strings.TrimSpace(calendarEventRecord.GetCalendarEventDisplayName()),
+			calendarEventNameForList(calendarEventRecord),
 			strings.TrimSpace(calendarEventRecord.GetCalendarDisplayName()),
 		}
 		if showCalendarOwnerOrPurposeDescription {
@@ -60,6 +60,17 @@ func writeCalendarEventListResponse(
 	}
 	columns = append(columns, TableColumn{Header: columnHeaderLink, NeverTruncateCellValues: true})
 	return writeHumanRecordRowsWithPrimaryContentColumn(writer, columns, rows, 1)
+}
+
+func calendarEventNameForList(calendarEventRecord *calendarevent.CalendarEventRecord) string {
+	name := strings.TrimSpace(calendarEventRecord.GetCalendarEventDisplayName())
+	switch status := calendarEventRecord.GetCalendarEventStatus(); status {
+	case calendarevent.CalendarEventStatus_CALENDAR_EVENT_STATUS_CANCELLED,
+		calendarevent.CalendarEventStatus_CALENDAR_EVENT_STATUS_TENTATIVE:
+		return calendarEventStatusForDisplay(status) + " · " + name
+	default:
+		return name
+	}
 }
 
 func calendarEventPlace(location *calendarevent.CalendarEventLocation) string {

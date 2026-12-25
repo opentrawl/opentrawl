@@ -98,7 +98,7 @@ func (s *Store) listEvents(
 	calendarFilter := strings.TrimSpace(string(calendarIdentifierFilter))
 	args := append(append([]any(nil), timeArgs...), calendarFilter, calendarFilter, limit)
 	rows, err := s.store.DB().QueryContext(ctx, `
-select e.event_uid, e.start_time, e.end_time, e.all_day, e.summary, e.calendar_title, e.account_name,
+select e.event_uid, e.start_time, e.end_time, e.all_day, e.summary, e.status, e.calendar_title, e.account_name,
        c.meaning, c.meaning_stated_at,
        location_title, location_address, organizer_name, organizer_email,
        organizer_phone, attendees_json
@@ -124,6 +124,7 @@ limit ?`, args...)
 			&item.End,
 			&allDay,
 			&item.Title,
+			&item.Status,
 			&item.Calendar,
 			&item.Account,
 			&ownerOrPurposeDescription,
