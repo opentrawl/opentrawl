@@ -1,9 +1,7 @@
-import CoreGraphics
+import AppKit
 
 /// Finds System Settings' windows using window metadata only.
 enum SettingsWindowLocator {
-  static let ownerName = "System Settings"
-
   struct SettingsWindows {
     let mainWindowBounds: CGRect
     /// macOS asks for an administrator password in a second System Settings
@@ -12,18 +10,26 @@ enum SettingsWindowLocator {
   }
 
   static func current() -> SettingsWindows? {
+    // The window list gives the name of the app in the language of the Mac.
+    guard
+      let ownerName = NSRunningApplication.runningApplications(
+        withBundleIdentifier: "com.apple.systempreferences"
+      ).first?.localizedName
+    else {
+      return nil
+    }
     let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     guard
       let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
     else {
       return nil
     }
-    return settingsWindows(in: raw)
+    return settingsWindows(in: raw, ownerName: ownerName)
   }
 
-  static func settingsWindows(
+  private static func settingsWindows(
     in windows: [[String: Any]],
-    ownerName: String = ownerName
+    ownerName: String
   ) -> SettingsWindows? {
     let all = allBounds(in: windows, ownerName: ownerName)
     guard let main = all.max(by: { $0.width * $0.height < $1.width * $1.height }) else {
