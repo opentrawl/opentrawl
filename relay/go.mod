@@ -5,7 +5,6 @@ go 1.26.4
 require (
 	github.com/caddyserver/certmagic v0.25.6
 	github.com/fatedier/frp v0.72.0
-	go.uber.org/zap v1.28.0
 )
 
 require (
@@ -45,6 +44,7 @@ require (
 	github.com/xtaci/kcp-go/v5 v5.6.73 // indirect
 	github.com/zeebo/blake3 v0.2.4 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
+	go.uber.org/zap v1.28.0 // indirect
 	go.uber.org/zap/exp v0.3.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
 	golang.org/x/crypto v0.58.0 // indirect

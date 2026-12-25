@@ -25,8 +25,8 @@ import (
 	"github.com/caddyserver/certmagic"
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	plugin "github.com/fatedier/frp/pkg/plugin/server"
+	frplog "github.com/fatedier/frp/pkg/util/log"
 	"github.com/fatedier/frp/server"
-	"go.uber.org/zap"
 )
 
 const (
@@ -570,12 +570,10 @@ func runRelayServer(ctx context.Context, opts relayServerOptions) error {
 			GetConfigForCert: func(certmagic.Certificate) (*certmagic.Config, error) {
 				return certConfig, nil
 			},
-			Logger: zap.NewNop(),
 		})
 		defer certCache.Stop()
 		certConfig = certmagic.New(certCache, certmagic.Config{
 			Storage: &certmagic.FileStorage{Path: tlsStateDir},
-			Logger:  zap.NewNop(),
 		})
 		certConfig.Issuers = []certmagic.Issuer{
 			certmagic.NewACMEIssuer(certConfig, certmagic.ACMEIssuer{
@@ -586,7 +584,6 @@ func runRelayServer(ctx context.Context, opts relayServerOptions) error {
 				DisableTLSALPNChallenge: false,
 				ListenHost:              "127.0.0.1",
 				AltTLSALPNPort:          alpnPort,
-				Logger:                  zap.NewNop(),
 			}),
 			certmagic.NewACMEIssuer(certConfig, certmagic.ACMEIssuer{
 				CA:                      certmagic.ZeroSSLProductionCA,
@@ -596,7 +593,6 @@ func runRelayServer(ctx context.Context, opts relayServerOptions) error {
 				DisableTLSALPNChallenge: false,
 				ListenHost:              "127.0.0.1",
 				AltTLSALPNPort:          alpnPort,
-				Logger:                  zap.NewNop(),
 			}),
 		}
 		if manageErr := certConfig.ManageSync(ctx, []string{controlDomain}); manageErr != nil {
@@ -638,6 +634,7 @@ func main() {
 	defer stop()
 
 	if err := runRelayServer(ctx, opts); err != nil && !errors.Is(err, context.Canceled) {
+		frplog.Errorf("relay stopped: %v", err)
 		os.Exit(1)
 	}
 }

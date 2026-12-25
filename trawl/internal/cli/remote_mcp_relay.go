@@ -23,6 +23,7 @@ import (
 
 	"github.com/caddyserver/certmagic"
 	"github.com/fatedier/frp/client"
+	"github.com/fatedier/frp/client/proxy"
 	"github.com/fatedier/frp/pkg/config/source"
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	frplog "github.com/fatedier/frp/pkg/util/log"
@@ -222,7 +223,7 @@ func startRemoteMCPRelayTunnel(
 	frplog.InitLogger("console", "error", 0, true)
 
 	// Connect stock embedded frpc over verified TLS to frps and claim the key-bound HTTPS SNI domain.
-	loginFailExit := false
+	loginFailExit := true
 	tlsEnable := !options.DisableRelayClientTLS
 	trustedCAFile := strings.TrimSpace(options.RelayTrustedCAFile)
 	commonConfig := &v1.ClientCommonConfig{
@@ -249,9 +250,10 @@ func startRemoteMCPRelayTunnel(
 		certCache.Stop()
 		return nil, err
 	}
+	proxyName := "opentrawl-" + deviceSubdomain
 	proxyConfig := &v1.HTTPSProxyConfig{
 		ProxyBaseConfig: v1.ProxyBaseConfig{
-			Name: "opentrawl-" + deviceSubdomain,
+			Name: proxyName,
 			Type: "https",
 			ProxyBackend: v1.ProxyBackend{
 				LocalIP:   "127.0.0.1",
@@ -287,36 +289,61 @@ func startRemoteMCPRelayTunnel(
 	}
 
 	frpCtx, frpCancel := context.WithCancel(ctx)
-	go func() {
-		_ = frpService.Run(frpCtx)
-	}()
-
-	// Wait briefly for the tunnel proxy registration before triggering ACME TLS-ALPN-01.
-	select {
-	case <-time.After(600 * time.Millisecond):
-	case <-ctx.Done():
+	stop := func() {
 		frpCancel()
 		_ = httpServer.Close()
 		certCache.Stop()
-		return nil, ctx.Err()
+	}
+	tunnelEnded := make(chan error, 1)
+	go func() { tunnelEnded <- frpService.Run(frpCtx) }()
+
+	// The certificate check arrives through the tunnel, so the tunnel comes first.
+	if err := waitForRelayTunnel(ctx, frpService.StatusExporter(), proxyName, tunnelEnded); err != nil {
+		stop()
+		return nil, err
 	}
 
 	if err := certConfig.ManageSync(ctx, []string{deviceHostname}); err != nil {
-		frpCancel()
-		_ = httpServer.Close()
-		certCache.Stop()
+		stop()
 		return nil, errors.New("TLS certificate setup over relay failed: " + err.Error())
 	}
 
 	return &activeRemoteMCPRelayTunnel{
 		PublicHostname: deviceHostname,
 		PublicOrigin:   "https://" + deviceHostname,
-		stop: func() {
-			frpCancel()
-			_ = httpServer.Close()
-			certCache.Stop()
-		},
+		stop:           stop,
 	}, nil
+}
+
+// waitForRelayTunnel returns when the relay accepted this Mac, or with the
+// relay's own reason why not. After the first login frp reconnects by itself.
+func waitForRelayTunnel(ctx context.Context, tunnelStatus client.StatusExporter, proxyName string, tunnelEnded <-chan error) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, 15*time.Second, errors.New("the relay did not open the tunnel within 15 seconds"))
+	defer cancel()
+	for {
+		select {
+		case err := <-tunnelEnded:
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+			if err == nil {
+				return errors.New("the relay closed the connection before it opened the tunnel")
+			}
+			reason, _, _ := strings.Cut(strings.TrimPrefix(err.Error(), "login to the server failed: "), ". With loginFailExit enabled")
+			return errors.New(reason)
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-time.After(50 * time.Millisecond):
+		}
+		if tunnel, loggedIn := tunnelStatus.GetProxyStatus(proxyName); loggedIn {
+			switch tunnel.Phase {
+			case proxy.ProxyPhaseRunning:
+				return nil
+			case proxy.ProxyPhaseStartErr:
+				return errors.New(tunnel.Err)
+			}
+		}
+	}
 }
 
 // resolveRelayDeviceOrigin derives this Mac's deterministic HTTPS origin before
