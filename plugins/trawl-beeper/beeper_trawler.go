@@ -34,17 +34,18 @@ type BeeperTrawler struct {
 }
 
 var (
-	_ trawlkit.Trawler                    = (*BeeperTrawler)(nil)
-	_ trawlkit.Updater                    = (*BeeperTrawler)(nil)
-	_ trawlkit.Searcher                   = (*BeeperTrawler)(nil)
-	_ trawlkit.CanonicalRecordOpener      = (*BeeperTrawler)(nil)
-	_ trawlkit.ConversationLister         = (*BeeperTrawler)(nil)
-	_ trawlkit.TrawlerMessageLister       = (*BeeperTrawler)(nil)
-	_ trawlkit.WhoMatcher                 = (*BeeperTrawler)(nil)
-	_ trawlkit.PersonMessageCounter       = (*BeeperTrawler)(nil)
-	_ trawlkit.PeopleSnapshotProvider     = (*BeeperTrawler)(nil)
-	_ trawlkit.ArchiveIndexChangeExporter = (*BeeperTrawler)(nil)
-	_ trawlkit.PluginCapabilityDeclarator = (*BeeperTrawler)(nil)
+	_ trawlkit.Trawler                               = (*BeeperTrawler)(nil)
+	_ trawlkit.Updater                               = (*BeeperTrawler)(nil)
+	_ trawlkit.Searcher                              = (*BeeperTrawler)(nil)
+	_ trawlkit.CanonicalRecordOpener                 = (*BeeperTrawler)(nil)
+	_ trawlkit.ConversationLister                    = (*BeeperTrawler)(nil)
+	_ trawlkit.ConversationRecordReferenceRecognizer = (*BeeperTrawler)(nil)
+	_ trawlkit.TrawlerMessageLister                  = (*BeeperTrawler)(nil)
+	_ trawlkit.WhoMatcher                            = (*BeeperTrawler)(nil)
+	_ trawlkit.PersonMessageCounter                  = (*BeeperTrawler)(nil)
+	_ trawlkit.PeopleSnapshotProvider                = (*BeeperTrawler)(nil)
+	_ trawlkit.ArchiveIndexChangeExporter            = (*BeeperTrawler)(nil)
+	_ trawlkit.PluginCapabilityDeclarator            = (*BeeperTrawler)(nil)
 )
 
 // NewBeeperTrawler returns a BeeperTrawler initialized with default settings.

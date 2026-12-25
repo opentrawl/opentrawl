@@ -8,17 +8,21 @@ import (
 	"github.com/opentrawl/opentrawl/plugins/trawl-beeper/internal/beeperstore"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/openrecord"
-	conversation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/conversation"
 	message "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/message"
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const beeperOpenMessageWindowEachSide = 12
 
-// OpenCanonicalRecord opens either an archived Beeper message (with surrounding
-// conversation context) or an archived Beeper conversation.
+// CanonicalRecordReferenceNamesConversation lets OpenTrawl open a message
+// without listing every conversation first.
+func (*BeeperTrawler) CanonicalRecordReferenceNamesConversation(canonicalRecordReference *trawlkit.CanonicalArchiveRecordReference) bool {
+	return strings.HasPrefix(trawlkit.CanonicalArchiveRecordReferenceText(canonicalRecordReference), beeperstore.BeeperChatRefPrefix)
+}
+
+// OpenCanonicalRecord opens a message with the messages around it. OpenTrawl
+// opens a conversation itself, from the list that Conversations returns.
 func (t *BeeperTrawler) OpenCanonicalRecord(
 	ctx context.Context,
 	req *trawlkit.TrawlerCommandExecutionRequest,
@@ -37,8 +41,8 @@ func (t *BeeperTrawler) OpenCanonicalRecord(
 	if messageID, ok := beeperstore.ParseBeeperCanonicalMessageID(refText); ok {
 		return t.openBeeperMessage(ctx, st, messageID)
 	}
-	if chatID, ok := beeperstore.ParseBeeperCanonicalChatID(refText); ok {
-		return t.openBeeperConversation(ctx, st, chatID)
+	if t.CanonicalRecordReferenceNamesConversation(canonicalRecordReference) {
+		return nil, commandFailure(1, "not_found", render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounConversation))
 	}
 	return nil, commandFailure(1, "invalid_ref", render.LinkIsNotValid())
 }
@@ -91,48 +95,6 @@ func (t *BeeperTrawler) openBeeperMessage(
 		CanonicalRecordReference: openedRef,
 		TypedOpenedRecord: &open.OpenRecord_OpenedMessageRecordWithConversationContext{
 			OpenedMessageRecordWithConversationContext: opened,
-		},
-	}
-	if err := openrecord.Validate(record); err != nil {
-		return nil, err
-	}
-	return record, nil
-}
-
-func (t *BeeperTrawler) openBeeperConversation(
-	ctx context.Context,
-	st *beeperstore.BeeperArchiveStore,
-	chatID string,
-) (*open.OpenRecord, error) {
-	chat, err := st.ChatByID(ctx, chatID)
-	if err != nil {
-		if beeperstore.ErrorsIsNoRows(err) {
-			return nil, commandFailure(1, "not_found", render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounConversation))
-		}
-		return nil, err
-	}
-	participants, err := st.ConversationParticipantIdentities(ctx, chat.ChatID)
-	if err != nil {
-		return nil, err
-	}
-	unreadCount := uint64(max(chat.UnreadCount, 0))
-	chatRef := trawlkit.NewCanonicalArchiveRecordReference(beeperstore.BeeperChatRef(chat.ChatID))
-	convRecord := &conversation.ConversationRecord{
-		CanonicalRecordReference: chatRef,
-		ConversationDisplayName:  beeperstore.FormatNetworkChatDisplayTitle(chat.Network, chat.Title),
-		UnreadMessageCount:       &unreadCount,
-	}
-	if !chat.LastActivity.IsZero() {
-		convRecord.MostRecentConversationActivityTime = timestamppb.New(chat.LastActivity)
-	}
-	if len(participants) > 0 {
-		convRecord.ConversationParticipantIdentitiesObservedByTrawlerArchive = projectConversationParticipants(participants)
-	}
-	record := &open.OpenRecord{
-		RecordTrawler:            t.RegisteredTrawlerDeclaration().RegisteredTrawler,
-		CanonicalRecordReference: chatRef,
-		TypedOpenedRecord: &open.OpenRecord_ConversationRecord{
-			ConversationRecord: convRecord,
 		},
 	}
 	if err := openrecord.Validate(record); err != nil {

@@ -173,18 +173,6 @@ from beeper_chats
 	return chats, rows.Err()
 }
 
-// ChatByID fetches one archived conversation by chat ID.
-func (s *BeeperArchiveStore) ChatByID(ctx context.Context, chatID string) (BeeperArchivedChat, error) {
-	row := s.db.QueryRowContext(ctx, `
-select chat_id, local_chat_id, account_id, network, title, chat_type, description,
-       is_archived, is_muted, is_pinned, is_read_only, is_low_priority,
-       unread_count, last_activity_unix, updated_at_unix
-from beeper_chats
-where chat_id = ?
-`, chatID)
-	return scanBeeperChat(row)
-}
-
 // MessageByID fetches one archived message by its Beeper message ID.
 func (s *BeeperArchiveStore) MessageByID(ctx context.Context, messageID string) (BeeperArchivedMessage, error) {
 	row := s.db.QueryRowContext(ctx, `
@@ -484,19 +472,6 @@ func ParseBeeperCanonicalMessageID(ref string) (string, bool) {
 		return "", false
 	}
 	id := strings.TrimSpace(strings.TrimPrefix(trimmed, BeeperMessageRefPrefix))
-	if id == "" {
-		return "", false
-	}
-	return id, true
-}
-
-// ParseBeeperCanonicalChatID extracts the Beeper chat ID from a canonical ref.
-func ParseBeeperCanonicalChatID(ref string) (string, bool) {
-	trimmed := strings.TrimSpace(ref)
-	if !strings.HasPrefix(trimmed, BeeperChatRefPrefix) {
-		return "", false
-	}
-	id := strings.TrimSpace(strings.TrimPrefix(trimmed, BeeperChatRefPrefix))
 	if id == "" {
 		return "", false
 	}
