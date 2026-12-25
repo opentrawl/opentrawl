@@ -2,11 +2,19 @@ package shortref
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 	"sort"
 	"strings"
 )
+
+const sqliteParameterChunkSize = 900
+
+type SQLiteDB interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
 
 const ScopedSchema = `
 create table if not exists trawler_short_references (

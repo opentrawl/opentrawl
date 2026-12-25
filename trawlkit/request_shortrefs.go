@@ -43,19 +43,6 @@ func ValidShortRef(alias string) bool {
 	return shortref.ValidAlias(strings.TrimSpace(alias))
 }
 
-func (r *TrawlerCommandExecutionRequest) shortReferenceDB() shortref.SQLiteDB {
-	if r == nil {
-		return nil
-	}
-	if r.coreShortReferenceStore != nil {
-		return r.coreShortReferenceStore.DB()
-	}
-	if r.OpenedTrawlerArchiveStore != nil {
-		return r.OpenedTrawlerArchiveStore.DB()
-	}
-	return nil
-}
-
 func (r *TrawlerCommandExecutionRequest) ResolveShortReference(
 	ctx context.Context,
 	localTrawlerShortReference *LocalTrawlerShortReference,
@@ -122,8 +109,7 @@ func (r *TrawlerCommandExecutionRequest) LocalShortReferencesForCanonicalArchive
 		}
 		return matches, nil
 	}
-	db := r.shortReferenceDB()
-	if db == nil {
+	if r.coreShortReferenceStore == nil {
 		return nil, errors.New("short reference store is not open")
 	}
 	canonical := make([]string, 0, len(refs))
@@ -134,13 +120,13 @@ func (r *TrawlerCommandExecutionRequest) LocalShortReferencesForCanonicalArchive
 		}
 		canonical = append(canonical, canonicalArchiveRecordReference)
 	}
-	aliases, err := r.readShortRefAliases(ctx, db, canonical)
+	aliases, err := r.readShortRefAliases(ctx, canonical)
 	if err != nil {
 		return nil, err
 	}
 	if len(aliases) < len(uniqueStrings(canonical)) && r.replayShortReferences != nil {
 		if replayErr := r.replayShortReferences(ctx); replayErr == nil {
-			aliases, err = r.readShortRefAliases(ctx, db, canonical)
+			aliases, err = r.readShortRefAliases(ctx, canonical)
 			if err != nil {
 				return nil, err
 			}
@@ -234,9 +220,6 @@ func (r *TrawlerCommandExecutionRequest) lookupShortRef(ctx context.Context, ali
 		if len(matches) > 0 {
 			return matches, nil
 		}
-		if r.shortReferenceDB() == nil && r.readOnlyShortReferenceCatalog == nil {
-			return nil, nil
-		}
 	}
 	if r.readOnlyShortReferenceCatalog != nil {
 		var matches []string
@@ -247,29 +230,23 @@ func (r *TrawlerCommandExecutionRequest) lookupShortRef(ctx context.Context, ali
 		}
 		return matches, nil
 	}
-	db := r.shortReferenceDB()
-	if db == nil {
-		return nil, errors.New("short reference store is not open")
+	if r.coreShortReferenceStore == nil {
+		// A trawler without an index has no links yet, and the host passes a
+		// plugin the links it knows before it starts it.
+		return nil, nil
 	}
-	if r.coreShortReferenceStore != nil && strings.TrimSpace(r.registeredTrawlerIdentityText) != "" {
-		return shortref.NewScopedSQLiteIndex(db, r.registeredTrawlerIdentityText).Lookup(ctx, alias)
-	}
-	return shortref.NewSQLiteIndex(db).Lookup(ctx, alias)
+	return shortref.NewScopedSQLiteIndex(r.coreShortReferenceStore.DB(), r.registeredTrawlerIdentityText).Lookup(ctx, alias)
 }
 
 func (r *TrawlerCommandExecutionRequest) readShortRefAliases(
 	ctx context.Context,
-	db shortref.SQLiteDB,
 	refs []string,
 ) (map[string]string, error) {
 	refs = uniqueStrings(refs)
 	if len(refs) == 0 {
 		return nil, nil
 	}
-	if r.coreShortReferenceStore != nil && strings.TrimSpace(r.registeredTrawlerIdentityText) != "" {
-		return shortref.NewScopedSQLiteIndex(db, r.registeredTrawlerIdentityText).Aliases(ctx, refs)
-	}
-	return shortref.NewSQLiteIndex(db).Aliases(ctx, refs)
+	return shortref.NewScopedSQLiteIndex(r.coreShortReferenceStore.DB(), r.registeredTrawlerIdentityText).Aliases(ctx, refs)
 }
 
 // BuildReadOnlyShortReferenceCatalog compiles the shared links for a
