@@ -59,10 +59,3 @@ func GloballyRoutableTrawlLinkText(link *GloballyRoutableTrawlLink) string {
 func NewRecordAnchorIdentifier(recordAnchorIdentifier string) *RecordAnchorIdentifier {
 	return &RecordAnchorIdentifier{RecordAnchorIdentifier: strings.TrimSpace(recordAnchorIdentifier)}
 }
-
-func RecordAnchorIdentifierText(anchor *RecordAnchorIdentifier) string {
-	if anchor == nil {
-		return ""
-	}
-	return strings.TrimSpace(anchor.GetRecordAnchorIdentifier())
-}

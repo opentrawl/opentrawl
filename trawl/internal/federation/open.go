@@ -52,10 +52,7 @@ func Open(
 			response.Failure = FailureForError(trawler.Manifest, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, ctx.Err())
 		case record == nil:
 			response.Failure = operationFailure(trawler.Manifest, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, "trawler returned no record", federation.FailureCode_FAILURE_CODE_INTERNAL)
-		case trawlkit.RecordAnchorIdentifierText(requestedRecordAnchor) != "" &&
-			openrecord.ValidateRequestedAnchor(record, requestedRecordAnchor) != nil:
-			response.Failure = operationFailure(trawler.Manifest, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, "record does not contain the requested anchor", federation.FailureCode_FAILURE_CODE_INTERNAL)
-		case trawlkit.RecordAnchorIdentifierText(requestedRecordAnchor) == "" && openrecord.Validate(record) != nil:
+		case openrecord.Validate(record) != nil:
 			response.Failure = operationFailure(trawler.Manifest, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, "record is invalid", federation.FailureCode_FAILURE_CODE_INTERNAL)
 		case trawlkit.RegisteredTrawlerIdentityText(record.GetRecordTrawler()) != registeredTrawlerIdentityText(trawler.Manifest):
 			response.Failure = operationFailure(trawler.Manifest, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, "record trawler does not match selected trawler", federation.FailureCode_FAILURE_CODE_INTERNAL)

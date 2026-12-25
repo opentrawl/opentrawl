@@ -3,7 +3,6 @@ package openrecord
 import (
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 
 	calendarrecord "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/calendar"
@@ -107,66 +106,6 @@ func Validate(record *open.OpenRecord) error {
 	}
 }
 
-func ValidateRequestedAnchor(
-	record *open.OpenRecord,
-	requestedAnchor *identity.RecordAnchorIdentifier,
-) error {
-	if err := Validate(record); err != nil {
-		return err
-	}
-	requestedAnchorIdentifier := recordAnchorIdentifierText(requestedAnchor)
-	if requestedAnchorIdentifier == "" {
-		return fmt.Errorf("requested anchor identifier is empty")
-	}
-	switch typedOpenedRecord := record.GetTypedOpenedRecord().(type) {
-	case *open.OpenRecord_OpenedPhotoRecord:
-		if requestedAnchorIdentifier != PhotoDetailAnchorID {
-			return fmt.Errorf("opened photo does not contain requested anchor %q", requestedAnchorIdentifier)
-		}
-	case *open.OpenRecord_OpenedMessageRecordWithConversationContext:
-		if !recordAnchorIdentifiersEqual(
-			typedOpenedRecord.OpenedMessageRecordWithConversationContext.GetOpenedMessageRecordAnchor(),
-			requestedAnchor,
-		) {
-			return fmt.Errorf("opened message does not contain requested anchor %q", requestedAnchorIdentifier)
-		}
-	case *open.OpenRecord_PersonRecord:
-		if !personRecordContainsAnchor(typedOpenedRecord.PersonRecord, requestedAnchor) {
-			return fmt.Errorf("person record does not contain requested anchor %q", requestedAnchorIdentifier)
-		}
-	case *open.OpenRecord_OpenedNoteRecord:
-		if !openedNoteRecordContainsAnchor(typedOpenedRecord.OpenedNoteRecord, requestedAnchor) {
-			return fmt.Errorf("opened note does not contain requested anchor %q", requestedAnchorIdentifier)
-		}
-	case *open.OpenRecord_OpenedEmailMessageRecord:
-		if !openedEmailMessageRecordContainsAnchor(typedOpenedRecord.OpenedEmailMessageRecord, requestedAnchorIdentifier) {
-			return fmt.Errorf("opened email message does not contain requested anchor %q", requestedAnchorIdentifier)
-		}
-	case *open.OpenRecord_TrawlerSpecificOpenedRecordPresentation:
-		if !trawlerSpecificOpenedRecordPresentationContainsAnchor(
-			typedOpenedRecord.TrawlerSpecificOpenedRecordPresentation,
-			requestedAnchor,
-		) {
-			return fmt.Errorf("opened record does not contain requested anchor %q", requestedAnchorIdentifier)
-		}
-	case *open.OpenRecord_CalendarEventRecord:
-		if !calendarEventRecordContainsAnchor(typedOpenedRecord.CalendarEventRecord, requestedAnchorIdentifier) {
-			return fmt.Errorf("calendar event record does not contain requested anchor %q", requestedAnchorIdentifier)
-		}
-	case *open.OpenRecord_CalendarRecord:
-		if requestedAnchorIdentifier != "summary" && requestedAnchorIdentifier != "calendar" {
-			return fmt.Errorf("calendar record does not contain requested anchor %q", requestedAnchorIdentifier)
-		}
-	case *open.OpenRecord_ConversationRecord:
-		if requestedAnchorIdentifier != "match" && requestedAnchorIdentifier != "conversation" {
-			return fmt.Errorf("conversation record does not contain requested anchor %q", requestedAnchorIdentifier)
-		}
-	default:
-		return fmt.Errorf("opened record does not contain requested anchor %q", requestedAnchorIdentifier)
-	}
-	return nil
-}
-
 func validateOpenedNoteRecord(
 	registeredTrawler *identity.RegisteredTrawlerIdentity,
 	canonicalOpenedRecordReference *identity.CanonicalArchiveRecordReference,
@@ -196,17 +135,6 @@ func validateOpenedNoteRecord(
 	)
 }
 
-func openedNoteRecordContainsAnchor(
-	openedNoteRecord *note.OpenedNoteRecord,
-	requestedAnchor *identity.RecordAnchorIdentifier,
-) bool {
-	if openedNoteRecord == nil {
-		return false
-	}
-	return recordAnchorIdentifiersEqual(openedNoteRecord.GetNoteDisplayNameAnchor(), requestedAnchor) ||
-		recordAnchorIdentifiersEqual(openedNoteRecord.GetOpenedNoteBodyAnchor(), requestedAnchor)
-}
-
 func validateOpenedEmailMessageRecord(
 	canonicalOpenedRecordReference *identity.CanonicalArchiveRecordReference,
 	openedEmail *email.OpenedEmailMessageRecord,
@@ -224,27 +152,6 @@ func validateOpenedEmailMessageRecord(
 		return fmt.Errorf("opened email message headers are missing")
 	}
 	return nil
-}
-
-func openedEmailMessageRecordContainsAnchor(
-	openedEmail *email.OpenedEmailMessageRecord,
-	requestedAnchorIdentifier string,
-) bool {
-	if openedEmail == nil {
-		return false
-	}
-	if requestedAnchorIdentifier == "subject" {
-		return true
-	}
-	if requestedAnchorIdentifier == "body" {
-		return strings.TrimSpace(openedEmail.GetEmailMessageBodyText()) != ""
-	}
-	for index := range openedEmail.GetEmailMessageAttachments() {
-		if requestedAnchorIdentifier == "attachment-"+strconv.Itoa(index+1) {
-			return true
-		}
-	}
-	return false
 }
 
 func validateOpenedMessageRecordWithConversationContext(
@@ -406,30 +313,6 @@ func validateCalendarEventRecord(
 	)
 }
 
-func calendarEventRecordContainsAnchor(
-	event *calendarevent.CalendarEventRecord,
-	requestedAnchorIdentifier string,
-) bool {
-	if event == nil {
-		return false
-	}
-	switch requestedAnchorIdentifier {
-	case "summary":
-		return true
-	case "description":
-		return strings.TrimSpace(event.GetCalendarEventDescription()) != ""
-	case "location":
-		loc := event.GetCalendarEventLocation()
-		return loc != nil &&
-			(strings.TrimSpace(loc.GetCalendarEventLocationDisplayName()) != "" ||
-				strings.TrimSpace(loc.GetCalendarEventLocationAddress()) != "")
-	case "participant":
-		return event.GetCalendarEventOrganizer() != nil || len(event.GetCalendarEventAttendees()) > 0
-	default:
-		return false
-	}
-}
-
 func validateTrawlerSpecificOpenedRecordPresentation(openedRecord *open.TrawlerSpecificOpenedRecordPresentation) error {
 	if openedRecord == nil {
 		return fmt.Errorf("trawler-specific opened record is missing")
@@ -438,70 +321,6 @@ func validateTrawlerSpecificOpenedRecordPresentation(openedRecord *open.TrawlerS
 		return fmt.Errorf("trawler-specific opened record detail presentation is missing")
 	}
 	return nil
-}
-
-func personRecordContainsAnchor(
-	personRecord *person.PersonRecord,
-	requestedAnchor *identity.RecordAnchorIdentifier,
-) bool {
-	if personRecord == nil {
-		return false
-	}
-	requestedAnchorIdentifier := recordAnchorIdentifierText(requestedAnchor)
-	switch requestedAnchorIdentifier {
-	case PersonDisplayNameAnchorID:
-		return strings.TrimSpace(personRecord.GetPersonDisplayName()) != ""
-	case PersonAlternativeDisplayNameAnchorID:
-		return len(personRecord.GetAlternativePersonDisplayNames()) > 0
-	case PersonRelationshipOrContextDescriptionAnchorID:
-		return strings.TrimSpace(
-			personRecord.GetPersonRelationshipOrContextAnnotation().
-				GetPersonRelationshipOrContextDescription(),
-		) != ""
-	}
-	var wantedContactMethodKind person.PersonContactMethodKind
-	switch requestedAnchorIdentifier {
-	case PersonEmailAddressAnchorID:
-		wantedContactMethodKind = person.PersonContactMethodKind_PERSON_CONTACT_METHOD_KIND_EMAIL_ADDRESS
-	case PersonPhoneNumberAnchorID:
-		wantedContactMethodKind = person.PersonContactMethodKind_PERSON_CONTACT_METHOD_KIND_PHONE_NUMBER
-	case PersonPostalAddressAnchorID:
-		wantedContactMethodKind = person.PersonContactMethodKind_PERSON_CONTACT_METHOD_KIND_POSTAL_ADDRESS
-	case PersonAccountIdentifierAnchorID:
-		wantedContactMethodKind = person.PersonContactMethodKind_PERSON_CONTACT_METHOD_KIND_ACCOUNT_IDENTIFIER
-	default:
-		return false
-	}
-	for _, contactMethod := range personRecord.GetPersonContactMethodsInDisplayOrder() {
-		if contactMethod != nil && contactMethod.GetPersonContactMethodKind() == wantedContactMethodKind {
-			return true
-		}
-	}
-	return false
-}
-
-func trawlerSpecificOpenedRecordPresentationContainsAnchor(
-	openedRecord *open.TrawlerSpecificOpenedRecordPresentation,
-	requestedAnchor *identity.RecordAnchorIdentifier,
-) bool {
-	if openedRecord == nil || openedRecord.GetDetailPresentation() == nil {
-		return false
-	}
-	requestedAnchorIdentifier := recordAnchorIdentifierText(requestedAnchor)
-	detail := openedRecord.GetDetailPresentation()
-	if detail.GetDetailDisplayNameAnchor().GetRecordAnchorIdentifier() == requestedAnchorIdentifier {
-		return true
-	}
-	if detail.GetBodyAnchor().GetRecordAnchorIdentifier() == requestedAnchorIdentifier {
-		return true
-	}
-	for _, field := range detail.GetFieldsInDisplayOrder() {
-		if field != nil &&
-			field.GetFieldAnchor().GetRecordAnchorIdentifier() == requestedAnchorIdentifier {
-			return true
-		}
-	}
-	return false
 }
 
 func validateTrawlerOwnedRecordReference(
@@ -562,21 +381,4 @@ func canonicalArchiveRecordReferencesEqual(
 ) bool {
 	leftText := canonicalArchiveRecordReferenceText(left)
 	return leftText != "" && leftText == canonicalArchiveRecordReferenceText(right)
-}
-
-func recordAnchorIdentifierText(
-	recordAnchor *identity.RecordAnchorIdentifier,
-) string {
-	if recordAnchor == nil {
-		return ""
-	}
-	return strings.TrimSpace(recordAnchor.GetRecordAnchorIdentifier())
-}
-
-func recordAnchorIdentifiersEqual(
-	left *identity.RecordAnchorIdentifier,
-	right *identity.RecordAnchorIdentifier,
-) bool {
-	leftText := recordAnchorIdentifierText(left)
-	return leftText != "" && leftText == recordAnchorIdentifierText(right)
 }

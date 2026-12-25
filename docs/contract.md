@@ -296,7 +296,8 @@ tables show links, not provider database identifiers, and never truncate them.
 
 `open` returns the requested typed record and any bounded context around the
 matching item. The response also keeps the requested link and optional anchor
-identifier so each client can show the same target in its own layout.
+identifier so each client can show the same target in its own layout. A record
+without that anchor opens at its start.
 
 `./trawl calendar calendars` returns a typed catalogue with each calendar's
 exact globally routable link. `./trawl calendar events LINK` accepts one of
