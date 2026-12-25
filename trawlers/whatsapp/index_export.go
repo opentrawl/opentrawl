@@ -36,13 +36,10 @@ func participantDisplayNamesOfUnnamedGroupConversations(ctx context.Context, st 
 		if conversation.Kind != "group" || whatsappConversationTitle(conversation) != "" {
 			continue
 		}
-		participantIdentities, err := st.ConversationParticipantIdentitiesObservedByTrawlerArchive(ctx, conversation.JID)
+		participantDisplayNamesByChatJID[conversation.JID], err = conversationParticipantDisplayNames(ctx, st, conversation.JID)
 		if err != nil {
 			return nil, err
 		}
-		participantDisplayNamesByChatJID[conversation.JID] = resolvedParticipantNames(
-			conversationParticipantDisplayNamesFromIdentitiesObservedByTrawlerArchive(participantIdentities),
-		)
 	}
 	return participantDisplayNamesByChatJID, nil
 }

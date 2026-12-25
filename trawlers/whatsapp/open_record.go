@@ -13,11 +13,11 @@ import (
 )
 
 type openValue struct {
-	target          store.Message
-	context         []store.Message
-	participants    []string
-	beforeTruncated bool
-	afterTruncated  bool
+	target                  store.Message
+	context                 []store.Message
+	participantDisplayNames []string
+	beforeTruncated         bool
+	afterTruncated          bool
 }
 
 func (c *Crawler) OpenCanonicalRecord(
@@ -44,15 +44,14 @@ func (c *Crawler) OpenCanonicalRecord(
 }
 
 func projectOpenedMessageRecordWithConversationContext(value openValue) *message.OpenedMessageRecordWithConversationContext {
-	participantDisplayNames := resolvedParticipantNames(value.participants)
-	title := whatsappConversationDisplayName(value.target, participantDisplayNames)
+	title := whatsappConversationDisplayName(value.target, value.participantDisplayNames)
 	contextMessageRecords := make([]*message.MessageRecord, 0, len(value.context))
 	for _, message := range value.context {
-		contextMessageRecords = append(contextMessageRecords, projectMessageRecord(message))
+		contextMessageRecords = append(contextMessageRecords, projectMessageRecord(message, title))
 	}
 	openedMessageRecord := &message.OpenedMessageRecordWithConversationContext{
 		ConversationDisplayName:                      title,
-		ConversationParticipantDisplayNames:          participantDisplayNames,
+		ConversationParticipantDisplayNames:          value.participantDisplayNames,
 		ConversationContextMessageRecordsNewestFirst: contextMessageRecords,
 		OpenedMessageRecordReference: trawlkit.NewCanonicalArchiveRecordReference(
 			messageRef(value.target),
@@ -67,12 +66,12 @@ func projectOpenedMessageRecordWithConversationContext(value openValue) *message
 	return openedMessageRecord
 }
 
-func projectMessageRecord(whatsappMessage store.Message) *message.MessageRecord {
+func projectMessageRecord(whatsappMessage store.Message, conversationDisplayName string) *message.MessageRecord {
 	messageRecord := &message.MessageRecord{
 		CanonicalRecordReference:               trawlkit.NewCanonicalArchiveRecordReference(messageRef(whatsappMessage)),
 		PeopleRelatedToMessage:                 whatsappMessageCommandPeople(whatsappMessage),
 		MessageText:                            messageText(whatsappMessage),
-		ConversationDisplayName:                messageWhere(whatsappMessage),
+		ConversationDisplayName:                conversationDisplayName,
 		MessageMedia:                           whatsappMessageMedia(whatsappMessage),
 		MessageDirectionRelativeToArchiveOwner: trawlkit.MessageDirectionFromSentByArchiveOwner(whatsappMessage.FromMe),
 	}

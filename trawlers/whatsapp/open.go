@@ -29,20 +29,15 @@ func (c *Crawler) loadOpenMessage(
 	if err != nil {
 		return openValue{}, err
 	}
-	participantIdentities, err := st.ConversationParticipantIdentitiesObservedByTrawlerArchive(
-		ctx,
-		target.ChatJID,
-	)
+	participantDisplayNames, err := conversationParticipantDisplayNames(ctx, st, target.ChatJID)
 	if err != nil {
 		return openValue{}, err
 	}
 	return openValue{
-		target:  target,
-		context: window.Messages,
-		participants: conversationParticipantDisplayNamesFromIdentitiesObservedByTrawlerArchive(
-			participantIdentities,
-		),
-		beforeTruncated: window.BeforeTruncated,
-		afterTruncated:  window.AfterTruncated,
+		target:                  target,
+		context:                 window.Messages,
+		participantDisplayNames: participantDisplayNames,
+		beforeTruncated:         window.BeforeTruncated,
+		afterTruncated:          window.AfterTruncated,
 	}, nil
 }

@@ -52,7 +52,7 @@ func whatsappMessageSearchMatch(message store.Message) *search.TrawlerSearchMatc
 	if message.FromMe {
 		peopleRelatedToMessage[0].PersonRoleInArchiveRecord = person.PersonRoleInArchiveRecord_PERSON_ROLE_IN_ARCHIVE_RECORD_SENDER
 		if message.ChatKind == "dm" {
-			if recipientDisplayName := whatsappMessageSearchConversationName(message); recipientDisplayName != "" {
+			if recipientDisplayName := whatsappMessageConversationName(message); recipientDisplayName != "" {
 				peopleRelatedToMessage = append(peopleRelatedToMessage, &person.PersonRelatedToArchiveRecord{
 					PersonDisplayName:         recipientDisplayName,
 					PersonRoleInArchiveRecord: person.PersonRoleInArchiveRecord_PERSON_ROLE_IN_ARCHIVE_RECORD_RECIPIENT,
@@ -75,7 +75,7 @@ func whatsappMessageSearchMatch(message store.Message) *search.TrawlerSearchMatc
 			ArchiveRecordAssociatedTime: &presentation.ArchiveRecordAssociatedTimeForDisplay_ExactTime{ExactTime: timestamppb.New(message.Timestamp)},
 		}
 	}
-	if conversationName := whatsappMessageSearchConversationName(message); whatsappMessageSearchKeepsConversationName(message, conversationName) {
+	if conversationName := whatsappMessageConversationName(message); whatsappMessageSearchKeepsConversationName(message, conversationName) {
 		searchMatchPresentation.DigitalContainerNamesNearestToBroadest = []string{conversationName}
 	}
 	for _, messageSearchMatch := range message.SearchMatches {
@@ -127,16 +127,6 @@ func whatsappMessageSearchSenderDisplayName(message store.Message) string {
 		return "me"
 	}
 	return whatsappCounterpartyDisplayName(message.SenderName, message.SenderJID)
-}
-
-func whatsappMessageSearchConversationName(message store.Message) string {
-	if conversationName := whatsappCounterpartyDisplayName(message.ChatName, message.ChatJID); conversationName != "" {
-		return conversationName
-	}
-	if !message.FromMe {
-		return whatsappCounterpartyDisplayName(message.SenderName, message.SenderJID)
-	}
-	return ""
 }
 
 func whatsappMessageHumanMediaTitle(message store.Message) string {

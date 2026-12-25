@@ -150,12 +150,21 @@ func (c *Crawler) ListMessages(
 		return nil, err
 	}
 	messageRecords := make([]*message.MessageRecord, 0, len(messages))
+	memberDisplayNamesByUntitledGroupJID := map[string][]string{}
 	for _, message := range messages {
-		messageRecords = append(messageRecords, projectMessageRecord(message))
+		memberDisplayNames, alreadyRead := memberDisplayNamesByUntitledGroupJID[message.ChatJID]
+		if !alreadyRead && message.ChatKind == "group" && whatsappMessageConversationName(message) == "" {
+			memberDisplayNames, err = conversationParticipantDisplayNames(ctx, st, message.ChatJID)
+			if err != nil {
+				return nil, err
+			}
+			memberDisplayNamesByUntitledGroupJID[message.ChatJID] = memberDisplayNames
+		}
+		messageRecords = append(messageRecords, projectMessageRecord(message, whatsappConversationDisplayName(message, memberDisplayNames)))
 	}
 	conversationDisplayNameForRestrictedMessageRecords := ""
-	if filter.ChatJID != "" && len(messages) > 0 {
-		conversationDisplayNameForRestrictedMessageRecords = messageWhere(messages[0])
+	if filter.ChatJID != "" && len(messageRecords) > 0 {
+		conversationDisplayNameForRestrictedMessageRecords = messageRecords[0].GetConversationDisplayName()
 	}
 	return &message.MessageListResponse{
 		MessageRecordsNewestFirst: messageRecords,

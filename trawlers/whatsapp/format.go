@@ -1,6 +1,7 @@
 package whatsapp
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 
@@ -26,29 +27,30 @@ func messageRef(message store.Message) string {
 	return messageRefPrefix + message.MessageID
 }
 
-func messageWhere(message store.Message) string {
-	if name := whatsappCounterpartyDisplayName(message.ChatName, message.ChatJID); name != "" {
+// whatsappConversationDisplayName names an untitled group by its members, as
+// WhatsApp does, and any other untitled conversation by the person in it.
+func whatsappConversationDisplayName(message store.Message, groupParticipantDisplayNames []string) string {
+	if name := whatsappMessageConversationName(message); name != "" {
 		return name
 	}
-	if !message.FromMe {
-		if name := whatsappCounterpartyDisplayName(message.SenderName, message.SenderJID); name != "" {
-			return name
-		}
-	}
-	return "WhatsApp conversation"
-}
-
-// whatsappConversationDisplayName names an untitled group by its members, as
-// WhatsApp does.
-func whatsappConversationDisplayName(message store.Message, groupParticipantDisplayNames []string) string {
-	title := messageWhere(message)
-	if title != "WhatsApp conversation" || len(groupParticipantDisplayNames) == 0 {
-		return title
+	if len(groupParticipantDisplayNames) == 0 {
+		return "WhatsApp conversation"
 	}
 	return render.ConversationParticipantDisplayNamesPreviewForHumanOutput(
 		groupParticipantDisplayNames,
 		uint64(len(groupParticipantDisplayNames)),
 	)
+}
+
+// whatsappMessageConversationName is empty for a group without a title.
+func whatsappMessageConversationName(message store.Message) string {
+	if name := whatsappCounterpartyDisplayName(message.ChatName, message.ChatJID); name != "" {
+		return name
+	}
+	if message.FromMe || message.ChatKind == "group" {
+		return ""
+	}
+	return whatsappCounterpartyDisplayName(message.SenderName, message.SenderJID)
 }
 
 // whatsappMessageSenderDisplayName returns "" when WhatsApp kept only an
@@ -391,18 +393,16 @@ func conversationParticipantIdentitiesObservedByTrawlerArchive(
 	return projectedParticipantIdentities
 }
 
-func conversationParticipantDisplayNamesFromIdentitiesObservedByTrawlerArchive(
-	participantIdentities []store.ConversationParticipantIdentity,
-) []string {
-	displayNames := make([]string, 0, len(participantIdentities))
-	for _, participantIdentity := range conversationParticipantIdentitiesObservedByTrawlerArchive(
-		participantIdentities,
-	) {
-		if displayName := participantIdentity.GetPersonDisplayName(); displayName != "" {
-			displayNames = append(displayNames, displayName)
-		}
+func conversationParticipantDisplayNames(ctx context.Context, st *store.Store, chatJID string) ([]string, error) {
+	participantIdentities, err := st.ConversationParticipantIdentitiesObservedByTrawlerArchive(ctx, chatJID)
+	if err != nil {
+		return nil, err
 	}
-	return displayNames
+	displayNames := make([]string, 0, len(participantIdentities))
+	for _, participantIdentity := range conversationParticipantIdentitiesObservedByTrawlerArchive(participantIdentities) {
+		displayNames = append(displayNames, participantIdentity.GetPersonDisplayName())
+	}
+	return resolvedParticipantNames(displayNames), nil
 }
 
 func outputField(value string) string {
