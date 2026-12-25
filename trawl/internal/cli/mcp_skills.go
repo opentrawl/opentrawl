@@ -11,6 +11,13 @@ import (
 //go:embed skill/personal-wiki/SKILL.md
 var canonicalPersonalWikiSkillMarkdown string
 
+// PersonalWikiPrompt is the personal wiki skill without its frontmatter, for
+// a person to paste into an AI app.
+func PersonalWikiPrompt() string {
+	_, prompt, _ := strings.Cut(canonicalPersonalWikiSkillMarkdown, "\n---\n")
+	return strings.TrimSpace(prompt)
+}
+
 const (
 	mcpSkillsResultTypeComplete = "complete"
 	mcpSkillsCacheTTLMs         = 300000

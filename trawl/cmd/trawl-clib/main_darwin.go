@@ -17,4 +17,9 @@ func OpenTrawlRunCommandLine(argumentCount C.int, argumentVector **C.char) C.int
 	return C.int(cli.RunCommandLine(arguments))
 }
 
+//export OpenTrawlPersonalWikiPrompt
+func OpenTrawlPersonalWikiPrompt() *C.char {
+	return C.CString(cli.PersonalWikiPrompt())
+}
+
 func main() {}
