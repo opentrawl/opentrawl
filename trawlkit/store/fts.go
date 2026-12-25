@@ -193,6 +193,10 @@ func AppendEastAsianCharacterPairsForFTS5(text string) string {
 	return text + " " + strings.Join(bigrams, " ")
 }
 
+func ContainsEastAsianScript(text string) bool {
+	return strings.ContainsFunc(text, IsEastAsianScriptRune)
+}
+
 // ReplaceEastAsianRunsWithCharacterPairsForFTS5 replaces each run of Han,
 // Kana, or Hangul characters with space-separated overlapping two-character
 // pieces so SQLite's word tokenizer indexes East Asian substrings.
@@ -260,28 +264,82 @@ func FTS5QueryFromWordTokens(queryText string, transformToken func(string) strin
 	return strings.Join(tokens, " ")
 }
 
-// FTS5QueryFromExpandedFields expands queryText with AppendEastAsianCharacterPairsForFTS5
-// and emits safe quoted whitespace-separated FTS5 terms.
-func FTS5QueryFromExpandedFields(queryText string) string {
-	trimmed := strings.TrimSpace(queryText)
-	if trimmed == "" {
-		return ""
-	}
-	expanded := AppendEastAsianCharacterPairsForFTS5(trimmed)
-	tokens := strings.Fields(expanded)
-	if len(tokens) == 0 {
-		return ""
-	}
-	quoted := make([]string, 0, len(tokens))
-	for _, tok := range tokens {
-		clean := strings.Trim(tok, `"'`)
-		clean = strings.ReplaceAll(clean, `"`, "")
-		if clean == "" {
+// FTS5QueryFromSearchWords reads what a person typed as a search over text
+// indexed by AppendEastAsianCharacterPairsForFTS5. Every word must match.
+// Words in double quotes must match next to each other. OR in capitals between
+// two words accepts what stands on either side of it.
+func FTS5QueryFromSearchWords(queryText string) string {
+	queryParts := splitSearchQuery(queryText)
+	var expression []string
+	previousPartIsWord := false
+	for partIndex, queryPart := range queryParts {
+		if queryPart.isOperatorBetweenWords && previousPartIsWord &&
+			partIndex+1 < len(queryParts) && !queryParts[partIndex+1].isOperatorBetweenWords {
+			expression = append(expression, queryPart.text)
+			previousPartIsWord = false
 			continue
 		}
-		quoted = append(quoted, `"`+clean+`"`)
+		expression = append(expression, fts5PhrasesForSearchWordOrPhrase(queryPart.text)...)
+		previousPartIsWord = true
 	}
-	return strings.Join(quoted, " ")
+	return strings.Join(expression, " ")
+}
+
+// fts5PhrasesForSearchWordOrPhrase matches East Asian text by the character
+// pairs that follow it in the index: in order, they spell the text itself.
+func fts5PhrasesForSearchWordOrPhrase(wordOrPhrase string) []string {
+	if !ContainsEastAsianScript(wordOrPhrase) {
+		return []string{FTS5Phrase(wordOrPhrase)}
+	}
+	var phrases []string
+	for _, word := range strings.Fields(wordOrPhrase) {
+		characterPairs := strings.TrimPrefix(AppendEastAsianCharacterPairsForFTS5(word), word)
+		if strings.TrimSpace(characterPairs) == "" {
+			phrases = append(phrases, FTS5Phrase(word))
+			continue
+		}
+		phrases = append(phrases, FTS5Phrase(characterPairs))
+	}
+	return phrases
+}
+
+// SearchWordsAndPhrases lists the words and quoted phrases of a search.
+func SearchWordsAndPhrases(queryText string) []string {
+	var wordsAndPhrases []string
+	for _, queryPart := range splitSearchQuery(queryText) {
+		if !queryPart.isOperatorBetweenWords {
+			wordsAndPhrases = append(wordsAndPhrases, queryPart.text)
+		}
+	}
+	return wordsAndPhrases
+}
+
+type searchQueryPart struct {
+	text                   string
+	isOperatorBetweenWords bool
+}
+
+func splitSearchQuery(queryText string) []searchQueryPart {
+	var queryParts []searchQueryPart
+	for segmentIndex, segment := range strings.Split(queryText, `"`) {
+		segmentIsQuotedPhrase := segmentIndex%2 == 1
+		if segmentIsQuotedPhrase {
+			if strings.ContainsFunc(segment, IsFTS5WordRune) {
+				queryParts = append(queryParts, searchQueryPart{text: strings.TrimSpace(segment)})
+			}
+			continue
+		}
+		for _, word := range strings.Fields(segment) {
+			// Punctuation alone, as in "M & S", is not indexed.
+			if strings.ContainsFunc(word, IsFTS5WordRune) {
+				queryParts = append(queryParts, searchQueryPart{
+					text:                   word,
+					isOperatorBetweenWords: word == "OR",
+				})
+			}
+		}
+	}
+	return queryParts
 }
 
 // FTS5Snippet returns a plain text search fragment centred near a query match.

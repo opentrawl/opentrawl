@@ -280,6 +280,9 @@ number shown. `--after` and `--before` accept dates or times. `--who` resolves a
 person to the exact identifiers known by each relevant trawler before search.
 A trawler can explicitly declare that it also matches resolved display names.
 
+Every search word must match. Double quotes hold a phrase together, and `OR` in
+capitals accepts the words on either side.
+
 Person matches carry the display name, useful alternative names, the value that
 matched the query, contributing trawlers, message count and link. The CLI uses
 message count first when it orders several people.

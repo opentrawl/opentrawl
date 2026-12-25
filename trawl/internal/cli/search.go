@@ -12,7 +12,7 @@ import (
 )
 
 type SearchCmd struct {
-	Query   []string `arg:"" optional:"" name:"words" help:"Words to find; optional with --who, --after or --before"`
+	Query   []string `arg:"" optional:"" name:"words" help:"Words that must all match; optional with --who, --after or --before. Use \"quotes\" for a phrase, and OR between words"`
 	Trawler string   `name:"trawler" aliases:"source" placeholder:"TRAWLERS" help:"Trawler names, separated by commas"`
 	Limit   int      `name:"limit" default:"20" placeholder:"COUNT" help:"Maximum number of results"`
 	After   string   `name:"after" placeholder:"DATE" help:"${on_or_after_date_option_description}"`

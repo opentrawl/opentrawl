@@ -606,7 +606,7 @@ func CalendarDateOfRecordWithoutTimeOfDay(occurredUnixSeconds int64, utcOffsetSe
 }
 
 func buildFTS5QueryExpression(raw string) string {
-	return store.FTS5QueryFromExpandedFields(raw)
+	return store.FTS5QueryFromSearchWords(raw)
 }
 
 func containsString(items []string, target string) bool {
