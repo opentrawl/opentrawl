@@ -192,7 +192,7 @@ func (s *Store) streamTwitterTweets(
 }
 
 // QuotedTweetLine is how a quoted post reads under the quoting post.
-func QuotedTweetLine(quoted QuotedTweet) string {
+func QuotedTweetLine(quoted LinkedTweet) string {
 	author := DisplayName(quoted.AuthorName, quoted.AuthorHandle)
 	if strings.TrimSpace(quoted.AuthorName) == "" && strings.TrimSpace(quoted.AuthorHandle) == "" {
 		author = "a post"

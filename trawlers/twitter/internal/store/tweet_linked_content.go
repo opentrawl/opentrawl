@@ -6,9 +6,10 @@ import (
 	"strings"
 )
 
-// QuotedTweet is the post another post quotes, as the archive knows it.
-type QuotedTweet struct {
+// LinkedTweet is a post another post quotes or answers, or an answer to it.
+type LinkedTweet struct {
 	ID           string
+	AuthorID     string
 	AuthorHandle string
 	AuthorName   string
 	// TextWithExpandedLinks has its t.co links replaced where X said where
@@ -17,20 +18,48 @@ type QuotedTweet struct {
 	ArchivedInThisArchive bool
 }
 
-// PublicURL is the x.com address of the quoted post.
-func (q QuotedTweet) PublicURL() string {
-	handle := strings.TrimPrefix(strings.TrimSpace(q.AuthorHandle), "@")
-	if handle == "" {
-		handle = "i"
+func linkedArchivedTweet(tweet Tweet) LinkedTweet {
+	return LinkedTweet{
+		ID:                    tweet.ID,
+		AuthorID:              tweet.AuthorID,
+		AuthorHandle:          tweet.AuthorHandle,
+		AuthorName:            tweet.AuthorName,
+		TextWithExpandedLinks: TweetTextWithExpandedLinks(tweet),
+		ArchivedInThisArchive: true,
 	}
-	return "https://x.com/" + handle + "/status/" + q.ID
+}
+
+func (t LinkedTweet) PublicURL() string { return PublicPostURL(t.AuthorHandle, t.ID) }
+
+// PublicPostURL is a post's address on x.com. X finds a post by its ID alone,
+// so the address also works when the author is unknown.
+func PublicPostURL(authorHandle, tweetID string) string {
+	authorHandle = strings.TrimPrefix(strings.TrimSpace(authorHandle), "@")
+	if authorHandle == "" {
+		authorHandle = "i"
+	}
+	return "https://x.com/" + authorHandle + "/status/" + tweetID
+}
+
+type MediaAttachmentKind string
+
+const (
+	MediaAttachmentPicture         MediaAttachmentKind = "photo"
+	MediaAttachmentVideo           MediaAttachmentKind = "video"
+	MediaAttachmentAnimatedPicture MediaAttachmentKind = "animated_gif"
+)
+
+type MediaAttachment struct {
+	Kind MediaAttachmentKind
+	URL  string
 }
 
 // TweetLinkedContent is what a tweet's stored X payload says about the
-// links in its text and the post it quotes.
+// links in its text, its pictures and videos, and the post it quotes.
 type TweetLinkedContent struct {
 	ExpandedURLByShortenedURL map[string]string
-	QuotedTweetFromPayload    *QuotedTweet
+	MediaAttachments          []MediaAttachment
+	QuotedTweetFromPayload    *LinkedTweet
 }
 
 // storedXTweetPayload covers the three payload shapes the archive keeps:
@@ -39,12 +68,49 @@ type storedXTweetPayload struct {
 	Entities           xURLEntities            `json:"entities"`
 	Legacy             xGraphQLTweetLegacy     `json:"legacy"`
 	QuotedStatusResult xGraphQLTweetResultSlot `json:"quoted_status_result"`
-	QuotedTweet        *importedQuotedTweet    `json:"quotedTweet"`
+	// NoteTweet is the whole text of a long post, with links of its own.
+	NoteTweet struct {
+		NoteTweetResults struct {
+			Result struct {
+				EntitySet xURLEntities `json:"entity_set"`
+			} `json:"result"`
+		} `json:"note_tweet_results"`
+	} `json:"note_tweet"`
+	QuotedTweet *importedQuotedTweet `json:"quotedTweet"`
+	Media       []struct {
+		Kind MediaAttachmentKind `json:"type"`
+		URL  string              `json:"url"`
+	} `json:"media"`
 }
 
 type xURLEntities struct {
-	URLs  []xURLEntity `json:"urls"`
-	Media []xURLEntity `json:"media"`
+	URLs  []xURLEntity   `json:"urls"`
+	Media []xMediaEntity `json:"media"`
+}
+
+type xMediaEntity struct {
+	xURLEntity
+	Kind       MediaAttachmentKind `json:"type"`
+	PictureURL string              `json:"media_url_https"`
+	VideoInfo  struct {
+		Variants []struct {
+			Bitrate int    `json:"bitrate"`
+			URL     string `json:"url"`
+		} `json:"variants"`
+	} `json:"video_info"`
+}
+
+// attachment prefers the best video file to the still picture that stands for
+// it. X gives streaming playlists no bitrate.
+func (m xMediaEntity) attachment() MediaAttachment {
+	attachment := MediaAttachment{Kind: m.Kind, URL: m.PictureURL}
+	bestBitrate := -1
+	for _, variant := range m.VideoInfo.Variants {
+		if strings.Contains(variant.URL, ".mp4") && variant.Bitrate > bestBitrate {
+			attachment.URL, bestBitrate = variant.URL, variant.Bitrate
+		}
+	}
+	return attachment
 }
 
 type xURLEntity struct {
@@ -53,8 +119,9 @@ type xURLEntity struct {
 }
 
 type xGraphQLTweetLegacy struct {
-	FullText string       `json:"full_text"`
-	Entities xURLEntities `json:"entities"`
+	FullText         string       `json:"full_text"`
+	Entities         xURLEntities `json:"entities"`
+	ExtendedEntities xURLEntities `json:"extended_entities"`
 }
 
 type xGraphQLTweetResultSlot struct {
@@ -105,6 +172,14 @@ func ReadTweetLinkedContent(rawJSON string) TweetLinkedContent {
 	}
 	content.addURLEntities(payload.Entities)
 	content.addURLEntities(payload.Legacy.Entities)
+	content.addURLEntities(payload.Legacy.ExtendedEntities)
+	content.addURLEntities(payload.NoteTweet.NoteTweetResults.Result.EntitySet)
+	for _, media := range payload.Legacy.ExtendedEntities.Media {
+		content.MediaAttachments = append(content.MediaAttachments, media.attachment())
+	}
+	for _, media := range payload.Media {
+		content.MediaAttachments = append(content.MediaAttachments, MediaAttachment{Kind: media.Kind, URL: media.URL})
+	}
 	if quoted := payload.QuotedStatusResult.Result; quoted != nil {
 		if quoted.Tweet != nil {
 			quoted = quoted.Tweet
@@ -115,7 +190,7 @@ func ReadTweetLinkedContent(rawJSON string) TweetLinkedContent {
 			names = quoted.Core.UserResults.Result.Legacy
 		}
 		if quoted.RestID != "" {
-			content.QuotedTweetFromPayload = &QuotedTweet{
+			content.QuotedTweetFromPayload = &LinkedTweet{
 				ID:                    quoted.RestID,
 				AuthorHandle:          names.ScreenName,
 				AuthorName:            names.Name,
@@ -124,7 +199,7 @@ func ReadTweetLinkedContent(rawJSON string) TweetLinkedContent {
 		}
 	}
 	if imported := payload.QuotedTweet; imported != nil && imported.ID != "" {
-		content.QuotedTweetFromPayload = &QuotedTweet{
+		content.QuotedTweetFromPayload = &LinkedTweet{
 			ID:                    imported.ID,
 			AuthorHandle:          imported.Author.Username,
 			AuthorName:            imported.Author.Name,
@@ -135,7 +210,11 @@ func ReadTweetLinkedContent(rawJSON string) TweetLinkedContent {
 }
 
 func (c TweetLinkedContent) addURLEntities(entities xURLEntities) {
-	for _, entity := range append(entities.URLs, entities.Media...) {
+	links := entities.URLs
+	for _, media := range entities.Media {
+		links = append(links, media.xURLEntity)
+	}
+	for _, entity := range links {
 		shortened := strings.TrimSpace(entity.ShortenedURL)
 		expanded := strings.TrimSpace(entity.ExpandedURL)
 		if strings.HasPrefix(shortened, "https://t.co/") && expanded != "" {
@@ -167,9 +246,9 @@ func TweetTextWithExpandedLinks(tweet Tweet) string {
 	return ReadTweetLinkedContent(tweet.RawJSON).ExpandShortenedURLs(tweet.Text)
 }
 
-// QuotedTweetOf returns the post a tweet quotes: the archived post when the
+// quotedTweetOf returns the post a tweet quotes: the archived post when the
 // archive holds it, otherwise what X stored with the quoting tweet.
-func (s *Store) QuotedTweetOf(ctx context.Context, tweet Tweet) (*QuotedTweet, error) {
+func (s *Store) quotedTweetOf(ctx context.Context, tweet Tweet) (*LinkedTweet, error) {
 	quotedID := strings.TrimSpace(tweet.QuotedTweetID)
 	if quotedID == "" {
 		return nil, nil
@@ -187,23 +266,19 @@ func (s *Store) QuotedTweetOf(ctx context.Context, tweet Tweet) (*QuotedTweet, e
 	return nil, nil
 }
 
-func (s *Store) archivedQuotedTweets(ctx context.Context, where string, args ...any) (map[string]QuotedTweet, error) {
-	rows, err := s.db.QueryContext(ctx, `select t.id, coalesce(t.author_handle, ''), coalesce(t.author_name, ''),
-coalesce(t.text, ''), coalesce(t.raw_json, '') from tweets t `+where, args...)
+func (s *Store) archivedQuotedTweets(ctx context.Context, where string, args ...any) (map[string]LinkedTweet, error) {
+	rows, err := s.db.QueryContext(ctx, `select `+tweetSelectColumns("t")+` from tweets t `+where, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	quotedTweets := map[string]QuotedTweet{}
+	quotedTweets := map[string]LinkedTweet{}
 	for rows.Next() {
-		var quoted QuotedTweet
-		var text, rawJSON string
-		if err := rows.Scan(&quoted.ID, &quoted.AuthorHandle, &quoted.AuthorName, &text, &rawJSON); err != nil {
+		tweet, err := scanTweet(rows)
+		if err != nil {
 			return nil, err
 		}
-		quoted.TextWithExpandedLinks = ReadTweetLinkedContent(rawJSON).ExpandShortenedURLs(text)
-		quoted.ArchivedInThisArchive = true
-		quotedTweets[quoted.ID] = quoted
+		quotedTweets[tweet.ID] = linkedArchivedTweet(tweet)
 	}
 	return quotedTweets, rows.Err()
 }
