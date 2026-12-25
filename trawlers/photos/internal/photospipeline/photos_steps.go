@@ -63,7 +63,7 @@ func (lookUpPlacesNearSpotBinding) SelectPendingPhotosStepInputsNewestFirst(
 	return photosArchive.SelectCameraSpotsWaitingForPlaceLookupNewestFirst(
 		ctx,
 		workSelection.Limit,
-		workSelection.SelectionTime,
+		workSelection.RetryFailuresDueBy,
 		workSelection.OnlyApplePhotoUUID,
 		workSelection.RetryPermanentlyFailedWork,
 		func(cameraSpot photosarchive.CameraSpot) *photosstep.LookUpPlacesNearSpotRequest {

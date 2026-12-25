@@ -42,7 +42,7 @@ type PhotosStepWorkSelection struct {
 	Limit                       int
 	IncludeStaleCards           bool
 	RetryPermanentlyFailedWork  bool
-	SelectionTime               time.Time
+	RetryFailuresDueBy          time.Time
 	ReadWithoutCreatingSnapshot bool
 }
 

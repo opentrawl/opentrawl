@@ -29,7 +29,7 @@ func (binding fetchPictureBinding) SelectPendingPhotosStepInputsNewestFirst(
 			return cached
 		}
 	}
-	return photosArchive.SelectApplePhotosWaitingForPictureFetchNewestFirst(ctx, workSelection.Limit, workSelection.SelectionTime,
+	return photosArchive.SelectApplePhotosWaitingForPictureFetchNewestFirst(ctx, workSelection.Limit, workSelection.RetryFailuresDueBy,
 		workSelection.RetryPermanentlyFailedWork, workSelection.OnlyApplePhotoUUID, binding.pictureLongEdgePixelLimit, cachedPictureExists)
 }
 

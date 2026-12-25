@@ -198,6 +198,9 @@ labelled plain-text sections; an answer that breaks the format is asked once
 more, then stored as invalid. A refused key or used quota stops the run.
 Photos absent from Apple's library are never carded and keep their cards.
 
+Any step run with `--photo` tries a failed photo again at once, without waiting
+for its retry time. A failure with no retry time still needs `--retry-failed`.
+
 `trawl photos run fetch_picture` makes each photo's picture into an upright
 sRGB JPEG, at most 2576 pixels on the long edge by default (configurable with
 `picture_long_edge_pixel_limit`), and reads the compass bearing

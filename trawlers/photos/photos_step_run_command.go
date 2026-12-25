@@ -84,6 +84,18 @@ func (c *Crawler) runPhotosStepCommand(ctx context.Context, req *trawlkit.Trawle
 	if err != nil {
 		return nil, err
 	}
+	retryFailuresDueBy := time.Now()
+	if runFlags.onlyApplePhotoUUID != "" && photosStepName != photosstep.PhotosStepName_PHOTOS_STEP_NAME_READ_APPLE_LIBRARY {
+		storedPhotos, err := photosArchive.ReadStoredAppleLibraryPhotoFacts(ctx, []string{runFlags.onlyApplePhotoUUID})
+		if err != nil {
+			return nil, err
+		}
+		if len(storedPhotos) == 0 {
+			return nil, render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounPhoto)
+		}
+		// Whoever names one photo wants it now, not at its next retry time.
+		retryFailuresDueBy = retryFailuresDueBy.AddDate(100, 0, 0)
+	}
 	var photoCardWriting photospipeline.PhotoCardWriting
 	if photosStepName == photosstep.PhotosStepName_PHOTOS_STEP_NAME_WRITE_PHOTO_CARD {
 		if photoCardWriting, err = c.photoCardWriting(req.TrawlerArchivePaths.TrawlerArchivePath); err != nil {
@@ -106,7 +118,7 @@ func (c *Crawler) runPhotosStepCommand(ctx context.Context, req *trawlkit.Trawle
 			Limit:                       runFlags.limit,
 			IncludeStaleCards:           runFlags.remakeStaleCards,
 			RetryPermanentlyFailedWork:  runFlags.retryPermanentlyFailedWork,
-			SelectionTime:               time.Now(),
+			RetryFailuresDueBy:          retryFailuresDueBy,
 			ReadWithoutCreatingSnapshot: runFlags.runWithoutStoringOutput,
 		},
 		StoreStepOutputs: !runFlags.runWithoutStoringOutput,

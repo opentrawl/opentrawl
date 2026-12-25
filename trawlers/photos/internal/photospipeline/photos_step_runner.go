@@ -113,7 +113,7 @@ func (photosPipeline *PhotosPipeline) RunPhotosStep(
 // only by `trawl photos run`.
 func (photosPipeline *PhotosPipeline) RunPhotosUpdateChain(ctx context.Context, photosRunLog *cklog.Run) error {
 	runOptions := PhotosStepRunOptions{
-		WorkSelection:    PhotosStepWorkSelection{Limit: photosarchive.NoWorkListLimit, SelectionTime: time.Now()},
+		WorkSelection:    PhotosStepWorkSelection{Limit: photosarchive.NoWorkListLimit, RetryFailuresDueBy: time.Now()},
 		StoreStepOutputs: true,
 		PhotosRunLog:     photosRunLog,
 	}

@@ -63,7 +63,7 @@ func (binding writePhotoCardBinding) SelectPendingPhotosStepInputsNewestFirst(
 	photosArchive *photosarchive.PhotosArchive,
 	workSelection PhotosStepWorkSelection,
 ) ([]*photosstep.WritePhotoCardRequest, error) {
-	photosReadyForCard, err := photosArchive.SelectPhotosReadyForCardNewestFirst(ctx, workSelection.SelectionTime,
+	photosReadyForCard, err := photosArchive.SelectPhotosReadyForCardNewestFirst(ctx, workSelection.RetryFailuresDueBy,
 		workSelection.OnlyApplePhotoUUID, workSelection.RetryPermanentlyFailedWork, workSelection.IncludeStaleCards)
 	if err != nil {
 		return nil, err
