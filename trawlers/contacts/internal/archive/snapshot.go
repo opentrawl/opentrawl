@@ -37,6 +37,12 @@ type sourceContactRow struct {
 	UpdatedAt time.Time
 }
 
+// movedSourceContact records that an update joined a contact to another person.
+type movedSourceContact struct {
+	previousPersonID string
+	personID         string
+}
+
 // UpdateContactSnapshot replaces one source's current contact snapshot. The
 // source-contact-to-person link is stored independently, making grouping
 // reversible while keeping source facts replaceable on later updates.
@@ -87,6 +93,7 @@ func (s *Store) updateContactSnapshot(ctx context.Context, source string, contac
 	}
 	seen := make(map[string]bool, len(contacts))
 	affected := map[string]bool{}
+	var movedContacts []movedSourceContact
 	pendingAvatars := map[string]*model.SourceAvatar{}
 	stats := SnapshotStats{}
 	for _, contact := range cleaned {
@@ -96,12 +103,15 @@ func (s *Store) updateContactSnapshot(ctx context.Context, source string, contac
 		}
 		seen[sourceID] = true
 		var err error
-		people, err = s.upsertSnapshotSourceContact(ctx, source, sourceID, contact, byID, people, policy, now, affected, pendingAvatars, &stats)
+		people, err = s.upsertSnapshotSourceContact(ctx, source, sourceID, contact, byID, people, policy, now, affected, &movedContacts, pendingAvatars, &stats)
 		if err != nil {
 			return SnapshotStats{}, err
 		}
 	}
 	if err := s.removeUnseenSourceContacts(ctx, source, existing, seen, affected, &stats); err != nil {
+		return SnapshotStats{}, err
+	}
+	if err := s.moveDescriptionsOfPeopleLeftWithoutContacts(ctx, movedContacts); err != nil {
 		return SnapshotStats{}, err
 	}
 	repaired, err := s.repairHistoricalHouseholdGroups(ctx, source, policy, now)
@@ -144,6 +154,7 @@ func (s *Store) upsertSnapshotSourceContact(
 	policy contactMatchPolicy,
 	now time.Time,
 	affected map[string]bool,
+	movedContacts *[]movedSourceContact,
 	pendingAvatars map[string]*model.SourceAvatar,
 	stats *SnapshotStats,
 ) ([]model.Person, error) {
@@ -167,7 +178,7 @@ func (s *Store) upsertSnapshotSourceContact(
 	row.Contact = contact
 	row.UpdatedAt = now
 	if found {
-		if err := s.reconcileExistingSourceContactGrouping(ctx, &row, previousPersonID, policy, affected); err != nil {
+		if err := s.reconcileExistingSourceContactGrouping(ctx, &row, previousPersonID, policy, affected, movedContacts); err != nil {
 			return people, err
 		}
 	}
@@ -208,6 +219,7 @@ func (s *Store) reconcileExistingSourceContactGrouping(
 	previousPersonID string,
 	policy contactMatchPolicy,
 	affected map[string]bool,
+	movedContacts *[]movedSourceContact,
 ) error {
 	hasGroupingOverride, err := s.sourceContactHasGroupingOverride(ctx, row.Source, row.SourceID)
 	if err != nil || hasGroupingOverride {
@@ -220,6 +232,41 @@ func (s *Store) reconcileExistingSourceContactGrouping(
 	row.PersonID = matchingPersonID
 	affected[previousPersonID] = true
 	affected[matchingPersonID] = true
+	*movedContacts = append(*movedContacts, movedSourceContact{previousPersonID: previousPersonID, personID: matchingPersonID})
+	return nil
+}
+
+// moveDescriptionsOfPeopleLeftWithoutContacts lets the owner's description of
+// a person follow the contacts to the person they joined. A person who already
+// has a description keeps it.
+func (s *Store) moveDescriptionsOfPeopleLeftWithoutContacts(ctx context.Context, movedContacts []movedSourceContact) error {
+	for _, moved := range movedContacts {
+		result, err := s.database().ExecContext(ctx, `
+update people as joined
+set person_relationship_or_context_description = previous.person_relationship_or_context_description,
+    person_relationship_or_context_description_stated_date = previous.person_relationship_or_context_description_stated_date
+from people as previous
+where previous.id = ? and joined.id = ?
+  and previous.person_relationship_or_context_description <> ''
+  and joined.person_relationship_or_context_description = ''
+  and not exists (select 1 from source_contacts where person_id = previous.id)`, moved.previousPersonID, moved.personID)
+		if err != nil {
+			return err
+		}
+		descriptionsMoved, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if descriptionsMoved == 0 {
+			continue
+		}
+		if _, err := s.database().ExecContext(ctx, `
+update people
+set person_relationship_or_context_description = '', person_relationship_or_context_description_stated_date = ''
+where id = ?`, moved.previousPersonID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
