@@ -385,10 +385,10 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
           let first = model.searchMatches.first
         {
           interaction.selectedSearchMatchIdentifier = first.id
-          Task { await model.open(first) }
         }
       }
     }
+    .onChange(of: interaction.selectedSearchMatchIdentifier) { openSelectedResult() }
     .onChange(of: trawlerStatuses) {
       emptyBrowseCountByID = [:]
       searchMatchCountsFromLastSearchOfAllApps = nil
@@ -647,7 +647,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
       selectedSearchMatchIdentifier: $interaction.selectedSearchMatchIdentifier,
       focus: $focus,
       onReturn: openSelectedResult,
-      onSelectionChanged: open,
       onLoadMore: {
         Task { await model.loadMore() }
       }
@@ -683,7 +682,9 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
     return terms
   }
 
+  /// A row opens when it becomes selected, so closing its record deselects it.
   private func closeOpenedRecord() {
+    interaction.selectedSearchMatchIdentifier = nil
     model.clearOpenResult()
     focus = .results
   }
@@ -711,15 +712,9 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
     Task { await interaction.handleReturn() }
   }
 
-  private func open(_ searchMatch: SearchMatch) {
-    interaction.selectedSearchMatchIdentifier = searchMatch.id
-    Task { await model.open(searchMatch) }
-  }
-
   private func handleEscape() {
     if model.openPhase != .idle {
-      model.clearOpenResult()
-      focus = .results
+      closeOpenedRecord()
     } else if !interaction.query.isEmpty {
       interaction.query = ""
     }

@@ -43,7 +43,6 @@ struct SearchResultsList: View {
   @Binding var selectedSearchMatchIdentifier: SearchMatch.ID?
   @FocusState.Binding var focus: SearchFocus?
   let onReturn: () -> Void
-  let onSelectionChanged: (SearchMatch) -> Void
   let onLoadMore: () -> Void
 
   private struct MonthSection: Identifiable {
@@ -135,12 +134,6 @@ struct SearchResultsList: View {
       }
       .listStyle(.inset)
       .focused($focus, equals: .results)
-      .onChange(of: selectedSearchMatchIdentifier) { _, newID in
-        guard let newID,
-          let match = searchMatches.first(where: { $0.id == newID })
-        else { return }
-        onSelectionChanged(match)
-      }
       .onKeyPress(.return) {
         guard selectedSearchMatchIdentifier != nil else { return .ignored }
         onReturn()
