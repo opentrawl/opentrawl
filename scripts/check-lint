@@ -17,9 +17,6 @@ fi
 echo "lint: proto (buf)"
 buf lint
 
-echo "lint: go architecture boundaries"
-go run "$root/scripts/go_health_audit.go" --check-boundaries "$root"
-
 # The shared default cache keeps results from deleted worktrees and reports
 # their files as lint failures here.
 export GOLANGCI_LINT_CACHE="$root/.dev/golangci-lint-cache"

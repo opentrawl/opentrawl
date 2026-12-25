@@ -1,6 +1,5 @@
 # Hard zero-noise Swift safety and hygiene gates enforced by scripts/check-lint.
-# Size and complexity metrics live in scripts/check-health so they are tracked
-# objectively without encouraging artificial splits.
+# Size and complexity rules are left out because they encourage artificial splits.
 
 included:
   - app/Sources
