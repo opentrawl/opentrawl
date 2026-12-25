@@ -37,56 +37,22 @@ public struct TrawlRuntimeConfiguration: Sendable, Equatable {
 
 public struct ProcessTrawlClient: TrawlClient {
   private static let logger = Logger(subsystem: "app.opentrawl.trawl", category: "helper")
-  static let defaultSearchDeadline: Duration = .seconds(10)
-  static let defaultOperationDeadline: Duration = .seconds(30)
-  static let defaultUpdateTrawlerDeadline: Duration = .seconds(31 * 60)
+  private static let searchDeadline: Duration = .seconds(10)
+  private static let operationDeadline: Duration = .seconds(30)
+  private static let updateDeadline: Duration = .seconds(31 * 60)
 
   private let binaryURL: URL
   private let stateRoot: String?
-  private let searchDeadline: Duration
-  private let operationDeadline: Duration
-  private let receiveReceipt: (@Sendable (ProcessBoundaryReceipt) -> Void)?
-
-  public init(binaryURL: URL = ProcessTrawlClient.embeddedBinary) {
-    let configuration = TrawlRuntimeConfiguration(
-      helperURL: binaryURL,
-      stateRoot: ProcessInfo.processInfo.environment[
-        TrawlRuntimeConfiguration.stateRootEnvironmentKey]
-    )
-    self.init(configuration: configuration)
-  }
 
   public init(configuration: TrawlRuntimeConfiguration) {
     binaryURL = configuration.helperURL
     stateRoot = configuration.stateRoot
-    searchDeadline = Self.defaultSearchDeadline
-    operationDeadline = Self.defaultOperationDeadline
-    receiveReceipt = nil
-  }
-
-  init(
-    binaryURL: URL,
-    stateRoot: String? = nil,
-    searchDeadline: Duration = ProcessTrawlClient.defaultSearchDeadline,
-    operationDeadline: Duration = ProcessTrawlClient.defaultOperationDeadline,
-    receiveReceipt: @escaping @Sendable (ProcessBoundaryReceipt) -> Void
-  ) {
-    self.binaryURL = binaryURL
-    self.stateRoot = stateRoot
-    self.searchDeadline = searchDeadline
-    self.operationDeadline = operationDeadline
-    self.receiveReceipt = receiveReceipt
-  }
-
-  public static var embeddedBinary: URL {
-    Bundle.main.bundleURL
-      .appendingPathComponent("Contents/Helpers/trawl", isDirectory: false)
   }
 
   public func status() async throws -> FederatedTrawlerStatusOperation {
     try await response(
       arguments: ["__app", "status"],
-      deadline: operationDeadline,
+      deadline: Self.operationDeadline,
       as: Trawl_Federation_FederatedTrawlerStatusOperation.self
     ).decodedFederatedTrawlerStatusOperation()
   }
@@ -104,7 +70,7 @@ public struct ProcessTrawlClient: TrawlClient {
       + registeredTrawlers.flatMap { ["--trawler", $0.registeredTrawlerIdentity] }
     return try await federatedTrawlerArchiveUpdateOperation(
       arguments: arguments,
-      deadline: Self.defaultUpdateTrawlerDeadline,
+      deadline: Self.updateDeadline,
       progress: progress
     )
   }
@@ -131,7 +97,7 @@ public struct ProcessTrawlClient: TrawlClient {
     }
     return try await response(
       arguments: arguments,
-      deadline: searchDeadline,
+      deadline: Self.searchDeadline,
       as: Trawl_Federation_FederatedTrawlerSearchOperation.self
     ).decodedFederatedTrawlerSearchOperation()
   }
@@ -152,7 +118,7 @@ public struct ProcessTrawlClient: TrawlClient {
         link.globallyRoutableTrawlLink,
         anchor.recordAnchorIdentifier,
       ],
-      deadline: operationDeadline,
+      deadline: Self.operationDeadline,
       as: Trawl_Open_OpenResponse.self
     ).decodedOpenResponse()
     guard result.requestedTrawlLink == link,
@@ -167,18 +133,6 @@ public struct ProcessTrawlClient: TrawlClient {
     as messageType: Message.Type
   ) async throws -> Message where Message: SwiftProtobuf.Message {
     let result = try await run(arguments: arguments, deadline: deadline)
-    if !result.stderr.isEmpty {
-      Self.logger.error("Helper diagnostic: \(result.stderr, privacy: .private)")
-    }
-    if let framingError = result.framingError {
-      if result.exitCode != 0, result.stdout.isEmpty {
-        throw TrawlClientError.nonZeroExitBeforeFrame(result.exitCode)
-      }
-      throw framingError
-    }
-    if result.exitCode != 0, result.stdout.isEmpty {
-      throw TrawlClientError.nonZeroExitBeforeFrame(result.exitCode)
-    }
     guard let payload = result.payload else {
       throw TrawlClientError.invalidFrame
     }
@@ -195,20 +149,11 @@ public struct ProcessTrawlClient: TrawlClient {
     progress: @escaping @Sendable (TrawlerArchiveUpdateProgress) -> Void
   ) async throws -> FederatedTrawlerArchiveUpdateOperation {
     let events = TrawlerArchiveUpdateEventRecorder(progress: progress)
-    let result = try await run(
+    _ = try await run(
       arguments: arguments,
       deadline: deadline,
       receivePayload: events.receive
     )
-    if !result.stderr.isEmpty {
-      Self.logger.error("Helper diagnostic: \(result.stderr, privacy: .private)")
-    }
-    if let framingError = result.framingError {
-      throw framingError
-    }
-    if result.exitCode != 0, result.stdout.isEmpty {
-      throw TrawlClientError.nonZeroExitBeforeFrame(result.exitCode)
-    }
     return try events.result()
   }
 
@@ -229,8 +174,7 @@ public struct ProcessTrawlClient: TrawlClient {
     let invocation = ProcessInvocation(
       binaryURL: binaryURL,
       arguments: arguments,
-      stateRoot: stateRoot,
-      receiveReceipt: receiveReceipt
+      stateRoot: stateRoot
     )
     do {
       try invocation.process.run()
@@ -238,8 +182,9 @@ public struct ProcessTrawlClient: TrawlClient {
       throw TrawlClientError.launchFailed
     }
 
+    let result: ProcessResult
     do {
-      let result = try await withTaskCancellationHandler {
+      result = try await withTaskCancellationHandler {
         try await waitForResult(
           invocation,
           deadline: deadline,
@@ -248,12 +193,24 @@ public struct ProcessTrawlClient: TrawlClient {
       } onCancel: {
         invocation.terminateAfterGrace()
       }
+      if !result.stderr.isEmpty {
+        Self.logger.error("Helper diagnostic: \(result.stderr, privacy: .private)")
+      }
+      if result.terminatedBySignal, !invocation.terminationWasRequested {
+        throw TrawlClientError.terminatedBySignal(result.exitCode)
+      }
       try Task.checkCancellation()
-      return result
     } catch is CancellationError {
       invocation.terminateAfterGrace()
       throw TrawlClientError.cancelled
     }
+    if result.exitCode != 0, result.stdout.isEmpty {
+      throw TrawlClientError.nonZeroExitBeforeFrame(result.exitCode)
+    }
+    if let framingError = result.framingError {
+      throw framingError
+    }
+    return result
   }
 
   private func waitForResult(
@@ -262,15 +219,7 @@ public struct ProcessTrawlClient: TrawlClient {
     receivePayload: (@Sendable (Data) -> Void)?
   ) async throws -> ProcessResult {
     guard let deadline else {
-      let result = await invocation.waitForResult(receivePayload: receivePayload)
-      if let error = Self.unexpectedTerminationError(
-        terminatedBySignal: result.terminatedBySignal,
-        exitCode: result.exitCode,
-        terminationWasRequested: invocation.terminationWasRequested
-      ) {
-        throw error
-      }
-      return result
+      return await invocation.waitForResult(receivePayload: receivePayload)
     }
     return try await withThrowingTaskGroup(of: ProcessWaitOutcome.self) { group in
       group.addTask {
@@ -287,13 +236,6 @@ public struct ProcessTrawlClient: TrawlClient {
       }
       switch first {
       case .processResult(let result):
-        if let error = Self.unexpectedTerminationError(
-          terminatedBySignal: result.terminatedBySignal,
-          exitCode: result.exitCode,
-          terminationWasRequested: invocation.terminationWasRequested
-        ) {
-          throw error
-        }
         return result
       case .deadlineReached:
         invocation.terminateAfterGrace()
@@ -306,15 +248,6 @@ public struct ProcessTrawlClient: TrawlClient {
       }
     }
   }
-
-  static func unexpectedTerminationError(
-    terminatedBySignal: Bool,
-    exitCode: Int32,
-    terminationWasRequested: Bool
-  ) -> TrawlClientError? {
-    guard terminatedBySignal, !terminationWasRequested else { return nil }
-    return .terminatedBySignal(exitCode)
-  }
 }
 
 private enum ProcessWaitOutcome: Sendable {
@@ -326,17 +259,6 @@ private struct ProcessResult: Sendable {
   let stdout: Data
   let payload: Data?
   let framingError: TrawlClientError?
-  let stderr: Data
-  let terminatedBySignal: Bool
-  let exitCode: Int32
-}
-
-struct ProcessBoundaryReceipt: Sendable, Equatable {
-  let executableURL: URL
-  let arguments: [String]
-  let stateRoot: String?
-  let stdin: Data
-  let stdout: Data
   let stderr: Data
   let terminatedBySignal: Bool
   let exitCode: Int32
@@ -391,10 +313,6 @@ private final class TrawlerArchiveUpdateEventRecorder: @unchecked Sendable {
 }
 
 private final class ProcessInvocation: @unchecked Sendable {
-  private let binaryURL: URL
-  private let arguments: [String]
-  private let stateRoot: String?
-  private let receiveReceipt: (@Sendable (ProcessBoundaryReceipt) -> Void)?
   private let terminationLock = NSLock()
   private let exitLock = NSLock()
   private let exitSemaphore = DispatchSemaphore(value: 0)
@@ -408,13 +326,8 @@ private final class ProcessInvocation: @unchecked Sendable {
   init(
     binaryURL: URL,
     arguments: [String],
-    stateRoot: String?,
-    receiveReceipt: (@Sendable (ProcessBoundaryReceipt) -> Void)?
+    stateRoot: String?
   ) {
-    self.binaryURL = binaryURL
-    self.arguments = arguments
-    self.stateRoot = stateRoot
-    self.receiveReceipt = receiveReceipt
     process.executableURL = binaryURL
     process.arguments = arguments
     if let stateRoot {
@@ -461,7 +374,7 @@ private final class ProcessInvocation: @unchecked Sendable {
       terminateAfterGrace()
     }
     let exit = await exitTask.value
-    let result = ProcessResult(
+    return ProcessResult(
       stdout: frame.bytes,
       payload: frame.payload,
       framingError: frame.error,
@@ -469,19 +382,6 @@ private final class ProcessInvocation: @unchecked Sendable {
       terminatedBySignal: exit.terminatedBySignal,
       exitCode: exit.exitCode
     )
-    receiveReceipt?(
-      ProcessBoundaryReceipt(
-        executableURL: binaryURL,
-        arguments: arguments,
-        stateRoot: stateRoot,
-        stdin: Data(),
-        stdout: result.stdout,
-        stderr: result.stderr,
-        terminatedBySignal: result.terminatedBySignal,
-        exitCode: result.exitCode
-      )
-    )
-    return result
   }
 
   func terminateAfterGrace() {

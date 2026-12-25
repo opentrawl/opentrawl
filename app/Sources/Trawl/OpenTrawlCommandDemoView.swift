@@ -35,7 +35,8 @@ struct OpenTrawlCommandDemoView: View {
           outputColumnCount: outputColumnCount
         ),
         journey: OpenTrawlCommandDemoJourney(
-          client: ProcessTrawlClient(binaryURL: helperURL)
+          client: ProcessTrawlClient(
+            configuration: TrawlRuntimeConfiguration(helperURL: helperURL, stateRoot: nil))
         ),
         helperDirectoryPath: helperDirectoryPath,
         outputPresentation: Self.outputPresentation
