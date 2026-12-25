@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,10 +34,8 @@ func guardLine(line string) error {
 	if len(line) > maxSafeLineLength {
 		return ErrUnsafeLogLine
 	}
-	for _, pattern := range secretPatterns {
-		if pattern.MatchString(line) {
-			return ErrUnsafeLogLine
-		}
+	if containsSecretPattern(line) {
+		return ErrUnsafeLogLine
 	}
 	for _, match := range valuePattern.FindAllStringSubmatch(line, -1) {
 		if len(match) < 3 {
@@ -53,6 +52,12 @@ func guardLine(line string) error {
 		}
 	}
 	return nil
+}
+
+func containsSecretPattern(text string) bool {
+	return slices.ContainsFunc(secretPatterns, func(pattern *regexp.Regexp) bool {
+		return pattern.MatchString(text)
+	})
 }
 
 func guardProgress(event progressEvent) error {

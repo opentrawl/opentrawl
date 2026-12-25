@@ -159,7 +159,7 @@ func TestLogContract(t *testing.T) {
 
 				firstFailAt := base.Add(time.Hour)
 				fail1 := newTestRunAt(t, stateRoot, "run-f1", firstFailAt)
-				if err := fail1.Finish(errors.New("sync failed")); err != nil {
+				if err := fail1.Finish(errors.New(strings.Repeat("sync failed ", 200))); err != nil {
 					t.Fatal(err)
 				}
 				rejected := newTestRunAt(t, stateRoot, "run-rej", base.Add(90*time.Minute))

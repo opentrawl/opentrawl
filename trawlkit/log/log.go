@@ -16,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	identity "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/identity"
 )
@@ -81,7 +82,26 @@ func (owner OpenTrawlLogOwner) validatedLogDirectoryName() (string, error) {
 	return owner.logDirectoryName, nil
 }
 
+// InternalErrorLogMessage returns the text of an error in a form every log line
+// accepts: one line, no longer than one value may be. It withholds text that
+// may contain a secret.
 func InternalErrorLogMessage(err error) string {
+	message := singleLine(completeInternalErrorLogMessage(err))
+	if containsSecretPattern(message) {
+		return "error text withheld because it may contain a secret"
+	}
+	if len(message) <= maxContentValueLength {
+		return message
+	}
+	const omittedTextMarker = "…"
+	end := maxContentValueLength - len(omittedTextMarker)
+	for !utf8.RuneStart(message[end]) {
+		end--
+	}
+	return message[:end] + omittedTextMarker
+}
+
+func completeInternalErrorLogMessage(err error) string {
 	if err == nil {
 		return "unknown error"
 	}
@@ -233,10 +253,10 @@ func (r *Run) Finish(err error) error {
 	if errors.Is(err, context.Canceled) {
 		return r.write(LevelInfo, "finish", "outcome=cancelled", VisibilityInternal)
 	}
-	if logErr := r.Error("run_failed", err); logErr != nil {
-		return logErr
-	}
-	return r.write(LevelInfo, "finish", "outcome=error", VisibilityInternal)
+	return errors.Join(
+		r.Error("run_failed", err),
+		r.write(LevelInfo, "finish", "outcome=error", VisibilityInternal),
+	)
 }
 
 // FinishRejected closes a run whose input was rejected before any work ran
