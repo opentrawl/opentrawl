@@ -67,7 +67,11 @@ func (c *SearchCmd) execute(r *Runtime) (searchCommandExecution, error) {
 	var whoResolved *personMatchCandidate
 	var resolvedPersonMatchFactsFromTrawlers []*person.PersonMatchFactsFromTrawler
 	if whoInput != "" {
-		candidate, err := r.resolveExactlyOnePerson(installed, whoInput, func(personLink string) []string {
+		var trawlersThatMayKnowHandle []InstalledTrawler
+		if strings.TrimSpace(trawlerScope) != "" {
+			trawlersThatMayKnowHandle = selectedTrawlers
+		}
+		candidate, err := r.resolveExactlyOnePerson(installed, trawlersThatMayKnowHandle, whoInput, func(personLink string) []string {
 			return c.trawlCommandArgumentsForPerson(query, trawlerScope, personLink)
 		})
 		if err != nil {

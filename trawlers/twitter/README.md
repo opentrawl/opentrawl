@@ -51,6 +51,7 @@ trawl messages --trawler x --limit 20
 trawl x stats --window 30d --by views --limit 10
 trawl x spend
 trawl search "words" --trawler x
+trawl search "words" --trawler x --who @handle
 trawl open LINK
 ```
 

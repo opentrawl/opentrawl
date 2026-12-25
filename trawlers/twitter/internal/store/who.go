@@ -37,8 +37,8 @@ from profiles p
 where lower(coalesce(p.handle, '')) like ?
    or lower(coalesce(p.display_name, '')) like ?
    or p.author_id = ?
-order by dm_count desc, last_seen desc, p.author_id asc
-limit 25`, like, like, strings.TrimSpace(query))
+order by lower(coalesce(p.handle, '')) = ? desc, dm_count desc, last_seen desc, p.author_id asc
+limit 25`, like, like, strings.TrimSpace(query), normalized)
 	if err != nil {
 		return nil, err
 	}
