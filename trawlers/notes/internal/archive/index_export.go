@@ -12,8 +12,8 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit/unifiedindex"
 )
 
-// ExportArchiveIndexChanges streams all latest Apple Notes plus historical
-// note-version short references into core index.db.
+// ExportArchiveIndexChanges sends every note to search except those in Recently
+// Deleted, which keep only their links, as do all recovered note versions.
 func (s *Store) ExportArchiveIndexChanges(
 	ctx context.Context,
 	sinceOpaqueCursor string,
@@ -35,7 +35,7 @@ func (s *Store) ExportArchiveIndexChanges(
 		return nil
 	}
 
-	versionRefs, err := s.loadNoteVersionShortRefs(ctx)
+	linkOnlyEntries, err := s.loadNoteVersionShortRefs(ctx)
 	if err != nil {
 		return err
 	}
@@ -63,6 +63,13 @@ func (s *Store) ExportArchiveIndexChanges(
 			return fmt.Errorf("scan note for unified index: %w", err)
 		}
 		ref := trawlkit.NewCanonicalArchiveRecordReference(RefForNote(noteID))
+		if folder == recentlyDeletedFolder {
+			linkOnlyEntries = append(linkOnlyEntries, &indexcontract.ShortReferenceOnlyRegistrationEntry{
+				StableRecordReference:   ref,
+				ResolvedRecordReference: ref,
+			})
+			continue
+		}
 		modUnix, hasMod := parseNoteISOTime(modifiedAt)
 		var labels []string
 		if trimmedFolder := strings.TrimSpace(folder); trimmedFolder != "" {
@@ -88,7 +95,7 @@ func (s *Store) ExportArchiveIndexChanges(
 	}
 	return emit(&indexcontract.ArchiveIndexChangeBatch{
 		Upserts:                     upserts,
-		ShortReferenceOnlyEntries:   versionRefs,
+		ShortReferenceOnlyEntries:   linkOnlyEntries,
 		CompleteSnapshotReplacement: true,
 		NextOpaqueCursor:            nextCursor,
 	})
