@@ -45,7 +45,6 @@ fi
     --path trawl/calendar_event/calendar_event.proto \
     --path trawl/calendar/calendar.proto \
     --path trawl/conversation/conversation.proto \
-    --path trawl/command/command.proto \
     --path trawl/email/email.proto \
     --path trawl/federation/federation.proto \
     --path trawl/identity/identity.proto \
@@ -55,7 +54,6 @@ fi
     --path trawl/person/person.proto \
     --path trawl/photo/photo.proto \
     --path trawl/photos/step/photos_step.proto \
-    --path trawl/photos/knownplaces/known_places.proto \
     --path trawl/presentation/presentation.proto \
     --path trawl/search/search.proto \
     --path trawl/status/status.proto \
