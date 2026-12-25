@@ -7,6 +7,7 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit"
 	message "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/message"
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
+	presentation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/presentation"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
 	"github.com/opentrawl/opentrawl/twitter/internal/store"
 )
@@ -40,9 +41,9 @@ func (r *runtime) loadOpenRecord(canonicalRecordReference *trawlkit.CanonicalArc
 }
 
 func (r *runtime) loadOpenPostByID(id string) (*open.OpenRecord, error) {
-	var value openValue
+	var detail *presentation.TrawlerSpecificCommandDetailPresentation
 	err := r.withReadOnlyStore(func(st *store.Store) error {
-		result, err := st.OpenTweet(r.ctx, id)
+		opened, err := st.OpenTweet(r.ctx, id)
 		if errors.Is(err, store.ErrTweetNotFound) {
 			return r.contractError("not_found", render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounPost).Error())
 		}
@@ -53,24 +54,17 @@ func (r *runtime) loadOpenPostByID(id string) (*open.OpenRecord, error) {
 		if err != nil {
 			return err
 		}
-		quotedTweet, err := st.QuotedTweetOf(r.ctx, result.Tweet)
-		if err != nil {
-			return err
-		}
-		value = openValue{result: result, ownerAuthorID: ownerAuthorID, quotedTweet: quotedTweet}
+		detail = openedPostDetailPresentation(opened, ownerAuthorID)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	openedTwitterPostRecord := projectOpenRecord(value)
 	return &open.OpenRecord{
 		RecordTrawler:            r.c.RegisteredTrawlerDeclaration().RegisteredTrawler,
-		CanonicalRecordReference: openedTwitterPostRecord.GetCanonicalTwitterPostRecordReference(),
+		CanonicalRecordReference: trawlkit.NewCanonicalArchiveRecordReference(store.TweetRef(id)),
 		TypedOpenedRecord: &open.OpenRecord_TrawlerSpecificOpenedRecordPresentation{
-			TrawlerSpecificOpenedRecordPresentation: &open.TrawlerSpecificOpenedRecordPresentation{
-				DetailPresentation: projectOpenDetailPresentation(value),
-			},
+			TrawlerSpecificOpenedRecordPresentation: &open.TrawlerSpecificOpenedRecordPresentation{DetailPresentation: detail},
 		},
 	}, nil
 }

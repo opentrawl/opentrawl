@@ -98,6 +98,7 @@ func (r *Runtime) updateTrawler(
 	report, err := r.runTrawlerUpdateContext(ctx, trawler, trawlerArguments)
 	if err != nil {
 		r.logTrawlerDone(trawler, "update", started, err)
+		r.indexRecordsArchivedByFailedUpdate(ctx, trawler)
 		failureError := err
 		return nil, federation.FailureForError(trawler.RegisteredTrawlerManifest, failureError)
 	}
@@ -107,6 +108,18 @@ func (r *Runtime) updateTrawler(
 		RegisteredTrawlerDisplayName: trawlerHumanName(trawler),
 		TrawlerArchiveUpdateReport:   report,
 	}, nil
+}
+
+// indexRecordsArchivedByFailedUpdate makes what an update that failed part of
+// the way still archived findable. A successful update does this itself.
+func (r *Runtime) indexRecordsArchivedByFailedUpdate(ctx context.Context, trawler InstalledTrawler) {
+	stateRoot, err := trawlkit.ResolveStateRoot(r.stateRoot)
+	if err == nil {
+		_, err = trawlkit.SyncTrawlerArchiveIndex(ctx, stateRoot, trawler.Trawler, false)
+	}
+	if err != nil {
+		r.logInfo("index_after_failed_update_failed", trawlerField(trawler)+" error="+logQuote(err.Error()))
+	}
 }
 
 func (r *Runtime) runTrawlerUpdateContext(

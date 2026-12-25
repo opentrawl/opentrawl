@@ -31,6 +31,12 @@ create table if not exists tweet_roles (
 	primary key(tweet_id, role)
 );
 
+create table if not exists tweet_lookups (
+	tweet_id text primary key references tweets(id) on delete cascade,
+	looked_up_at text not null,
+	shown_by_x integer not null
+);
+
 create table if not exists profiles (
 	author_id text primary key,
 	handle text,
@@ -41,6 +47,8 @@ create table if not exists profiles (
 create index if not exists idx_tweets_created_at on tweets(created_at);
 create index if not exists idx_tweets_in_reply_to on tweets(in_reply_to_id);
 create index if not exists idx_tweets_conversation_id on tweets(conversation_id);
+create index if not exists idx_tweets_metrics_fetched_at on tweets(metrics_fetched_at);
+create index if not exists idx_tweet_roles_first_seen_at on tweet_roles(first_seen_at);
 create index if not exists idx_tweet_roles_role on tweet_roles(role, tweet_id);
 create index if not exists idx_profiles_handle on profiles(handle);
 

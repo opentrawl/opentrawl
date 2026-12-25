@@ -86,16 +86,22 @@ type importEnvelope struct {
 }
 
 type statsEnvelope struct {
-	By         string
-	Population int
-	Results    []statsRow
+	Population         int
+	PostsWithoutCounts int
+	Results            []statsRow
 }
 
 type statsRow struct {
 	Ref       string
 	Text      string
-	Count     int64
 	timeValue time.Time
+	counts    tweetCounts
+}
+
+// tweetCounts are nil until X has been read for a tweet's counts.
+type tweetCounts struct {
+	Views, Likes, Retweets, Replies, Bookmarks *int64
+	AsOf                                       time.Time
 }
 
 func (r *runtime) statusEnvelope() statusEnvelope {
@@ -211,7 +217,7 @@ func newListEnvelope(results []store.SearchResult, total int, ownerAuthorID stri
 		items = append(items, listResult{
 			Ref:       ref,
 			Who:       postAuthorDisplayName(result.Who, result.AuthorID, ownerAuthorID),
-			Text:      result.Text,
+			Text:      store.TweetTextWithExpandedLinks(result.Tweet),
 			timeValue: result.CreatedAt,
 		})
 	}

@@ -1,145 +1,59 @@
 package twitter
 
 import (
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/opentrawl/opentrawl/trawlkit"
-	identity "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/identity"
 	presentation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/presentation"
+	"github.com/opentrawl/opentrawl/trawlkit/render"
 	"github.com/opentrawl/opentrawl/twitter/internal/store"
-	twitteropen "github.com/opentrawl/opentrawl/twitter/proto/trawl/twitter/open"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-type openValue struct {
-	result        store.OpenResult
-	ownerAuthorID string
-	quotedTweet   *store.QuotedTweet
-}
-
-func projectOpenRecord(value openValue) *twitteropen.OpenedTwitterPostRecord {
-	result, ownerAuthorID := value.result, value.ownerAuthorID
-	record := &twitteropen.OpenedTwitterPostRecord{
-		CanonicalTwitterPostRecordReference:    trawlkit.NewCanonicalArchiveRecordReference(store.TweetRef(result.Tweet.ID)),
-		OpenedTwitterPost:                      projectTwitterPost(result.Tweet, ownerAuthorID),
-		AncestorTwitterPostsInOldestFirstOrder: make([]*twitteropen.OpenedTwitterPost, 0, len(result.Ancestors)),
-		ReplyTwitterPostsInOldestFirstOrder:    make([]*twitteropen.OpenedTwitterPost, 0, len(result.Replies)),
-		EarlierAncestorTwitterPostsAreOmitted:  result.AncestorsTruncated,
-		LaterReplyTwitterPostsAreOmitted:       result.RepliesTruncated,
+func openedPostDetailPresentation(opened store.OpenedTweet, ownerAuthorID string) *presentation.TrawlerSpecificCommandDetailPresentation {
+	tweet := opened.Tweet
+	fields := []*presentation.TrawlerSpecificCommandDetailPresentationField{
+		{FieldDisplayName: "Time", FieldValue: twitterPresentationExactTimeValue(tweet.CreatedAt)},
+		twitterDetailTextField("On X", store.PublicPostURL(tweet.AuthorHandle, tweet.ID)),
+		twitterDetailTextField("Archived as", strings.Join(store.ArchivedTweetRoleLabels(opened.Roles, tweet.Text), ", ")),
 	}
-	for _, ancestor := range result.Ancestors {
-		if ancestor.Available {
-			record.AncestorTwitterPostsInOldestFirstOrder = append(record.AncestorTwitterPostsInOldestFirstOrder, projectTwitterPost(ancestor.Tweet, ownerAuthorID))
-			continue
+	if repliedTo := opened.RepliedTo; repliedTo != nil {
+		fields = append(fields, linkedPostFields("Replying to", "Replied-to post", *repliedTo, ownerAuthorID)...)
+	}
+	for _, count := range []struct {
+		fieldDisplayName string
+		count            int64
+	}{
+		{"Likes", tweet.LikeCount},
+		{"Reposts", tweet.RetweetCount},
+		{"Replies", tweet.ReplyCount},
+		{"Quotes", tweet.QuoteCount},
+		{"Bookmarks", tweet.BookmarkCount},
+		{"Views", tweet.ViewCount},
+	} {
+		if count.count != 0 {
+			fields = append(fields, twitterDetailUnsignedCountField(count.fieldDisplayName, count.count))
 		}
-		record.AncestorTwitterPostsInOldestFirstOrder = append(record.AncestorTwitterPostsInOldestFirstOrder, &twitteropen.OpenedTwitterPost{
-			CanonicalTwitterPostRecordReference: trawlkit.NewCanonicalArchiveRecordReference(ancestor.Ref),
-			TwitterPostText:                     ancestor.Text,
-			TwitterPostIsUnavailable:            recordBool(true),
-		})
 	}
-	for _, reply := range result.Replies {
-		record.ReplyTwitterPostsInOldestFirstOrder = append(record.ReplyTwitterPostsInOldestFirstOrder, projectTwitterPost(reply, ownerAuthorID))
+	fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
+		FieldDisplayName: "Counts as of", FieldValue: twitterPresentationExactTimeValue(tweet.MetricsFetchedAt),
+	})
+	if quoted := opened.Quoted; quoted != nil {
+		fields = append(fields, linkedPostFields("Quoting", "Quoted post", *quoted, ownerAuthorID)...)
 	}
-	return record
-}
+	for _, attachment := range store.ReadTweetLinkedContent(tweet.RawJSON).MediaAttachments {
+		fields = append(fields, twitterDetailTextField(mediaAttachmentLabel(attachment.Kind), attachment.URL))
+	}
 
-func projectTwitterPost(value store.Tweet, ownerAuthorID string) *twitteropen.OpenedTwitterPost {
-	record := &twitteropen.OpenedTwitterPost{
-		CanonicalTwitterPostRecordReference: trawlkit.NewCanonicalArchiveRecordReference(store.TweetRef(value.ID)),
-		TwitterPostText:                     store.TweetTextWithExpandedLinks(value),
-	}
-	record.TwitterPostCreatedTime = optionalTimestamp(value.CreatedAt)
-	setOptionalString(&record.TwitterPostAuthorDisplayName, humanName(store.DisplayName(value.AuthorName, value.AuthorHandle), value.AuthorID, ownerAuthorID))
-	record.RepliedToTwitterPostRecordReference = canonicalTweetReference(value.InReplyToID)
-	if value.LikeCount != 0 {
-		record.TwitterPostLikeCount = recordInt64(value.LikeCount)
-	}
-	if value.RetweetCount != 0 {
-		record.TwitterPostRepostCount = recordInt64(value.RetweetCount)
-	}
-	if value.ReplyCount != 0 {
-		record.TwitterPostReplyCount = recordInt64(value.ReplyCount)
-	}
-	record.TwitterPostCountsObservedTime = optionalTimestamp(value.MetricsFetchedAt)
-	setOptionalString(&record.TwitterPostAvailabilityNote, retweetStubNoteForText(value.Text))
-	setOptionalString(&record.TwitterConversationIdentifier, value.ConversationID)
-	setOptionalString(&record.QuotedTwitterPostIdentifier, value.QuotedTweetID)
-	return record
-}
-
-func canonicalTweetReference(value string) *identity.CanonicalArchiveRecordReference {
-	if value = strings.TrimSpace(value); value != "" {
-		return trawlkit.NewCanonicalArchiveRecordReference(store.TweetRef(value))
-	}
-	return nil
-}
-
-func optionalTimestamp(value time.Time) *timestamppb.Timestamp {
-	if value.IsZero() {
-		return nil
-	}
-	return timestamppb.New(value)
-}
-
-func setOptionalString(target **string, value string) {
-	if value = strings.TrimSpace(value); value != "" {
-		*target = &value
-	}
-}
-
-func recordInt64(value int64) *int64 { return &value }
-func recordBool(value bool) *bool    { return &value }
-
-func projectOpenDetailPresentation(value openValue) *presentation.TrawlerSpecificCommandDetailPresentation {
-	record := projectOpenRecord(value)
-	title := strings.TrimSpace(record.OpenedTwitterPost.GetTwitterPostAuthorDisplayName())
-	if strings.TrimSpace(value.result.Tweet.AuthorName) == "" && strings.TrimSpace(value.result.Tweet.AuthorHandle) == "" {
-		title = ""
-	}
-	if title == "" {
-		title = "Post"
-	}
-	fields := make([]*presentation.TrawlerSpecificCommandDetailPresentationField, 0, 5)
-	if exactTime := record.OpenedTwitterPost.GetTwitterPostCreatedTime(); exactTime != nil {
-		fields = append(fields, twitterDetailExactTimeField("Time", exactTime.AsTime()))
-	}
-	if record.OpenedTwitterPost.TwitterPostLikeCount != nil {
-		fields = append(fields, twitterDetailUnsignedCountField("Likes", *record.OpenedTwitterPost.TwitterPostLikeCount))
-	}
-	if record.OpenedTwitterPost.TwitterPostRepostCount != nil {
-		fields = append(fields, twitterDetailUnsignedCountField("Reposts", *record.OpenedTwitterPost.TwitterPostRepostCount))
-	}
-	if record.OpenedTwitterPost.TwitterPostReplyCount != nil {
-		fields = append(fields, twitterDetailUnsignedCountField("Replies", *record.OpenedTwitterPost.TwitterPostReplyCount))
-	}
-	if exactTime := record.OpenedTwitterPost.GetTwitterPostCountsObservedTime(); exactTime != nil {
-		fields = append(fields, twitterDetailExactTimeField("Counts as of", exactTime.AsTime()))
-	}
-	if quoted := value.quotedTweet; quoted != nil {
-		quotedAuthor := store.DisplayName(quoted.AuthorName, quoted.AuthorHandle)
-		if strings.TrimSpace(quoted.AuthorName) == "" && strings.TrimSpace(quoted.AuthorHandle) == "" {
-			quotedAuthor = "Post"
-		}
-		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
-			FieldDisplayName: "Quoting",
-			FieldValue:       twitterPresentationTextValue(quotedAuthor + ": " + strings.TrimSpace(quoted.TextWithExpandedLinks)),
-		})
-		quotedPostLink := twitterPresentationTextValue(quoted.PublicURL())
-		if quoted.ArchivedInThisArchive {
-			quotedPostLink = twitterPresentationCanonicalRecordReferenceValue(store.TweetRef(quoted.ID))
-		}
-		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
-			FieldDisplayName: "Quoted post",
-			FieldValue:       quotedPostLink,
-		})
-	}
 	detail := &presentation.TrawlerSpecificCommandDetailPresentation{
-		DetailDisplayName:    title,
-		FieldsInDisplayOrder: fields,
+		DetailDisplayName:    "Post",
+		FieldsInDisplayOrder: withoutEmptyFields(fields),
+		DetailFooterText:     archivedRepliesText(opened, ownerAuthorID),
 	}
-	if text := strings.TrimSpace(record.OpenedTwitterPost.TwitterPostText); text != "" {
+	if tweet.AuthorName != "" || tweet.AuthorHandle != "" {
+		detail.DetailDisplayName = humanName(store.DisplayName(tweet.AuthorName, tweet.AuthorHandle), tweet.AuthorID, ownerAuthorID)
+	}
+	if text := strings.TrimSpace(store.TweetTextWithExpandedLinks(tweet)); text != "" {
 		detail.Body = &presentation.TrawlerSpecificCommandDetailPresentation_BodyText{BodyText: text}
 		detail.BodyAnchor = trawlkit.NewRecordAnchorIdentifier(trawlkit.MatchAnchorID)
 	} else {
@@ -148,12 +62,57 @@ func projectOpenDetailPresentation(value openValue) *presentation.TrawlerSpecifi
 	return detail
 }
 
-func twitterDetailExactTimeField(
-	fieldDisplayName string,
-	exactTime time.Time,
-) *presentation.TrawlerSpecificCommandDetailPresentationField {
-	return &presentation.TrawlerSpecificCommandDetailPresentationField{
-		FieldDisplayName: fieldDisplayName,
-		FieldValue:       twitterPresentationExactTimeValue(exactTime),
+// withoutEmptyFields leaves out what the archive does not know, such as the age
+// of counts nobody read. The Mac app rejects a record with an empty field.
+func withoutEmptyFields(fields []*presentation.TrawlerSpecificCommandDetailPresentationField) []*presentation.TrawlerSpecificCommandDetailPresentationField {
+	return slices.DeleteFunc(fields, func(field *presentation.TrawlerSpecificCommandDetailPresentationField) bool {
+		text, isText := field.GetFieldValue().GetTypedValue().(*presentation.TrawlerSpecificCommandPresentationValue_Text)
+		return field.GetFieldValue().GetTypedValue() == nil || (isText && text.Text == "")
+	})
+}
+
+// linkedPostFields show a post this one answers or quotes, and the link that
+// opens it here when it is archived and on X when it is not.
+func linkedPostFields(textLabel, linkLabel string, linked store.LinkedTweet, ownerAuthorID string) []*presentation.TrawlerSpecificCommandDetailPresentationField {
+	link := twitterPresentationTextValue(linked.PublicURL())
+	if linked.ArchivedInThisArchive {
+		link = twitterPresentationCanonicalRecordReferenceValue(store.TweetRef(linked.ID))
+	}
+	return []*presentation.TrawlerSpecificCommandDetailPresentationField{
+		twitterDetailTextField(textLabel, linkedPostText(linked, ownerAuthorID)),
+		{FieldDisplayName: linkLabel, FieldValue: link},
+	}
+}
+
+func linkedPostText(linked store.LinkedTweet, ownerAuthorID string) string {
+	text := strings.TrimSpace(linked.TextWithExpandedLinks)
+	if linked.AuthorName == "" && linked.AuthorHandle == "" {
+		return text
+	}
+	return humanName(store.DisplayName(linked.AuthorName, linked.AuthorHandle), linked.AuthorID, ownerAuthorID) + ": " + text
+}
+
+func archivedRepliesText(opened store.OpenedTweet, ownerAuthorID string) string {
+	if len(opened.Replies) == 0 {
+		return ""
+	}
+	replies := []string{"Archived replies, oldest first:"}
+	for _, reply := range opened.Replies {
+		replies = append(replies, linkedPostText(reply, ownerAuthorID)+"\n"+reply.PublicURL())
+	}
+	if opened.ReplyCountNotShown > 0 {
+		replies = append(replies, render.FormatInteger(int64(opened.ReplyCountNotShown))+" later archived replies are not shown.")
+	}
+	return strings.Join(replies, "\n\n")
+}
+
+func mediaAttachmentLabel(kind store.MediaAttachmentKind) string {
+	switch kind {
+	case store.MediaAttachmentVideo:
+		return "Video"
+	case store.MediaAttachmentAnimatedPicture:
+		return "GIF"
+	default:
+		return "Picture"
 	}
 }

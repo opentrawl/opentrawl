@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -44,13 +45,17 @@ type UpdateStateUpdate struct {
 }
 
 type LivePage struct {
-	Tweets      []Tweet
-	Roles       []Role
-	Profiles    []Profile
-	States      []UpdateStateUpdate
-	SpendMonth  string
-	SpendMicros int64
-	UpdatedAt   time.Time
+	// Tweets replace what the archive holds for them.
+	Tweets []Tweet
+	// TimelineTweets only refresh the counts of a tweet archived with counts.
+	TimelineTweets []Tweet
+	TweetLookups   []TweetLookup
+	Roles          []Role
+	Profiles       []Profile
+	States         []UpdateStateUpdate
+	SpendMonth     string
+	SpendMicros    int64
+	UpdatedAt      time.Time
 }
 
 func (s *Store) UpdateState(ctx context.Context, kind string) (UpdateState, error) {
@@ -92,7 +97,14 @@ func (s *Store) CommitLivePage(ctx context.Context, page LivePage) error {
 		if err := upsertProfiles(ctx, tx, page.Profiles, now); err != nil {
 			return err
 		}
-		if err := upsertTweets(ctx, tx, page.Tweets, now); err != nil {
+		timelineTweetsToArchive, err := refreshCountsOfArchivedTweets(ctx, tx, page.TimelineTweets)
+		if err != nil {
+			return err
+		}
+		if err := upsertTweets(ctx, tx, append(timelineTweetsToArchive, page.Tweets...), now); err != nil {
+			return err
+		}
+		if err := upsertTweetLookups(ctx, tx, page.TweetLookups, now); err != nil {
 			return err
 		}
 		if err := upsertRoles(ctx, tx, page.Roles, now); err != nil {
@@ -210,13 +222,14 @@ func (s *Store) HasRole(ctx context.Context, tweetID, role string) (bool, error)
 	return err == nil, err
 }
 
-func (s *Store) HasTweet(ctx context.Context, tweetID string) (bool, error) {
-	var exists int
-	err := s.db.QueryRowContext(ctx, `select 1 from tweets where id = ? limit 1`, tweetID).Scan(&exists)
-	if err == sql.ErrNoRows {
-		return false, nil
+// RoleFirstSeenAt reports when the archive first stored a post in a role.
+func (s *Store) RoleFirstSeenAt(ctx context.Context, tweetID, role string) (time.Time, bool, error) {
+	var firstSeenAt string
+	err := s.db.QueryRowContext(ctx, `select first_seen_at from tweet_roles where tweet_id = ? and role = ?`, tweetID, role).Scan(&firstSeenAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
 	}
-	return err == nil, err
+	return parseStoredTime(firstSeenAt), err == nil, err
 }
 
 // StalestAuthored bounds metric-refresh spend: only tweets from the last 90

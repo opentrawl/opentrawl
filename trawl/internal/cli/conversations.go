@@ -245,7 +245,7 @@ func (r *Runtime) resolvePersonConversationFilterAcrossTrawlerArchives(
 	if query == "" {
 		return nil, nil
 	}
-	selectedPerson, err := r.resolveExactlyOnePerson(installedTrawlers, query, trawlCommandArgumentsForPersonLink)
+	selectedPerson, err := r.resolveExactlyOnePerson(installedTrawlers, nil, query, trawlCommandArgumentsForPersonLink)
 	if err != nil {
 		return nil, err
 	}

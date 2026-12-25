@@ -12,13 +12,18 @@ import (
 )
 
 // resolveExactlyOnePerson finds the one person a name means, or fails with
-// the people it could mean and the same command for the first of them.
+// the people it could mean and the same command for the first of them. When
+// Contacts has nobody, trawlersThatMayKnowHandle are asked for the handle.
 func (r *Runtime) resolveExactlyOnePerson(
 	installedTrawlers []InstalledTrawler,
+	trawlersThatMayKnowHandle []InstalledTrawler,
 	personQuery string,
 	trawlCommandArgumentsForPersonLink func(personLink string) []string,
 ) (personMatchCandidate, error) {
 	resolution := resolveWhoThroughContacts(r, installedTrawlers, personQuery)
+	if len(resolution.Candidates) == 0 {
+		r.addHolderOfHandle(&resolution, trawlersThatMayKnowHandle)
+	}
 	if len(resolution.Candidates) > 1 {
 		resolution.OperationFailures = append(resolution.OperationFailures,
 			r.readPersonMessageCountsFromTrawlers(installedTrawlers, resolution.Candidates)...)

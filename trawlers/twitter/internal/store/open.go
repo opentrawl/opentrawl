@@ -5,90 +5,84 @@ import (
 	"errors"
 )
 
-const (
-	openAncestorLimit = 3
-	openReplyLimit    = 20
-)
+const openedTweetReplyLimit = 50
 
-type OpenResult struct {
-	Tweet              Tweet
-	Ancestors          []OpenTweet
-	Replies            []Tweet
-	AncestorsTruncated bool
-	RepliesTruncated   bool
-}
-
-type OpenTweet struct {
+// OpenedTweet is a post with the posts around it.
+type OpenedTweet struct {
 	Tweet     Tweet
-	Available bool
-	Ref       string
-	Text      string
+	Roles     []string
+	RepliedTo *LinkedTweet
+	Quoted    *LinkedTweet
+	// Replies are the archived replies, oldest first.
+	Replies            []LinkedTweet
+	ReplyCountNotShown int
 }
 
-func (s *Store) OpenTweet(ctx context.Context, id string) (OpenResult, error) {
+func (s *Store) OpenTweet(ctx context.Context, id string) (OpenedTweet, error) {
 	tweet, err := s.tweetByID(ctx, id)
 	if err != nil {
-		return OpenResult{}, err
+		return OpenedTweet{}, err
 	}
-	ancestors, truncated, err := s.ancestors(ctx, tweet)
-	if err != nil {
-		return OpenResult{}, err
+	opened := OpenedTweet{Tweet: tweet}
+	if opened.Roles, err = s.tweetRoles(ctx, id); err != nil {
+		return OpenedTweet{}, err
 	}
-	replies, repliesTruncated, err := s.replies(ctx, id)
-	if err != nil {
-		return OpenResult{}, err
+	if tweet.InReplyToID != "" {
+		repliedTo, err := s.tweetByID(ctx, tweet.InReplyToID)
+		switch {
+		case errors.Is(err, ErrTweetNotFound):
+			opened.RepliedTo = &LinkedTweet{ID: tweet.InReplyToID, TextWithExpandedLinks: "a post that is not in this archive"}
+		case err != nil:
+			return OpenedTweet{}, err
+		default:
+			linked := linkedArchivedTweet(repliedTo)
+			opened.RepliedTo = &linked
+		}
 	}
-	return OpenResult{Tweet: tweet, Ancestors: ancestors, Replies: replies, AncestorsTruncated: truncated, RepliesTruncated: repliesTruncated}, nil
+	if opened.Quoted, err = s.quotedTweetOf(ctx, tweet); err != nil {
+		return OpenedTweet{}, err
+	}
+	opened.Replies, opened.ReplyCountNotShown, err = s.replies(ctx, id)
+	return opened, err
 }
 
-func (s *Store) ancestors(ctx context.Context, tweet Tweet) ([]OpenTweet, bool, error) {
-	var reversed []OpenTweet
-	nextID := tweet.InReplyToID
-	truncated := false
-	for i := 0; nextID != "" && i < openAncestorLimit; i++ {
-		parent, err := s.tweetByID(ctx, nextID)
-		if errors.Is(err, ErrTweetNotFound) {
-			reversed = append(reversed, OpenTweet{Available: false, Ref: TweetRef(nextID), Text: "unavailable (not in archive)"})
-			break
-		}
-		if err != nil {
-			return nil, false, err
-		}
-		reversed = append(reversed, OpenTweet{Tweet: parent, Available: true, Ref: TweetRef(parent.ID), Text: parent.Text})
-		nextID = parent.InReplyToID
-		if nextID != "" && i == openAncestorLimit-1 {
-			truncated = true
-		}
+func (s *Store) tweetRoles(ctx context.Context, id string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `select role from tweet_roles where tweet_id = ?`, id)
+	if err != nil {
+		return nil, err
 	}
-	for i, j := 0, len(reversed)-1; i < j; i, j = i+1, j-1 {
-		reversed[i], reversed[j] = reversed[j], reversed[i]
+	defer func() { _ = rows.Close() }()
+	var roles []string
+	for rows.Next() {
+		var role string
+		if err := rows.Scan(&role); err != nil {
+			return nil, err
+		}
+		roles = append(roles, role)
 	}
-	return reversed, truncated, nil
+	return roles, rows.Err()
 }
 
-func (s *Store) replies(ctx context.Context, id string) ([]Tweet, bool, error) {
+func (s *Store) replies(ctx context.Context, id string) ([]LinkedTweet, int, error) {
+	var replyCount int
+	if err := s.db.QueryRowContext(ctx, `select count(*) from tweets where in_reply_to_id = ?`, id).Scan(&replyCount); err != nil {
+		return nil, 0, err
+	}
 	rows, err := s.db.QueryContext(ctx, `select `+tweetSelectColumns("t")+` from tweets t
 where t.in_reply_to_id = ?
 order by t.created_at asc, t.id asc
-limit ?`, id, openReplyLimit+1)
+limit ?`, id, openedTweetReplyLimit)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, err
 	}
 	defer func() { _ = rows.Close() }()
-	var out []Tweet
+	var replies []LinkedTweet
 	for rows.Next() {
-		tweet, err := scanTweet(rows)
+		reply, err := scanTweet(rows)
 		if err != nil {
-			return nil, false, err
+			return nil, 0, err
 		}
-		out = append(out, tweet)
+		replies = append(replies, linkedArchivedTweet(reply))
 	}
-	if err := rows.Err(); err != nil {
-		return nil, false, err
-	}
-	truncated := len(out) > openReplyLimit
-	if truncated {
-		out = out[:openReplyLimit]
-	}
-	return out, truncated, nil
+	return replies, replyCount - len(replies), rows.Err()
 }

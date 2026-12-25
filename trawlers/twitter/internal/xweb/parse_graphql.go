@@ -13,24 +13,23 @@ const legacyTwitterTimeLayout = "Mon Jan 02 15:04:05 -0700 2006"
 // WebTweet represents one normalized tweet decoded from an X web GraphQL
 // timeline response.
 type WebTweet struct {
-	ID               string
-	CreatedAt        time.Time
-	AuthorID         string
-	AuthorHandle     string
-	AuthorName       string
-	Text             string
-	InReplyToID      string
-	ConversationID   string
-	QuotedTweetID    string
-	LikeCount        int64
-	RetweetCount     int64
-	ReplyCount       int64
-	ViewCount        int64
-	QuoteCount       int64
-	BookmarkCount    int64
-	HasMedia         bool
-	PinnedInTimeline bool
-	RawJSON          string
+	ID             string
+	CreatedAt      time.Time
+	AuthorID       string
+	AuthorHandle   string
+	AuthorName     string
+	Text           string
+	InReplyToID    string
+	ConversationID string
+	QuotedTweetID  string
+	LikeCount      int64
+	RetweetCount   int64
+	ReplyCount     int64
+	ViewCount      int64
+	QuoteCount     int64
+	BookmarkCount  int64
+	HasMedia       bool
+	RawJSON        string
 }
 
 // WebProfile represents one X user profile observed in a tweet or DM payload.
@@ -50,7 +49,6 @@ type WebTimelinePage struct {
 }
 
 type graphqlTimelineInstruction struct {
-	Type    string                 `json:"type"`
 	Entries []graphqlTimelineEntry `json:"entries"`
 	Entry   *graphqlTimelineEntry  `json:"entry"`
 }
@@ -106,18 +104,7 @@ type rawGraphQLTweetResult struct {
 			} `json:"result"`
 		} `json:"note_tweet_results"`
 	} `json:"note_tweet"`
-	Article *struct {
-		Title          string `json:"title"`
-		PlainText      string `json:"plain_text"`
-		PreviewText    string `json:"preview_text"`
-		ArticleResults *struct {
-			Result *struct {
-				Title       string `json:"title"`
-				PlainText   string `json:"plain_text"`
-				PreviewText string `json:"preview_text"`
-			} `json:"result"`
-		} `json:"article_results"`
-	} `json:"article"`
+	Article            *graphqlArticleHolder `json:"article"`
 	QuotedStatusResult *struct {
 		Result json.RawMessage `json:"result"`
 	} `json:"quoted_status_result"`
@@ -177,7 +164,7 @@ func parseTimelineInstructions(instructions []graphqlTimelineInstruction) ([]Web
 		profiles = append(profiles, p)
 	}
 
-	collectEntry := func(entry graphqlTimelineEntry, pinnedInTimeline bool) {
+	collectEntry := func(entry graphqlTimelineEntry) {
 		if entry.Content.CursorType == "Bottom" && strings.TrimSpace(entry.Content.Value) != "" && nextCursor == "" {
 			nextCursor = strings.TrimSpace(entry.Content.Value)
 		}
@@ -190,19 +177,17 @@ func parseTimelineInstructions(instructions []graphqlTimelineInstruction) ([]Web
 				continue
 			}
 			seenTweets[tweet.ID] = struct{}{}
-			tweet.PinnedInTimeline = pinnedInTimeline
 			tweets = append(tweets, tweet)
 			addProfile(profile)
 		}
 	}
 
 	for _, instruction := range instructions {
-		pinnedInTimeline := instruction.Type == "TimelinePinEntry"
 		if instruction.Entry != nil {
-			collectEntry(*instruction.Entry, pinnedInTimeline)
+			collectEntry(*instruction.Entry)
 		}
 		for _, entry := range instruction.Entries {
-			collectEntry(entry, pinnedInTimeline)
+			collectEntry(entry)
 		}
 	}
 	return tweets, profiles, nextCursor
@@ -338,42 +323,26 @@ func unwrapGraphQLUser(user *rawGraphQLUserResult) *rawGraphQLUserResult {
 }
 
 func extractGraphQLTweetText(parsed *rawGraphQLTweetResult) string {
-	if parsed.Article != nil {
-		var title, body string
-		if parsed.Article.ArticleResults != nil && parsed.Article.ArticleResults.Result != nil {
-			title = strings.TrimSpace(parsed.Article.ArticleResults.Result.Title)
-			body = firstNonEmptyString(
-				parsed.Article.ArticleResults.Result.PlainText,
-				parsed.Article.ArticleResults.Result.PreviewText,
-			)
-		}
-		if title == "" {
-			title = strings.TrimSpace(parsed.Article.Title)
-		}
-		if body == "" {
-			body = firstNonEmptyString(parsed.Article.PlainText, parsed.Article.PreviewText)
-		}
-		if title != "" && body != "" && !strings.HasPrefix(body, title) {
-			return title + "\n\n" + body
-		}
-		if body != "" {
-			return body
-		}
-		if title != "" {
-			return title
-		}
+	postText := ""
+	if parsed.Legacy != nil {
+		postText = strings.TrimSpace(parsed.Legacy.FullText)
 	}
 	if parsed.NoteTweet != nil &&
 		parsed.NoteTweet.NoteTweetResults != nil &&
 		parsed.NoteTweet.NoteTweetResults.Result != nil {
 		if noteText := strings.TrimSpace(parsed.NoteTweet.NoteTweetResults.Result.Text); noteText != "" {
-			return noteText
+			postText = noteText
 		}
 	}
-	if parsed.Legacy != nil {
-		return strings.TrimSpace(parsed.Legacy.FullText)
+	articleText := parsed.Article.article().text()
+	if articleText == "" {
+		return postText
 	}
-	return ""
+	// Most Articles are posted as nothing but the link to themselves.
+	if strings.HasPrefix(postText, "https://t.co/") && !strings.ContainsAny(postText, " \n") {
+		return articleText
+	}
+	return postText + "\n\n" + articleText
 }
 
 func parseTwitterCreatedAt(raw string) time.Time {

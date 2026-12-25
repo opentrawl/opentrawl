@@ -85,6 +85,35 @@ func resolveWhoThroughContacts(
 	return resolution
 }
 
+// addHolderOfHandle asks trawlers who holds an account with exactly the handle
+// asked for. The author of a bookmarked post is not in Contacts.
+func (r *Runtime) addHolderOfHandle(resolution *federatedWhoResolution, trawlers []InstalledTrawler) {
+	handle := strings.TrimPrefix(strings.TrimSpace(resolution.Query), "@")
+	for _, trawler := range trawlers {
+		if !supportsSharedTrawlerOperation(trawler, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_WHO) {
+			continue
+		}
+		result := r.whoSource(trawler, handle)
+		if result.Err != nil {
+			resolution.OperationFailures = append(resolution.OperationFailures, federation.FailureForError(
+				trawler.RegisteredTrawlerManifest,
+				federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_WHO,
+				result.Err,
+			))
+			continue
+		}
+		resolution.TrawlersConsulted = append(resolution.TrawlersConsulted, installedTrawlerIdentityText(trawler))
+		for _, candidate := range result.Candidates {
+			for _, identifier := range exactPersonFilterIdentifiersFromWhoCandidate(candidate) {
+				if strings.EqualFold(strings.TrimPrefix(identifier, "@"), handle) {
+					resolution.Candidates = append(resolution.Candidates, candidate)
+					break
+				}
+			}
+		}
+	}
+}
+
 func personMessageCountsMatchingInstalledTrawlerManifestIdentities(
 	counts []*person.PersonMessageCountFromTrawlerArchive,
 	installedTrawlers []InstalledTrawler,

@@ -30,38 +30,21 @@ func (s *Store) ExportArchiveIndexChanges(
 	nameDirectMessage func(DirectMessage) IndexedDirectMessageNames,
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
-	var maxTweetRow, tweetCount, maxDMRow, dmCount, roleCount int64
-	if err := s.db.QueryRowContext(ctx, `select coalesce(max(rowid), 0), count(*) from tweets`).Scan(&maxTweetRow, &tweetCount); err != nil {
-		return fmt.Errorf("read twitter tweet cursor state: %w", err)
-	}
-	if err := s.db.QueryRowContext(ctx, `select coalesce(max(rowid), 0), count(*) from dm_messages`).Scan(&maxDMRow, &dmCount); err != nil {
-		return fmt.Errorf("read twitter dm cursor state: %w", err)
-	}
-	if err := s.db.QueryRowContext(ctx, `select count(*) from tweet_roles`).Scan(&roleCount); err != nil {
-		return fmt.Errorf("read twitter role cursor state: %w", err)
-	}
-	displayNameFingerprint, err := ckstore.FingerprintQueryRows(ctx, s.db,
-		`select author_id, handle, display_name from profiles order by author_id`,
-		`select id, title, participant_author_id, inbox_kind from dm_conversations order by id`,
-	)
+	previousPosition, hasPreviousPosition := parseTwitterIndexPosition(sinceOpaqueCursor)
+	currentPosition, err := s.currentIndexPosition(ctx)
 	if err != nil {
-		return fmt.Errorf("read twitter display names for index cursor: %w", err)
+		return err
 	}
-	nextCursor := fmt.Sprintf("twitter:%d:%d:%d:%d:%d:%s", maxTweetRow, tweetCount, maxDMRow, dmCount, roleCount, displayNameFingerprint)
-	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
+	nextCursor := currentPosition.opaqueCursor()
+	if sinceOpaqueCursor == nextCursor {
 		return nil
 	}
-
-	prevTweetRow, prevTweetCount, prevDMRow, prevDMCount, prevRoleCount, prevDisplayNameFingerprint, ok := parseTwitterCursor(sinceOpaqueCursor)
-	incremental := ok && prevDisplayNameFingerprint == displayNameFingerprint && tweetCount >= prevTweetCount && dmCount >= prevDMCount && roleCount >= prevRoleCount && maxTweetRow >= prevTweetRow && maxDMRow >= prevDMRow
-
-	startTweetRow, startDMRow := int64(0), int64(0)
-	if incremental {
-		startTweetRow = prevTweetRow
-		startDMRow = prevDMRow
+	incremental := hasPreviousPosition && currentPosition.onlyAddsTo(previousPosition)
+	if !incremental {
+		previousPosition = twitterIndexPosition{}
 	}
 
-	rolesByTweet, err := s.loadObservedTweetRoles(ctx)
+	rolesByTweet, err := s.rolesByTweet(ctx)
 	if err != nil {
 		return err
 	}
@@ -95,7 +78,7 @@ func (s *Store) ExportArchiveIndexChanges(
 		return nil
 	}
 
-	if err := s.streamTwitterTweets(ctx, startTweetRow, rolesByTweet, &upserts, func() error {
+	if err := s.streamTwitterTweets(ctx, previousPosition, rolesByTweet, &upserts, func() error {
 		if len(upserts)+len(shortRefOnly) >= twitterIndexBatchSize {
 			return flush(false)
 		}
@@ -103,7 +86,7 @@ func (s *Store) ExportArchiveIndexChanges(
 	}); err != nil {
 		return err
 	}
-	if err := s.streamTwitterDMs(ctx, startDMRow, nameDirectMessage, &upserts, &shortRefOnly, func() error {
+	if err := s.streamTwitterDMs(ctx, previousPosition.maximumDirectMessageRow, nameDirectMessage, &upserts, &shortRefOnly, func() error {
 		if len(upserts)+len(shortRefOnly) >= twitterIndexBatchSize {
 			return flush(false)
 		}
@@ -116,12 +99,14 @@ func (s *Store) ExportArchiveIndexChanges(
 
 func (s *Store) streamTwitterTweets(
 	ctx context.Context,
-	startRow int64,
-	rolesByTweet map[string]string,
+	since twitterIndexPosition,
+	rolesByTweet map[string][]string,
 	upserts *[]*indexcontract.IndexedArchiveRecordUpsert,
 	maybeFlush func() error,
 ) error {
-	archivedQuotedTweets, err := s.archivedQuotedTweets(ctx, `where t.id in (select quoted_tweet_id from tweets where rowid > ? and coalesce(quoted_tweet_id, '') <> '')`, startRow)
+	const changedTweets = `(rowid > ? or metrics_fetched_at >= ? or id in (select tweet_id from tweet_roles where first_seen_at >= ?))`
+	changedTweetsArguments := []any{since.maximumTweetRow, since.latestCountTime, since.latestRoleTime}
+	archivedQuotedTweets, err := s.archivedQuotedTweets(ctx, `where t.id in (select quoted_tweet_id from tweets where `+changedTweets+` and coalesce(quoted_tweet_id, '') <> '')`, changedTweetsArguments...)
 	if err != nil {
 		return fmt.Errorf("read quoted tweets for unified index: %w", err)
 	}
@@ -129,9 +114,9 @@ func (s *Store) streamTwitterTweets(
 		select id, created_at, coalesce(author_handle, ''), coalesce(author_name, ''), text, coalesce(conversation_id, ''),
 		       coalesce(quoted_tweet_id, ''), coalesce(raw_json, '')
 		from tweets
-		where rowid > ? and trim(id) <> ''
+		where `+changedTweets+` and trim(id) <> ''
 		order by rowid
-	`, startRow)
+	`, changedTweetsArguments...)
 	if err != nil {
 		return fmt.Errorf("read tweets for unified index: %w", err)
 	}
@@ -142,7 +127,7 @@ func (s *Store) streamTwitterTweets(
 		if err := rows.Scan(&id, &createdAt, &handle, &authorName, &text, &convID, &quotedID, &rawJSON); err != nil {
 			return fmt.Errorf("scan tweet for unified index: %w", err)
 		}
-		roleText := rolesByTweet[id]
+		role := mostTellingTweetRole(rolesByTweet[id])
 		canonical := trawlkit.NewCanonicalArchiveRecordReference(TweetRef(id))
 		convKey := "twitter:conv/" + strings.TrimSpace(convID)
 		if strings.TrimSpace(convID) == "" {
@@ -174,15 +159,16 @@ func (s *Store) streamTwitterTweets(
 			StableRecordReference:          canonical,
 			ResolvedRecordReference:        canonical,
 			RecordKind:                     indexcontract.ArchiveRecordKind_ARCHIVE_RECORD_KIND_SOCIAL_POST,
-			ObservedSourceRole:             mapTwitterRole(roleText),
+			ObservedSourceRole:             mapTwitterRole(role),
 			ConversationOrThreadIdentifier: convKey,
 			DisplayContextTitle:            authorDisplayName,
-			MetadataText:                   strings.TrimSpace(roleText),
+			MetadataText:                   role,
 			OccurredUnixSeconds:            occUnix,
 			HasOccurredTime:                hasTime,
 			HasTimeOfDay:                   true,
 			BodyText:                       bodyText,
 			Participants:                   participants,
+			StatusLabels:                   searchRowLabels(rolesByTweet[id], text),
 		})
 		if err := maybeFlush(); err != nil {
 			return err
@@ -191,8 +177,21 @@ func (s *Store) streamTwitterTweets(
 	return rows.Err()
 }
 
+// searchRowLabels tell a post someone wrote to the owner, or that the owner
+// saved, from one the owner wrote. The row already names the author.
+func searchRowLabels(roles []string, tweetText string) []string {
+	labels := ArchivedTweetRoleLabels(roles, tweetText)
+	if len(labels) > 0 && labels[0] == "Authored" {
+		return nil
+	}
+	if len(labels) == 0 {
+		return nil
+	}
+	return []string{strings.Join(labels, ", ")}
+}
+
 // QuotedTweetLine is how a quoted post reads under the quoting post.
-func QuotedTweetLine(quoted QuotedTweet) string {
+func QuotedTweetLine(quoted LinkedTweet) string {
 	author := DisplayName(quoted.AuthorName, quoted.AuthorHandle)
 	if strings.TrimSpace(quoted.AuthorName) == "" && strings.TrimSpace(quoted.AuthorHandle) == "" {
 		author = "a post"
@@ -260,32 +259,6 @@ func (s *Store) streamTwitterDMs(
 	return rows.Err()
 }
 
-func (s *Store) loadObservedTweetRoles(ctx context.Context) (map[string]string, error) {
-	priority := map[string]int{
-		"authored":      5,
-		"bookmark":      4,
-		"mention":       3,
-		"like":          2,
-		"reply_context": 1,
-	}
-	rows, err := s.db.QueryContext(ctx, `select tweet_id, role from tweet_roles`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := make(map[string]string)
-	for rows.Next() {
-		var tweetID, role string
-		if err := rows.Scan(&tweetID, &role); err != nil {
-			return nil, err
-		}
-		if existing, ok := out[tweetID]; !ok || priority[role] > priority[existing] {
-			out[tweetID] = role
-		}
-	}
-	return out, rows.Err()
-}
-
 func (s *Store) loadTwitterDMConversationShortRefs(ctx context.Context) ([]*indexcontract.ShortReferenceOnlyRegistrationEntry, error) {
 	rows, err := s.db.QueryContext(ctx, `select id from dm_conversations order by id`)
 	if err != nil {
@@ -338,18 +311,79 @@ func parseTwitterTime(raw string) (int64, bool) {
 	return 0, false
 }
 
-func parseTwitterCursor(cursor string) (int64, int64, int64, int64, int64, string, bool) {
-	parts := strings.Split(cursor, ":")
-	if len(parts) != 7 || parts[0] != "twitter" || parts[6] == "" {
-		return 0, 0, 0, 0, 0, "", false
+// twitterIndexPosition is how much of the archive index.db already holds. A
+// tweet changes in place when it gains a role or when X is read for it again.
+type twitterIndexPosition struct {
+	maximumTweetRow         int64
+	tweetCount              int64
+	maximumDirectMessageRow int64
+	directMessageCount      int64
+	latestCountTime         string
+	latestRoleTime          string
+	replacementFingerprint  string
+}
+
+const twitterIndexCursorPrefix = "twitter"
+
+func (s *Store) currentIndexPosition(ctx context.Context) (twitterIndexPosition, error) {
+	var position twitterIndexPosition
+	if err := s.db.QueryRowContext(ctx, `select
+(select coalesce(max(rowid), 0) from tweets), (select count(*) from tweets),
+(select coalesce(max(rowid), 0) from dm_messages), (select count(*) from dm_messages),
+(select coalesce(max(metrics_fetched_at), '') from tweets), (select coalesce(max(first_seen_at), '') from tweet_roles)`).Scan(
+		&position.maximumTweetRow, &position.tweetCount,
+		&position.maximumDirectMessageRow, &position.directMessageCount,
+		&position.latestCountTime, &position.latestRoleTime,
+	); err != nil {
+		return twitterIndexPosition{}, fmt.Errorf("read twitter index position: %w", err)
 	}
-	a, e1 := strconv.ParseInt(parts[1], 10, 64)
-	b, e2 := strconv.ParseInt(parts[2], 10, 64)
-	c, e3 := strconv.ParseInt(parts[3], 10, 64)
-	d, e4 := strconv.ParseInt(parts[4], 10, 64)
-	e, e5 := strconv.ParseInt(parts[5], 10, 64)
-	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil {
-		return 0, 0, 0, 0, 0, "", false
+	// Changes that reach records already in the index: the names shown on
+	// direct messages, and an archive import.
+	fingerprint, err := ckstore.FingerprintQueryRows(ctx, s.db,
+		`select author_id, handle, display_name from profiles
+where author_id in (select participant_author_id from dm_conversations union select sender_author_id from dm_messages)
+order by author_id`,
+		`select id, title, participant_author_id, inbox_kind from dm_conversations order by id`,
+		`select updated_at from update_state where entity_id = 'archive_import' order by entity_type`,
+	)
+	if err != nil {
+		return twitterIndexPosition{}, fmt.Errorf("read twitter names for index position: %w", err)
 	}
-	return a, b, c, d, e, parts[6], true
+	position.replacementFingerprint = fingerprint
+	return position, nil
+}
+
+func (p twitterIndexPosition) onlyAddsTo(previous twitterIndexPosition) bool {
+	return p.replacementFingerprint == previous.replacementFingerprint &&
+		p.maximumTweetRow >= previous.maximumTweetRow && p.tweetCount >= previous.tweetCount &&
+		p.maximumDirectMessageRow >= previous.maximumDirectMessageRow && p.directMessageCount >= previous.directMessageCount
+}
+
+func (p twitterIndexPosition) opaqueCursor() string {
+	return strings.Join([]string{
+		twitterIndexCursorPrefix,
+		strconv.FormatInt(p.maximumTweetRow, 10), strconv.FormatInt(p.tweetCount, 10),
+		strconv.FormatInt(p.maximumDirectMessageRow, 10), strconv.FormatInt(p.directMessageCount, 10),
+		p.latestCountTime, p.latestRoleTime, p.replacementFingerprint,
+	}, "|")
+}
+
+func parseTwitterIndexPosition(opaqueCursor string) (twitterIndexPosition, bool) {
+	parts := strings.Split(opaqueCursor, "|")
+	if len(parts) != 8 || parts[0] != twitterIndexCursorPrefix {
+		return twitterIndexPosition{}, false
+	}
+	var counts [4]int64
+	for index := range counts {
+		count, err := strconv.ParseInt(parts[index+1], 10, 64)
+		if err != nil {
+			return twitterIndexPosition{}, false
+		}
+		counts[index] = count
+	}
+	return twitterIndexPosition{
+		maximumTweetRow: counts[0], tweetCount: counts[1],
+		maximumDirectMessageRow: counts[2], directMessageCount: counts[3],
+		latestCountTime: parts[5], latestRoleTime: parts[6], replacementFingerprint: parts[7],
+	}, true
 }

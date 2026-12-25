@@ -19,8 +19,8 @@ const (
 	WebEndpointViewer    WebEndpointName = "viewer"
 	WebEndpointBookmarks WebEndpointName = "bookmarks"
 	WebEndpointLikes     WebEndpointName = "likes"
-	WebEndpointAuthored  WebEndpointName = "authored"
-	WebEndpointMentions  WebEndpointName = "mentions"
+	WebEndpointSearch    WebEndpointName = "search"
+	WebEndpointPosts     WebEndpointName = "posts"
 	WebEndpointDMs       WebEndpointName = "dms"
 )
 
