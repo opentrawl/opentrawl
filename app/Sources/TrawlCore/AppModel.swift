@@ -135,6 +135,7 @@ public final class AppModel {
   }
 
   public func clearForConnectionSwitch() {
+    stopUpdates()
     hostRevision &+= 1
     refreshGeneration &+= 1
     isUpdating = false
@@ -238,6 +239,7 @@ public final class AppModel {
     let previousUpdateResults = trawlerArchiveUpdateResults
     let previousUpdateFailures = updateOperationFailures
     let previousUpdateProgress = updateProgress
+    let previousUpdateStartTimes = updateStartTimes
     trawlerArchiveUpdateResults.removeAll {
       requestedTrawlers.contains($0.registeredTrawler)
     }
@@ -290,6 +292,7 @@ public final class AppModel {
         trawlerArchiveUpdateResults = previousUpdateResults
         updateOperationFailures = previousUpdateFailures
         updateProgress = previousUpdateProgress
+        updateStartTimes = previousUpdateStartTimes
         return
       }
       let archiveUpdateCompletionTime = result.trawlerArchiveUpdateResults.isEmpty ? nil : Date()
@@ -308,12 +311,14 @@ public final class AppModel {
       trawlerArchiveUpdateResults = previousUpdateResults
       updateOperationFailures = previousUpdateFailures
       updateProgress = previousUpdateProgress
+      updateStartTimes = previousUpdateStartTimes
       return
     } catch TrawlClientError.cancelled {
       guard hostRevision == originatingHostRevision else { return }
       trawlerArchiveUpdateResults = previousUpdateResults
       updateOperationFailures = previousUpdateFailures
       updateProgress = previousUpdateProgress
+      updateStartTimes = previousUpdateStartTimes
       return
     } catch {
       guard hostRevision == originatingHostRevision else { return }
