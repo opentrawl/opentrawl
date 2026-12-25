@@ -65,11 +65,11 @@ func SnapshotSQLite(ctx context.Context, opts SQLiteSnapshotOptions) (SQLiteSnap
 	}
 
 	var lastErr error
-	for attempt := 1; attempt <= sqliteSnapshotAttempts; attempt++ {
+	for range sqliteSnapshotAttempts {
 		if err := ctx.Err(); err != nil {
 			return SQLiteSnapshot{}, err
 		}
-		snapshot, err := snapshotSQLiteAttempt(ctx, opts, attempt)
+		snapshot, err := snapshotSQLiteAttempt(ctx, opts)
 		if err == nil {
 			return snapshot, nil
 		}
@@ -91,7 +91,7 @@ type sqliteFileFingerprint struct {
 	modTime time.Time
 }
 
-func snapshotSQLiteAttempt(ctx context.Context, opts SQLiteSnapshotOptions, attempt int) (SQLiteSnapshot, error) {
+func snapshotSQLiteAttempt(ctx context.Context, opts SQLiteSnapshotOptions) (SQLiteSnapshot, error) {
 	workDir, err := os.MkdirTemp(opts.DestinationDir, "."+opts.Name+".work-")
 	if err != nil {
 		return SQLiteSnapshot{}, fmt.Errorf("create sqlite snapshot work dir: %w", err)
@@ -111,7 +111,7 @@ func snapshotSQLiteAttempt(ctx context.Context, opts SQLiteSnapshotOptions, atte
 	if err != nil {
 		return SQLiteSnapshot{}, err
 	}
-	if !before.Equal(after) && attempt < sqliteSnapshotAttempts {
+	if !before.Equal(after) {
 		return SQLiteSnapshot{}, errSQLiteSourceChanged
 	}
 

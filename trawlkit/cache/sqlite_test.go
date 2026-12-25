@@ -96,8 +96,12 @@ insert into halves select n, 100, randomblob(20000) from numbers`); err != nil {
 		}
 	}()
 
+	wholeSnapshots := 0
 	for range 5 {
 		snapshot, err := SnapshotSQLite(context.Background(), SQLiteSnapshotOptions{SourcePath: source, DestinationDir: t.TempDir()})
+		if errors.Is(err, errSQLiteSourceChanged) {
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,6 +115,10 @@ insert into halves select n, 100, randomblob(20000) from numbers`); err != nil {
 		if err != nil || total != 200_000 {
 			t.Fatalf("total = %d, err = %v, want 200000", total, err)
 		}
+		wholeSnapshots++
+	}
+	if wholeSnapshots == 0 {
+		t.Fatal("every snapshot was refused")
 	}
 	close(stopWriting)
 	if err := <-writerStopped; err != nil {
