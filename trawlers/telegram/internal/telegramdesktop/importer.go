@@ -664,53 +664,47 @@ func isMediaSourceUnavailable(err error) bool {
 	return errors.As(err, &sourceErr)
 }
 
+// copyMediaFile archives a file under the digest of its content. A file that is
+// already there is only read, because every update sees Telegram's whole cache.
 func copyMediaFile(sourcePath, archiveDir string) (string, int64, error) {
-	if err := os.MkdirAll(archiveDir, 0o700); err != nil {
-		return "", 0, fmt.Errorf("mkdir media archive: %w", err)
-	}
 	source, err := os.Open(sourcePath)
 	if err != nil {
 		return "", 0, mediaSourceUnavailableError{path: sourcePath, err: err}
 	}
 	defer func() { _ = source.Close() }()
 
-	tmp, err := os.CreateTemp(archiveDir, ".media-*")
-	if err != nil {
-		return "", 0, fmt.Errorf("create media temp: %w", err)
-	}
-	tmpPath := tmp.Name()
-	removeTemp := true
-	defer func() {
-		if removeTemp {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
 	hash := sha256.New()
-	size, copyErr := io.Copy(io.MultiWriter(tmp, hash), source)
-	closeErr := tmp.Close()
-	if copyErr != nil {
-		return "", 0, fmt.Errorf("copy media %s: %w", sourcePath, copyErr)
+	size, err := io.Copy(hash, source)
+	if err != nil {
+		return "", 0, fmt.Errorf("read media %s: %w", sourcePath, err)
 	}
-	if closeErr != nil {
-		return "", 0, fmt.Errorf("close media temp: %w", closeErr)
-	}
-
 	digest := fmt.Sprintf("%x", hash.Sum(nil))
 	finalDir := filepath.Join(archiveDir, digest[:2])
-	if err := os.MkdirAll(finalDir, 0o700); err != nil {
-		return "", 0, fmt.Errorf("mkdir media shard: %w", err)
-	}
 	finalPath := filepath.Join(finalDir, digest)
 	if _, err := os.Stat(finalPath); err == nil {
 		return finalPath, size, nil
 	} else if !os.IsNotExist(err) {
 		return "", 0, fmt.Errorf("stat media archive: %w", err)
 	}
-	if err := os.Rename(tmpPath, finalPath); err != nil {
+
+	if err := os.MkdirAll(finalDir, 0o700); err != nil {
+		return "", 0, fmt.Errorf("mkdir media shard: %w", err)
+	}
+	tmp, err := os.CreateTemp(archiveDir, ".media-*")
+	if err != nil {
+		return "", 0, fmt.Errorf("create media temp: %w", err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, err = source.Seek(0, io.SeekStart)
+	if err == nil {
+		_, err = io.Copy(tmp, source)
+	}
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return "", 0, fmt.Errorf("copy media %s: %w", sourcePath, err)
+	}
+	if err := os.Rename(tmp.Name(), finalPath); err != nil {
 		return "", 0, fmt.Errorf("archive media %s: %w", sourcePath, err)
 	}
-	removeTemp = false
 	return finalPath, size, nil
 }
 
