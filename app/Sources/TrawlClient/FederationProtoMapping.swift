@@ -50,23 +50,6 @@ extension Trawl_Federation_TrawlerSkippedFromOperation {
   }
 }
 
-extension Trawl_Federation_SharedTrawlerOperation {
-  fileprivate func decodedSharedTrawlerOperation() throws -> SharedTrawlerOperation {
-    switch self {
-    case .metadata: .metadata
-    case .status: .status
-    case .update: .update
-    case .search: .search
-    case .open: .open
-    case .who: .who
-    case .conversations: .conversations
-    case .messages: .messages
-    case .unspecified, .UNRECOGNIZED:
-      throw TrawlClientError.invalidProtobuf
-    }
-  }
-}
-
 extension Trawl_Federation_TrawlerBranding {
   fileprivate func decodedTrawlerBranding() -> TrawlerBranding {
     TrawlerBranding(
@@ -75,67 +58,6 @@ extension Trawl_Federation_TrawlerBranding {
       iconNameInMacAppAssetCatalog: iconNameInMacAppAssetCatalog,
       bundleIdentifier: bundleIdentifier,
       artworkBundleIdentifier: artworkBundleIdentifier)
-  }
-}
-
-extension Trawl_Federation_TrawlerPrivacyBoundary {
-  fileprivate func decodedTrawlerPrivacyBoundary() -> TrawlerPrivacyBoundary {
-    TrawlerPrivacyBoundary(
-      archiveContentReadByTrawler: archiveContentReadByTrawler,
-      archiveContentThatLeavesMachine: archiveContentThatLeavesMachine,
-      networkRequestsMadeByTrawler: networkRequestsMadeByTrawler)
-  }
-}
-
-extension Trawl_Federation_RegisteredTrawlerCommandDiscoveryPlacement {
-  fileprivate func decodedRegisteredTrawlerCommandDiscoveryPlacement() throws
-    -> RegisteredTrawlerCommandDiscoveryPlacement
-  {
-    switch self {
-    case .shownInBareTrawlOverviewAndTrawlerNamespaceHelp:
-      .shownInBareTrawlOverviewAndTrawlerNamespaceHelp
-    case .shownOnlyInTrawlerNamespaceHelp: .shownOnlyInTrawlerNamespaceHelp
-    case .routedOnlyByRootSharedCommand: .routedOnlyByRootSharedCommand
-    case .unspecified, .UNRECOGNIZED:
-      throw TrawlClientError.invalidProtobuf
-    }
-  }
-}
-
-extension Trawl_Federation_RegisteredTrawlerCommandFlagDeclaration {
-  fileprivate func decodedRegisteredTrawlerCommandFlagDeclaration()
-    -> RegisteredTrawlerCommandFlagDeclaration
-  {
-    RegisteredTrawlerCommandFlagDeclaration(
-      trawlerCommandFlagName: trawlerCommandFlagName,
-      trawlerCommandFlagHelpDescription: trawlerCommandFlagHelpDescription,
-      trawlerCommandFlagDefaultValue: trawlerCommandFlagDefaultValue)
-  }
-}
-
-extension Trawl_Federation_RegisteredTrawlerCommandDeclaration {
-  fileprivate func decodedRegisteredTrawlerCommandDeclaration() throws
-    -> RegisteredTrawlerCommandDeclaration
-  {
-    let decodedRegisteredTrawlerCommand: RegisteredTrawlerCommand
-    switch registeredTrawlerCommand {
-    case .sharedTrawlerOperation(let sharedTrawlerOperation):
-      decodedRegisteredTrawlerCommand = .sharedTrawlerOperation(
-        try sharedTrawlerOperation.decodedSharedTrawlerOperation())
-    case .bespokeTrawlerCommandName(let bespokeTrawlerCommandName):
-      decodedRegisteredTrawlerCommand = .bespokeTrawlerCommandName(bespokeTrawlerCommandName)
-    case nil:
-      throw TrawlClientError.invalidProtobuf
-    }
-    return RegisteredTrawlerCommandDeclaration(
-      registeredTrawlerCommand: decodedRegisteredTrawlerCommand,
-      trawlerCommandHelpDescription: trawlerCommandHelpDescription,
-      trawlerCommandPositionalArgumentNames: trawlerCommandPositionalArgumentNames,
-      trawlerCommandFlagDeclarations: trawlerCommandFlagDeclarations.map {
-        $0.decodedRegisteredTrawlerCommandFlagDeclaration()
-      },
-      trawlerCommandDiscoveryPlacement:
-        try trawlerCommandDiscoveryPlacement.decodedRegisteredTrawlerCommandDiscoveryPlacement())
   }
 }
 
@@ -178,23 +100,14 @@ extension Trawl_Federation_RegisteredTrawlerManifest {
     let registeredTrawlerIdentity = registeredTrawler.decodedRegisteredTrawlerIdentity
     guard
       isNonBlank(registeredTrawlerIdentity.registeredTrawlerIdentity),
-      isNonBlank(registeredTrawlerDisplayName),
-      hasRegisteredTrawlerPrivacyBoundary
+      isNonBlank(registeredTrawlerDisplayName)
     else {
       throw TrawlClientError.invalidProtobuf
     }
     return RegisteredTrawlerManifest(
       registeredTrawler: registeredTrawlerIdentity,
-      registeredTrawlerCommandName: registeredTrawlerCommandName,
       registeredTrawlerDisplayName: registeredTrawlerDisplayName,
       trawlerBranding: hasTrawlerBranding ? trawlerBranding.decodedTrawlerBranding() : nil,
-      registeredTrawlerAliases: registeredTrawlerAliases,
-      registeredTrawlerPrivacyBoundary:
-        registeredTrawlerPrivacyBoundary.decodedTrawlerPrivacyBoundary(),
-      registeredTrawlerCommandDeclarations:
-        try registeredTrawlerCommandDeclarations.map {
-          try $0.decodedRegisteredTrawlerCommandDeclaration()
-        },
       sourceFreshnessDependency:
         try sourceFreshnessDependency.decodedSourceFreshnessDependency())
   }

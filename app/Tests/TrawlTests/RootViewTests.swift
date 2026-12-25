@@ -721,7 +721,6 @@ struct RootViewTests {
     ) -> RegisteredTrawlerManifest {
       RegisteredTrawlerManifest(
         registeredTrawler: RegisteredTrawlerIdentity(registeredTrawlerIdentity: id),
-        registeredTrawlerCommandName: id,
         registeredTrawlerDisplayName: displayName,
         trawlerBranding: TrawlerBranding(
           symbolName: "tray",
@@ -730,13 +729,6 @@ struct RootViewTests {
           bundleIdentifier: bundleIdentifier,
           artworkBundleIdentifier: bundleIdentifier
         ),
-        registeredTrawlerAliases: [],
-        registeredTrawlerPrivacyBoundary: TrawlerPrivacyBoundary(
-          archiveContentReadByTrawler: "",
-          archiveContentThatLeavesMachine: "",
-          networkRequestsMadeByTrawler: ""
-        ),
-        registeredTrawlerCommandDeclarations: [],
         sourceFreshnessDependency: .none
       )
     }
