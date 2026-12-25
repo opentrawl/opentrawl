@@ -188,12 +188,3 @@ func trimmedAliases(aliases []string) []string {
 	}
 	return out
 }
-
-func firstText(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
-}

@@ -102,29 +102,8 @@ func (e childRunError) Is(target error) bool {
 	return target == context.Canceled && strings.EqualFold(strings.TrimSpace(e.description.Code), "cancelled")
 }
 
-type childWireEnvError struct {
-	name    string
-	invalid bool
-}
-
-func (e childWireEnvError) Error() string {
-	if e.invalid {
-		return fmt.Sprintf("%s is invalid", e.name)
-	}
-	return fmt.Sprintf("%s is required", e.name)
-}
-
-func (e childWireEnvError) ExitCode() int {
-	return 2
-}
-
-func (e childWireEnvError) ErrorDescription() output.ErrorDescription {
-	return output.ErrorDescription{
-		Code:    "usage",
-		Message: e.Error(),
-	}
-}
-
+// runWireChild runs the command that runChild wrote into argv: an optional -v or
+// -vv, the exact trawler identity, then the trawler's command.
 func (r runner) runWireChild(ctx context.Context, argv []string, trawlers []Trawler) int {
 	stopParentWatch, err := watchParentLifetime()
 	if err != nil {
@@ -134,38 +113,56 @@ func (r runner) runWireChild(ctx context.Context, argv []string, trawlers []Traw
 		return exitCodeFor(err)
 	}
 	defer stopParentWatch()
-	globals, err := parseGlobal(argv)
-	var result executionResult
-	if err == nil {
-		globals, err = childWireGlobals(globals)
-	}
-	if err == nil {
-		trawler, rest, selectErr := selectTrawler(globals.args, trawlers)
-		if selectErr != nil {
-			err = selectErr
-		} else if len(rest) == 1 && rest[0] == internalPeopleReconcileTrawlerCommand {
-			command, requestErr := r.peopleReconcileTrawlerCommandFromInput()
-			if requestErr != nil {
-				err = requestErr
-			} else {
-				result = r.runInProcess(ctx, trawler, command, globals, true)
-				err = result.err
-			}
-		} else {
-			result = r.dispatch(ctx, trawler, rest, globals, true)
-			err = result.err
-		}
-	}
+	result := r.runWireChildCommand(ctx, argv, trawlers)
 	var description *output.ErrorDescription
-	if err != nil {
-		errorDescription := TrawlerOperationErrorDescription(err)
+	if result.err != nil {
+		errorDescription := TrawlerOperationErrorDescription(result.err)
 		description = &errorDescription
 	}
 	frame := childResultFrame(result.trawlerCommandResponse, result.updateReport, description)
-	if writeErr := writeChildFrame(r.opts.stdout, frame); writeErr != nil && err == nil {
+	if writeErr := writeChildFrame(r.opts.stdout, frame); writeErr != nil && result.err == nil {
 		return 1
 	}
-	return exitCodeFor(err)
+	return exitCodeFor(result.err)
+}
+
+func (r runner) runWireChildCommand(ctx context.Context, argv []string, trawlers []Trawler) executionResult {
+	globals := globalOptions{
+		stateRoot: strings.TrimSpace(os.Getenv(childStateRootEnv)),
+		runID:     strings.TrimSpace(os.Getenv(childRunIDEnv)),
+	}
+	if globals.stateRoot == "" {
+		return executionResult{err: fmt.Errorf("%s is required", childStateRootEnv)}
+	}
+	if globals.runID == "" {
+		return executionResult{err: fmt.Errorf("%s is required", childRunIDEnv)}
+	}
+	if len(argv) > 0 {
+		switch argv[0] {
+		case "-v":
+			globals.verbosity, argv = 1, argv[1:]
+		case "-vv":
+			globals.verbosity, argv = 2, argv[1:]
+		}
+	}
+	if len(argv) == 0 {
+		return executionResult{err: errors.New("trawler identity is required")}
+	}
+	trawlerIdentity, commandArguments := argv[0], argv[1:]
+	for _, trawler := range trawlers {
+		if RegisteredTrawlerIdentityText(trawler.RegisteredTrawlerDeclaration().RegisteredTrawler) != trawlerIdentity {
+			continue
+		}
+		if len(commandArguments) == 1 && commandArguments[0] == internalPeopleReconcileTrawlerCommand {
+			command, err := r.peopleReconcileTrawlerCommandFromInput()
+			if err != nil {
+				return executionResult{err: err}
+			}
+			return r.runInProcess(ctx, trawler, command, globals, true)
+		}
+		return r.dispatch(ctx, trawler, commandArguments, globals, true)
+	}
+	return executionResult{err: fmt.Errorf("no trawler is registered as %q", trawlerIdentity)}
 }
 
 func (r runner) runChild(ctx context.Context, trawler Trawler, command targetTrawlerCommand, globals globalOptions) executionResult {
@@ -184,17 +181,13 @@ func (r runner) runChild(ctx context.Context, trawler Trawler, command targetTra
 		}
 	}
 
-	executable := r.opts.executable
-	if executable == "" {
-		executable, err = os.Executable()
-		if err != nil {
-			err = fmt.Errorf("resolve executable: %w", err)
-			_ = finishRunLog(runLog, err)
-			return executionResult{err: err}
-		}
+	executable, err := os.Executable()
+	if err != nil {
+		err = fmt.Errorf("resolve executable: %w", err)
+		_ = finishRunLog(runLog, err)
+		return executionResult{err: err}
 	}
-	args := append([]string{}, r.opts.childPrefixArgs...)
-	args = append(args, HiddenWireSubcommand)
+	args := []string{HiddenWireSubcommand}
 	switch globals.verbosity {
 	case 1:
 		args = append(args, "-v")
@@ -208,22 +201,12 @@ func (r runner) runChild(ctx context.Context, trawler Trawler, command targetTra
 	} else {
 		args = append(args, command.args...)
 	}
-	cmd := exec.Command(executable, args...) // #nosec G204 -- self-reexec path and test helper are controlled by the runner.
+	cmd := exec.Command(executable, args...) // #nosec G204 -- trawl starts itself.
 	configureChildCommand(cmd)
-	env := r.opts.childEnv
-	if len(env) == 0 {
-		env = os.Environ()
-	} else {
-		env = append([]string(nil), env...)
-	}
-	env = setEnvValue(env, childStateRootEnv, paths.StateRoot)
+	env := setEnvValue(os.Environ(), childStateRootEnv, paths.StateRoot)
 	env = setEnvValue(env, childRunIDEnv, runLog.RunID())
 	trawlerID := RegisteredTrawlerIdentityText(paths.RegisteredTrawler)
-	if sinceCursor := readTrawlerIndexCursorFromStateRoot(ctx, paths.StateRoot, trawlerID); sinceCursor != "" {
-		env = setEnvValue(env, childIndexSinceCursorEnv, sinceCursor)
-	} else {
-		env = setEnvValue(env, childIndexSinceCursorEnv, "")
-	}
+	env = setEnvValue(env, childIndexSinceCursorEnv, readTrawlerIndexCursorFromStateRoot(ctx, paths.StateRoot, trawlerID))
 	lifetime, err := newParentLifetimePipe(cmd, env)
 	if err != nil {
 		_ = finishRunLog(runLog, err)
@@ -251,11 +234,11 @@ func (r runner) runChild(ctx context.Context, trawler Trawler, command targetTra
 		return executionResult{err: err}
 	}
 	lifetime.childStarted()
-	watchdog := r.opts.watchdog
+	watchdog := DefaultWatchdog
 	if command.timeout > 0 {
 		watchdog = command.timeout
 	}
-	result, stagedIndexBatches := waitForChild(ctx, cmd, stdout, stderr.String, watchdog, r.opts.killGrace, runLog, globals.verbosity, r.opts.stderr, r.opts.newWatchdogTimer)
+	result, stagedIndexBatches := waitForChild(ctx, cmd, stdout, stderr.String, watchdog, runLog)
 	if result.err == nil {
 		switch {
 		case command.sharedOperation == federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE ||
@@ -367,20 +350,6 @@ func (r runner) peopleReconcileTrawlerCommandFromInput() (targetTrawlerCommand, 
 	}, nil
 }
 
-func childWireGlobals(globals globalOptions) (globalOptions, error) {
-	stateRoot := strings.TrimSpace(os.Getenv(childStateRootEnv))
-	if stateRoot == "" {
-		return globals, childWireEnvError{name: childStateRootEnv}
-	}
-	runID := strings.TrimSpace(os.Getenv(childRunIDEnv))
-	if runID == "" {
-		return globals, childWireEnvError{name: childRunIDEnv}
-	}
-	globals.stateRoot = stateRoot
-	globals.runID = runID
-	return globals, nil
-}
-
 func setEnvValue(env []string, key, value string) []string {
 	prefix := key + "="
 	out := make([]string, 0, len(env)+1)
@@ -393,10 +362,7 @@ func setEnvValue(env []string, key, value string) []string {
 	return append(out, prefix+value)
 }
 
-func waitForChild(ctx context.Context, cmd *exec.Cmd, stdout io.Reader, stderr func() string, watchdog, grace time.Duration, runLog *cklog.Run, verbosity int, logStream io.Writer, newTimer func(time.Duration) watchdogTimer) (executionResult, []*indexcontract.ArchiveIndexChangeBatch) {
-	if newTimer == nil {
-		newTimer = newRealWatchdogTimer
-	}
+func waitForChild(ctx context.Context, cmd *exec.Cmd, stdout io.Reader, stderr func() string, watchdog time.Duration, runLog *cklog.Run) (executionResult, []*indexcontract.ArchiveIndexChangeBatch) {
 	frames := make(chan childFrame)
 	decodeErrs := make(chan error, 1)
 	done := make(chan error, 1)
@@ -408,28 +374,28 @@ func waitForChild(ctx context.Context, cmd *exec.Cmd, stdout io.Reader, stderr f
 		done <- cmd.Wait()
 	}()
 
-	timer := newTimer(watchdog)
-	defer timer.stop()
+	timer := time.NewTimer(watchdog)
+	defer timer.Stop()
 	var terminal *childFrame
 	var stagedIndexBatches []*indexcontract.ArchiveIndexChangeBatch
 	for {
 		select {
 		case <-ctx.Done():
-			terminateChildAndDrain(cmd, done, frames, decodeErrs, grace)
-			return terminalFailure(terminal, ctx.Err()), nil
-		case <-timer.tick():
-			terminateChildAndDrain(cmd, done, frames, decodeErrs, grace)
-			return terminalFailure(terminal, fmt.Errorf("mutating command made no progress for %s", watchdog)), nil
+			terminateChildAndDrain(cmd, done, frames, decodeErrs)
+			return executionResult{err: ctx.Err()}, nil
+		case <-timer.C:
+			terminateChildAndDrain(cmd, done, frames, decodeErrs)
+			return executionResult{err: fmt.Errorf("mutating command made no progress for %s", watchdog)}, nil
 		case frame, ok := <-frames:
 			if !ok {
 				frames = nil
 				continue
 			}
 			if terminal != nil {
-				terminateChildAndDrain(cmd, done, frames, decodeErrs, grace)
-				return terminalFailure(terminal, errors.New("child sent a frame after its terminal result")), nil
+				terminateChildAndDrain(cmd, done, frames, decodeErrs)
+				return executionResult{err: errors.New("child sent a frame after its terminal result")}, nil
 			}
-			timer.reset(watchdog)
+			timer.Reset(watchdog)
 			switch frame.kind {
 			case childFrameProgress:
 				logProgress(runLog, frame.progress)
@@ -443,10 +409,10 @@ func waitForChild(ctx context.Context, cmd *exec.Cmd, stdout io.Reader, stderr f
 				terminal = &frame
 			}
 		case err := <-decodeErrs:
-			waitErr := waitForChildExit(ctx, cmd, done, watchdog, grace, newTimer)
+			waitErr := waitForChildExit(ctx, cmd, done, watchdog)
 			if !errors.Is(err, io.EOF) {
 				if errors.Is(ctx.Err(), context.Canceled) {
-					return terminalFailure(terminal, ctx.Err()), nil
+					return executionResult{err: ctx.Err()}, nil
 				}
 				if waitErr != nil {
 					return executionResult{err: childExitError(waitErr, stderr())}, nil
@@ -455,7 +421,7 @@ func waitForChild(ctx context.Context, cmd *exec.Cmd, stdout io.Reader, stderr f
 			}
 			if terminal == nil {
 				if errors.Is(ctx.Err(), context.Canceled) {
-					return terminalFailure(terminal, ctx.Err()), nil
+					return executionResult{err: ctx.Err()}, nil
 				}
 				if waitErr != nil {
 					return executionResult{err: childExitError(waitErr, stderr())}, nil
@@ -463,18 +429,11 @@ func waitForChild(ctx context.Context, cmd *exec.Cmd, stdout io.Reader, stderr f
 				return executionResult{err: errors.New("child exited without a result frame")}, nil
 			}
 			if (terminal.errorDescription != nil || waitErr != nil) && errors.Is(ctx.Err(), context.Canceled) {
-				return terminalFailure(terminal, ctx.Err()), nil
+				return executionResult{err: ctx.Err()}, nil
 			}
 			return terminalResult(*terminal, waitErr, stderr()), stagedIndexBatches
 		}
 	}
-}
-
-func terminalFailure(frame *childFrame, err error) executionResult {
-	if frame == nil {
-		return executionResult{err: err}
-	}
-	return executionResult{err: err}
 }
 
 func terminalResult(frame childFrame, waitErr error, stderr string) executionResult {
@@ -529,59 +488,20 @@ func childProcessExitCode(err error) int {
 	return 1
 }
 
-func waitForChildExit(ctx context.Context, cmd *exec.Cmd, done <-chan error, watchdog, grace time.Duration, newTimer func(time.Duration) watchdogTimer) error {
-	if newTimer == nil {
-		newTimer = newRealWatchdogTimer
-	}
-	timer := newTimer(watchdog)
-	defer timer.stop()
+func waitForChildExit(ctx context.Context, cmd *exec.Cmd, done <-chan error, watchdog time.Duration) error {
 	select {
 	case <-ctx.Done():
-		terminateChild(cmd, done, grace)
+		terminateChild(cmd, done)
 		return ctx.Err()
-	case <-timer.tick():
-		terminateChild(cmd, done, grace)
+	case <-time.After(watchdog):
+		terminateChild(cmd, done)
 		return fmt.Errorf("mutating command made no progress for %s", watchdog)
 	case err := <-done:
 		return err
 	}
 }
 
-// watchdogTimer is the seam the child watchdog uses to measure the no-progress
-// window. Production runs on newRealWatchdogTimer, which is a real time.Timer.
-// Tests inject a fake so the watchdog never fires on wall-clock scheduling.
-type watchdogTimer interface {
-	// tick fires when the window elapses with no reset.
-	tick() <-chan time.Time
-	// reset restarts the window; called on every child frame.
-	reset(d time.Duration)
-	// stop releases the timer.
-	stop()
-}
-
-type realWatchdogTimer struct {
-	timer *time.Timer
-}
-
-func newRealWatchdogTimer(d time.Duration) watchdogTimer {
-	return &realWatchdogTimer{timer: time.NewTimer(d)}
-}
-
-func (t *realWatchdogTimer) tick() <-chan time.Time { return t.timer.C }
-
-func (t *realWatchdogTimer) reset(d time.Duration) {
-	if !t.timer.Stop() {
-		select {
-		case <-t.timer.C:
-		default:
-		}
-	}
-	t.timer.Reset(d)
-}
-
-func (t *realWatchdogTimer) stop() { t.timer.Stop() }
-
-func terminateChild(cmd *exec.Cmd, done <-chan error, grace time.Duration) {
+func terminateChild(cmd *exec.Cmd, done <-chan error) {
 	if cmd.Process == nil {
 		return
 	}
@@ -589,18 +509,18 @@ func terminateChild(cmd *exec.Cmd, done <-chan error, grace time.Duration) {
 	select {
 	case <-done:
 		return
-	case <-time.After(grace):
+	case <-time.After(DefaultKillGrace):
 		_ = killChildProcess(cmd)
 		<-done
 	}
 }
 
-func terminateChildAndDrain(cmd *exec.Cmd, done <-chan error, frames <-chan childFrame, decodeErrs <-chan error, grace time.Duration) {
+func terminateChildAndDrain(cmd *exec.Cmd, done <-chan error, frames <-chan childFrame, decodeErrs <-chan error) {
 	if cmd.Process == nil {
 		return
 	}
 	_ = signalChildProcess(cmd, syscall.SIGTERM)
-	timer := time.NewTimer(grace)
+	timer := time.NewTimer(DefaultKillGrace)
 	defer timer.Stop()
 	timerC := timer.C
 	for {

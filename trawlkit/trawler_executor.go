@@ -44,9 +44,12 @@ type sharedTrawlerOperationExecution interface {
 
 func (e TrawlerExecutor) runner() runner {
 	r := runner{opts: defaultRunOptions()}
-	r.opts.stderr = e.opts.Stderr
-	r.opts.readTimeout = e.opts.Timeout
-	r.opts = r.opts.withDefaults()
+	if e.opts.Stderr != nil {
+		r.opts.stderr = e.opts.Stderr
+	}
+	if e.opts.Timeout != 0 {
+		r.opts.readTimeout = e.opts.Timeout
+	}
 	return r
 }
 
@@ -565,7 +568,7 @@ func (e TrawlerExecutor) ReconcilePeople(
 		return fmt.Errorf("invalid people snapshot: %w", err)
 	}
 	r := e.runner()
-	ctx, stop := r.opts.signalContext(ctx)
+	ctx, stop := contextEndingOnInterruptOrTermination(ctx)
 	defer stop()
 	r.opts.childRequest = &worker.Request{Operation: &worker.Request_ReconcilePeople{ReconcilePeople: &worker.ReconcilePeople{
 		PeopleSnapshotTrawler: peopleSnapshotTrawler,
@@ -580,7 +583,7 @@ func (e TrawlerExecutor) Update(ctx context.Context, trawler Trawler, args []str
 		ctx = context.Background()
 	}
 	r := e.runner()
-	ctx, stop := r.opts.signalContext(ctx)
+	ctx, stop := contextEndingOnInterruptOrTermination(ctx)
 	defer stop()
 	if external, ok := trawler.(ExternalPluginExecutor); ok {
 		return external.ExecuteExternalPluginUpdate(ctx, e.opts, args)
@@ -627,7 +630,7 @@ func (e TrawlerExecutor) ExecuteDeclaredTrawlerCommand(
 		ctx = context.Background()
 	}
 	r := e.runner()
-	ctx, stop := r.opts.signalContext(ctx)
+	ctx, stop := contextEndingOnInterruptOrTermination(ctx)
 	defer stop()
 	var result executionResult
 	if command.mutates {

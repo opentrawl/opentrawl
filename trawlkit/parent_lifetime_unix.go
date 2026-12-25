@@ -58,15 +58,15 @@ func (pipe *parentLifetimePipe) Close() error {
 func watchParentLifetime() (func(), error) {
 	value := strings.TrimSpace(os.Getenv(childParentFDEnv))
 	if value == "" {
-		return nil, childWireEnvError{name: childParentFDEnv}
+		return nil, fmt.Errorf("%s is required", childParentFDEnv)
 	}
 	fd, err := strconv.Atoi(value)
 	if err != nil || fd < 3 {
-		return nil, childWireEnvError{name: childParentFDEnv, invalid: true}
+		return nil, fmt.Errorf("%s is invalid", childParentFDEnv)
 	}
 	var stat syscall.Stat_t
 	if err := syscall.Fstat(fd, &stat); err != nil || stat.Mode&syscall.S_IFMT != syscall.S_IFIFO {
-		return nil, childWireEnvError{name: childParentFDEnv, invalid: true}
+		return nil, fmt.Errorf("%s is invalid", childParentFDEnv)
 	}
 	file := os.NewFile(uintptr(fd), "trawlkit-parent-lifetime")
 	if file == nil {
