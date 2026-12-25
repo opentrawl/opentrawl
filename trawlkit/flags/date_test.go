@@ -26,6 +26,8 @@ func TestDate(t *testing.T) {
 		{name: "RFC3339", value: "2026-07-04T12:00:00Z", want: time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)},
 		{name: "date only is midnight in the local zone, not UTC", value: "2026-07-04", want: time.Date(2026, 7, 4, 0, 0, 0, 0, fixed).UTC()},
 		{name: "surrounding whitespace", value: "  2026-07-04  ", want: time.Date(2026, 7, 4, 0, 0, 0, 0, fixed).UTC()},
+		{name: "UTC time as trawl prints it", value: "2026-07-04 10:00 UTC", want: time.Date(2026, 7, 4, 10, 0, 0, 0, time.UTC)},
+		{name: "zone name is a format error", value: "2026-07-04 10:00 EST", wantErr: ErrDateFormat},
 		{name: "empty is a format error", value: "", wantErr: ErrDateFormat},
 		{name: "garbage is a format error", value: "yesterday", wantErr: ErrDateFormat},
 		{name: "US-style date is not accepted", value: "07/04/2026", wantErr: ErrDateFormat},
