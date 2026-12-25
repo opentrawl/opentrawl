@@ -573,7 +573,11 @@ func cloudPeerInfo(id tg.PeerClass, entities peer.Entities, self *tg.User) cloud
 	case *tg.PeerChannel:
 		if channel, ok := entities.Channel(value.ChannelID); ok {
 			username, _ := channel.GetUsername()
-			return cloudPeerDetails{kind: "channel", name: channel.Title, username: username}
+			kind := "channel"
+			if channel.GetMegagroup() {
+				kind = "group" // a supergroup
+			}
+			return cloudPeerDetails{kind: kind, name: channel.Title, username: username}
 		}
 		return cloudPeerDetails{kind: "channel", name: strconv.FormatInt(value.ChannelID, 10)}
 	default:

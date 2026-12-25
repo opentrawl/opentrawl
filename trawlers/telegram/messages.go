@@ -57,22 +57,12 @@ func (c *Crawler) ListMessages(
 		return nil, err
 	}
 	messageRecords := make([]*message.MessageRecord, 0, len(messages))
-	outgoingGroupRecipientDisplayNamesByConversation := map[string][]string{}
 	for _, telegramMessage := range messages {
-		peopleRelatedToMessage, err := telegramMessagePeople(
-			ctx,
-			st,
-			telegramMessage,
-			outgoingGroupRecipientDisplayNamesByConversation,
-		)
-		if err != nil {
-			return nil, err
-		}
 		messageRecord := &message.MessageRecord{
 			CanonicalRecordReference: trawlkit.NewCanonicalArchiveRecordReference(
 				store.MessageRef(telegramMessage.SourcePK),
 			),
-			PeopleRelatedToMessage:                 peopleRelatedToMessage,
+			PeopleRelatedToMessage:                 telegramMessagePeople(telegramMessage),
 			MessageText:                            messageText(telegramMessage),
 			ConversationDisplayName:                messageWhere(telegramMessage),
 			MessageMedia:                           telegramMessageMedia(telegramMessage),
@@ -97,47 +87,23 @@ func (c *Crawler) ListMessages(
 	}, nil
 }
 
-func telegramMessagePeople(
-	ctx context.Context,
-	st *store.Store,
-	message store.Message,
-	outgoingGroupRecipientDisplayNamesByConversation map[string][]string,
-) ([]*person.PersonRelatedToArchiveRecord, error) {
+// telegramMessagePeople names no recipients for a message to a group: the
+// archive knows who has written there, not who is a member.
+func telegramMessagePeople(message store.Message) []*person.PersonRelatedToArchiveRecord {
 	if message.FromMe {
 		people := []*person.PersonRelatedToArchiveRecord{{
 			PersonDisplayName:         "me",
 			PersonRoleInArchiveRecord: person.PersonRoleInArchiveRecord_PERSON_ROLE_IN_ARCHIVE_RECORD_SENDER,
 		}}
-		switch message.ChatKind {
-		case "user":
+		if message.ChatKind == "user" {
 			if recipientDisplayName := humanTelegramName(message.ChatName); recipientDisplayName != "" {
 				people = append(people, &person.PersonRelatedToArchiveRecord{
 					PersonDisplayName:         recipientDisplayName,
 					PersonRoleInArchiveRecord: person.PersonRoleInArchiveRecord_PERSON_ROLE_IN_ARCHIVE_RECORD_RECIPIENT,
 				})
 			}
-		case "group":
-			recipientDisplayNames, found := outgoingGroupRecipientDisplayNamesByConversation[message.ChatJID]
-			if !found {
-				var err error
-				recipientDisplayNames, err = st.GroupRecipientDisplayNames(ctx, message.ChatJID)
-				if err != nil {
-					return nil, err
-				}
-				outgoingGroupRecipientDisplayNamesByConversation[message.ChatJID] = recipientDisplayNames
-			}
-			for _, recipientDisplayName := range recipientDisplayNames {
-				recipientDisplayName = humanTelegramName(recipientDisplayName)
-				if recipientDisplayName == "" {
-					continue
-				}
-				people = append(people, &person.PersonRelatedToArchiveRecord{
-					PersonDisplayName:         recipientDisplayName,
-					PersonRoleInArchiveRecord: person.PersonRoleInArchiveRecord_PERSON_ROLE_IN_ARCHIVE_RECORD_RECIPIENT,
-				})
-			}
 		}
-		return people, nil
+		return people
 	}
 	people := []*person.PersonRelatedToArchiveRecord{{
 		PersonDisplayName:         "me",
@@ -149,7 +115,7 @@ func telegramMessagePeople(
 			PersonRoleInArchiveRecord: person.PersonRoleInArchiveRecord_PERSON_ROLE_IN_ARCHIVE_RECORD_SENDER,
 		})
 	}
-	return people, nil
+	return people
 }
 
 func (c *Crawler) messageFilter(query trawlkit.TrawlerMessageListQuery) (store.MessageFilter, error) {

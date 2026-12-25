@@ -49,18 +49,8 @@ func (c *Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 		return nil, err
 	}
 	searchMatches := make([]*search.TrawlerSearchMatch, 0, len(messages))
-	outgoingGroupRecipientDisplayNamesByConversation := map[string][]string{}
 	for _, message := range messages {
-		peopleRelatedToMessage, err := telegramMessagePeople(
-			ctx,
-			st,
-			message,
-			outgoingGroupRecipientDisplayNamesByConversation,
-		)
-		if err != nil {
-			return nil, err
-		}
-		searchMatches = append(searchMatches, telegramMessageSearchMatch(message, peopleRelatedToMessage))
+		searchMatches = append(searchMatches, telegramMessageSearchMatch(message, telegramMessagePeople(message)))
 	}
 	return &search.TrawlerSearchResponse{
 		TrawlerSearchMatchesInDisplayOrder: searchMatches,

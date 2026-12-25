@@ -183,7 +183,7 @@ func importPostboxGo(ctx context.Context, sourcePath string, opts ImportOptions,
 		if chat == nil {
 			chat = &store.Chat{
 				JID:           msg.ChatID,
-				Kind:          postboxChatKind(msg.RawChatID),
+				Kind:          msg.ChatKind,
 				Name:          firstNonEmpty(msg.ChatName, allPeers[msg.ChatID]),
 				LastMessageAt: parseTime(msg.Timestamp),
 			}
@@ -218,17 +218,6 @@ func importPostboxGo(ctx context.Context, sourcePath string, opts ImportOptions,
 
 func postboxMessageIdentity(msg postboxpkg.MessageRecord) string {
 	return strings.Join([]string{msg.AccountID, msg.ChatID, msg.MessageID}, "\x00")
-}
-
-func postboxChatKind(rawChatID int64) string {
-	switch postboxpkg.PeerTypeForID(rawChatID) {
-	case "group":
-		return "group"
-	case "channel":
-		return "channel"
-	default:
-		return "user"
-	}
 }
 
 func filterPostboxChat(messages []postboxpkg.MessageRecord, chatID string) []postboxpkg.MessageRecord {

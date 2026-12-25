@@ -10,7 +10,6 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit/openrecord"
 	message "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/message"
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
-	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	presentation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/presentation"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -37,19 +36,10 @@ func (c *Crawler) OpenCanonicalRecord(
 	return record, nil
 }
 
-func projectOpenedMessageRecordWithConversationContext(
-	ctx context.Context,
-	st *store.Store,
-	value store.MessageWindow,
-) (*message.OpenedMessageRecordWithConversationContext, error) {
+func projectOpenedMessageRecordWithConversationContext(value store.MessageWindow) *message.OpenedMessageRecordWithConversationContext {
 	contextMessageRecords := make([]*message.MessageRecord, 0, len(value.Messages))
-	outgoingGroupRecipientDisplayNamesByConversation := map[string][]string{}
 	for _, telegramMessage := range value.Messages {
-		peopleRelatedToMessage, err := telegramMessagePeople(ctx, st, telegramMessage, outgoingGroupRecipientDisplayNamesByConversation)
-		if err != nil {
-			return nil, err
-		}
-		contextMessageRecords = append(contextMessageRecords, telegramOpenedMessageRecord(telegramMessage, peopleRelatedToMessage))
+		contextMessageRecords = append(contextMessageRecords, telegramOpenedMessageRecord(telegramMessage))
 	}
 	openedMessageRecord := &message.OpenedMessageRecordWithConversationContext{
 		ConversationDisplayName:                      messageWhere(value.Target),
@@ -65,13 +55,10 @@ func projectOpenedMessageRecordWithConversationContext(
 			store.ChatRef(value.AccountScopedConversationIdentifierForConversationAcrossTelegramMigrations),
 		),
 	}
-	return openedMessageRecord, nil
+	return openedMessageRecord
 }
 
-func telegramOpenedMessageRecord(
-	telegramMessage store.Message,
-	peopleRelatedToMessage []*person.PersonRelatedToArchiveRecord,
-) *message.MessageRecord {
+func telegramOpenedMessageRecord(telegramMessage store.Message) *message.MessageRecord {
 	messageRecord := &message.MessageRecord{
 		CanonicalRecordReference: trawlkit.NewCanonicalArchiveRecordReference(
 			store.MessageRef(telegramMessage.SourcePK),
@@ -79,7 +66,7 @@ func telegramOpenedMessageRecord(
 		MessageText:                            messageText(telegramMessage),
 		ConversationDisplayName:                messageWhere(telegramMessage),
 		MessageMedia:                           telegramMessageMedia(telegramMessage),
-		PeopleRelatedToMessage:                 peopleRelatedToMessage,
+		PeopleRelatedToMessage:                 telegramMessagePeople(telegramMessage),
 		MessageDirectionRelativeToArchiveOwner: trawlkit.MessageDirectionFromSentByArchiveOwner(telegramMessage.FromMe),
 	}
 	if !telegramMessage.Timestamp.IsZero() {

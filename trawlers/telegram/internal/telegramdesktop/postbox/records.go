@@ -46,6 +46,7 @@ type MessageRecord struct {
 	SourcePK           int64
 	ChatID             string
 	ChatName           string
+	ChatKind           string
 	MessageID          string
 	SenderID           string
 	SenderName         string
@@ -67,6 +68,7 @@ type MessageRecord struct {
 }
 
 type PeerRecord struct {
+	PeerType   string
 	Display    string
 	AccessHash int64
 	FirstName  string
@@ -263,6 +265,7 @@ func decodeMessageRecord(source Source, rawPeerRecords map[int64]PeerRecord, raw
 		SourcePK:           key.sourcePK,
 		ChatID:             chatID,
 		ChatName:           chatName,
+		ChatKind:           chatKind(key.peerID, rawPeerRecords),
 		MessageID:          fmt.Sprintf("%d:%d", key.namespace, key.messageID),
 		SenderID:           senderID,
 		SenderName:         senderName,
@@ -410,6 +413,7 @@ func LoadPeerRecords(ctx context.Context, db *sql.DB) (map[int64]PeerRecord, err
 			continue
 		}
 		record := PeerRecord{
+			PeerType:   peerType(key, peer),
 			Display:    PeerDisplay(peer),
 			AccessHash: peerAccessHash(peer),
 			FirstName:  cleanText(peer["fn"]),
@@ -426,14 +430,13 @@ func LoadPeerRecords(ctx context.Context, db *sql.DB) (map[int64]PeerRecord, err
 }
 
 func contactForPeer(accountID string, peerID int64, peer PeerRecord, multiAccount bool) (Contact, bool) {
-	peerType := PeerTypeForID(peerID)
 	fullName := cleanText(firstNonEmpty(peer.Display, peer.Title))
-	if fullName == "" && peer.FirstName == "" && peer.LastName == "" && peer.Username == "" && peer.Phone == "" && peerType == "unknown" {
+	if fullName == "" && peer.FirstName == "" && peer.LastName == "" && peer.Username == "" && peer.Phone == "" && peer.PeerType == "unknown" {
 		return Contact{}, false
 	}
 	return Contact{
 		ID:        PeerStoreID(accountID, peerID, multiAccount),
-		PeerType:  peerType,
+		PeerType:  peer.PeerType,
 		Phone:     peer.Phone,
 		FullName:  fullName,
 		FirstName: peer.FirstName,
@@ -442,7 +445,29 @@ func contactForPeer(accountID string, peerID int64, peer PeerRecord, multiAccoun
 	}, true
 }
 
-func PeerTypeForID(peerID int64) string {
+// chatKind is a person, a group or a channel, as conversations are listed.
+func chatKind(peerID int64, peers map[int64]PeerRecord) string {
+	kind := peerTypeForID(peerID)
+	if peer, known := peers[peerID]; known {
+		kind = peer.PeerType
+	}
+	if kind == "group" || kind == "channel" {
+		return kind
+	}
+	return "user"
+}
+
+// peerType tells a supergroup, which Telegram stores as a channel with the
+// type of a group, from a channel that only broadcasts.
+func peerType(peerID int64, peer map[string]any) string {
+	kind := peerTypeForID(peerID)
+	if channelType, ok := int64Value(peer["i.t"]); ok && kind == "channel" && channelType == 1 {
+		return "group"
+	}
+	return kind
+}
+
+func peerTypeForID(peerID int64) string {
 	namespace, _, ok := PostboxPeerParts(peerID)
 	if !ok {
 		return "unknown"

@@ -31,7 +31,7 @@ func (c *Crawler) loadOpenMessage(
 	if err != nil {
 		return nil, err
 	}
-	return projectOpenedMessageRecordWithConversationContext(ctx, st, window)
+	return projectOpenedMessageRecordWithConversationContext(window), nil
 }
 
 func parseMessageRef(ref string) (int64, error) {
