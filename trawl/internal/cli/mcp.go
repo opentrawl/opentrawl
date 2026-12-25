@@ -25,21 +25,17 @@ const managedRemoteArchiveServerExitWithParentEnvironmentVariable = "OPENTRAWL_E
 // local/Tailscale Streamable HTTP (--http), or the blind SNI-passthrough
 // internet relay (--relay) with Mac-side CertMagic TLS and built-in OAuth 2.1.
 type McpCmd struct {
-	Sources       string        `name:"sources" placeholder:"TRAWLERS" help:"Sources the agent may read in stdio mode, separated by commas; ignored when OPENTRAWL_ACCESS_TOKEN names a token"`
-	HTTP          bool          `name:"http" help:"Serve Streamable HTTP MCP and remote archive endpoints instead of stdio"`
-	Tailscale     bool          `name:"tailscale" help:"Bind --http exclusively to this machine's Tailscale WireGuard IP (never Wi-Fi or LAN)"`
-	Listen        string        `name:"listen" default:"127.0.0.1:7391" placeholder:"HOST:PORT" help:"Loopback or Tailscale IP address to listen on with --http"`
-	TLSCert       string        `name:"tls-cert" placeholder:"FILE" help:"PEM TLS certificate file for HTTPS with --http (pair with --tls-key)"`
-	TLSKey        string        `name:"tls-key" placeholder:"FILE" help:"PEM TLS private key file for HTTPS with --http (pair with --tls-cert)"`
-	Relay         bool          `name:"relay" hidden:"" help:"Expose HTTPS MCP over OpenTrawl's blind SNI-passthrough relay with Mac-side TLS and OAuth 2.1"`
-	Pair          bool          `name:"pair" hidden:"" help:"Open a one-time OAuth pairing window on startup and print the pairing code"`
-	PairWindow    time.Duration `name:"pair-window" hidden:"" default:"5m" help:"How long the one-time OAuth pairing window stays open"`
-	RelayServer   string        `name:"relay-server" hidden:"" default:"relay.mcp.opentrawl.sh:7000" placeholder:"HOST:PORT" help:"Relay frps control address for --relay"`
-	RelayDomain   string        `name:"relay-domain" hidden:"" default:"mcp.opentrawl.sh" placeholder:"DOMAIN" help:"Base relay domain for --relay"`
-	RelayCAFile   string        `name:"relay-ca-file" hidden:"" help:"PEM CA bundle for verifying the relay control server certificate"`
-	ACMECA        string        `name:"acme-ca" hidden:"" help:"Override ACME directory URL for testing --relay"`
-	ACMECARoots   string        `name:"acme-ca-roots" hidden:"" help:"PEM root CA bundle for --acme-ca"`
-	RelayPlainTCP bool          `name:"relay-no-control-tls" hidden:"" help:"Disable TLS on frpc control channel (local testing only)"`
+	Sources     string        `name:"sources" placeholder:"TRAWLERS" help:"Sources the agent may read in stdio mode, separated by commas; ignored when OPENTRAWL_ACCESS_TOKEN names a token"`
+	HTTP        bool          `name:"http" help:"Serve Streamable HTTP MCP and remote archive endpoints instead of stdio"`
+	Tailscale   bool          `name:"tailscale" help:"Bind --http exclusively to this machine's Tailscale WireGuard IP (never Wi-Fi or LAN)"`
+	Listen      string        `name:"listen" default:"127.0.0.1:7391" placeholder:"HOST:PORT" help:"Loopback or Tailscale IP address to listen on with --http"`
+	TLSCert     string        `name:"tls-cert" placeholder:"FILE" help:"PEM TLS certificate file for HTTPS with --http (pair with --tls-key)"`
+	TLSKey      string        `name:"tls-key" placeholder:"FILE" help:"PEM TLS private key file for HTTPS with --http (pair with --tls-cert)"`
+	Relay       bool          `name:"relay" hidden:"" help:"Expose HTTPS MCP over OpenTrawl's blind SNI-passthrough relay with Mac-side TLS and OAuth 2.1"`
+	Pair        bool          `name:"pair" hidden:"" help:"Open a one-time OAuth pairing window on startup and print the pairing code"`
+	PairWindow  time.Duration `name:"pair-window" hidden:"" default:"5m" help:"How long the one-time OAuth pairing window stays open"`
+	RelayServer string        `name:"relay-server" hidden:"" default:"relay.mcp.opentrawl.sh:7000" placeholder:"HOST:PORT" help:"Relay frps control address for --relay"`
+	RelayDomain string        `name:"relay-domain" hidden:"" default:"mcp.opentrawl.sh" placeholder:"DOMAIN" help:"Base relay domain for --relay"`
 }
 
 const (
@@ -422,13 +418,9 @@ func (c *McpCmd) runRelay(r *Runtime) error {
 	defer stopSignals()
 
 	tunnel, err := startRemoteMCPRelayTunnel(tunnelCtx, remoteMCPRelayLaunchOptions{
-		StateRoot:             r.stateRoot,
-		RelayServerAddress:    c.RelayServer,
-		RelayBaseDomain:       c.RelayDomain,
-		RelayTrustedCAFile:    c.RelayCAFile,
-		ACMEDirectoryURL:      c.ACMECA,
-		ACMETrustedRootsPEM:   c.ACMECARoots,
-		DisableRelayClientTLS: c.RelayPlainTCP,
+		StateRoot:          r.stateRoot,
+		RelayServerAddress: c.RelayServer,
+		RelayBaseDomain:    c.RelayDomain,
 	}, handler)
 	if err != nil {
 		return render.AgentAccessOperationFailed("Cannot start remote MCP relay: " + err.Error())

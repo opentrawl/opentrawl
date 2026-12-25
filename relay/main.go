@@ -38,7 +38,6 @@ const (
 	relayMaxConcurrentSNIConns     = 512
 	relayMaxConcurrentControlConns = 256
 	relaySpliceIdleTimeout         = 5 * time.Minute
-	relayTCPKeepAlivePeriod        = 30 * time.Second
 	relayAcceptTransientBackoff    = 50 * time.Millisecond
 )
 
@@ -50,7 +49,6 @@ type relayPluginRequestEnvelope struct {
 
 type relayAdmissionConfig struct {
 	domainSuffix                string
-	inlineAllowedKeys           map[string]struct{}
 	allowedKeysFile             string
 	allowUnrestrictedEnrollment bool
 	bandwidthLimit              string
@@ -65,11 +63,9 @@ type relayServerOptions struct {
 	tlsStateDir                 string
 	tlsCertFile                 string
 	tlsKeyFile                  string
-	allowedPubKeysCSV           string
 	allowedPubKeysFile          string
 	allowUnrestrictedEnrollment bool
 	bandwidthLimit              string
-	allowInsecureControlTL      bool
 }
 
 func deriveDeviceSubdomain(publicKey ed25519.PublicKey) string {
@@ -80,31 +76,12 @@ func deriveDeviceSubdomain(publicKey ed25519.PublicKey) string {
 	return strings.ToLower(encoded[:20])
 }
 
-func parseAllowedPubKeysCSV(raw string) map[string]struct{} {
-	allowed := map[string]struct{}{}
-	for _, entry := range strings.Split(raw, ",") {
-		cleaned := strings.ToLower(strings.TrimSpace(entry))
-		if cleaned != "" {
-			allowed[cleaned] = struct{}{}
-		}
-	}
-	return allowed
-}
-
 func (cfg relayAdmissionConfig) isPubKeyAllowed(pubHexLower string) (bool, error) {
-	hasGate := len(cfg.inlineAllowedKeys) > 0 || strings.TrimSpace(cfg.allowedKeysFile) != ""
-	if !hasGate {
+	if cfg.allowedKeysFile == "" {
 		return cfg.allowUnrestrictedEnrollment, nil
 	}
-	if _, ok := cfg.inlineAllowedKeys[pubHexLower]; ok {
-		return true, nil
-	}
-	filePath := strings.TrimSpace(cfg.allowedKeysFile)
-	if filePath == "" {
-		return false, nil
-	}
 	// #nosec G304 -- path comes from explicit operator CLI flag --allowed-pubkeys-file.
-	raw, err := os.ReadFile(filePath)
+	raw, err := os.ReadFile(cfg.allowedKeysFile)
 	if err != nil {
 		return false, err
 	}
@@ -275,13 +252,6 @@ func peekTLSClientHelloSNI(conn net.Conn, timeout time.Duration) (string, net.Co
 	}
 }
 
-func configureRelayTCPKeepAlive(conn net.Conn) {
-	if tcp, ok := conn.(*net.TCPConn); ok {
-		_ = tcp.SetKeepAlive(true)
-		_ = tcp.SetKeepAlivePeriod(relayTCPKeepAlivePeriod)
-	}
-}
-
 func copyWithIdleDeadline(dst net.Conn, src net.Conn, idleTimeout time.Duration) {
 	buf := make([]byte, 32<<10)
 	for {
@@ -301,17 +271,11 @@ func copyWithIdleDeadline(dst net.Conn, src net.Conn, idleTimeout time.Duration)
 
 func spliceTCPConnections(clientConn net.Conn, targetAddr string) {
 	defer func() { _ = clientConn.Close() }()
-	configureRelayTCPKeepAlive(clientConn)
-	dialer := &net.Dialer{
-		Timeout:   5 * time.Second,
-		KeepAlive: relayTCPKeepAlivePeriod,
-	}
-	backendConn, err := dialer.Dial("tcp", targetAddr)
+	backendConn, err := net.DialTimeout("tcp", targetAddr, 5*time.Second)
 	if err != nil {
 		return
 	}
 	defer func() { _ = backendConn.Close() }()
-	configureRelayTCPKeepAlive(backendConn)
 
 	done := make(chan struct{}, 2)
 	go func() {
@@ -424,10 +388,9 @@ func startTLSControlPlaneForwarder(
 
 func runRelayServer(ctx context.Context, opts relayServerOptions) error {
 	domainSuffix := "." + strings.TrimPrefix(strings.TrimSpace(opts.baseDomain), ".")
-	inlineKeys := parseAllowedPubKeysCSV(opts.allowedPubKeysCSV)
 	keysFile := strings.TrimSpace(opts.allowedPubKeysFile)
-	if len(inlineKeys) == 0 && keysFile == "" && !opts.allowUnrestrictedEnrollment {
-		return errors.New("enrollment gate required: pass --allowed-pubkeys or --allowed-pubkeys-file, or explicitly pass --allow-unrestricted-enrollment")
+	if keysFile == "" && !opts.allowUnrestrictedEnrollment {
+		return errors.New("enrollment gate required: pass --allowed-pubkeys-file, or explicitly pass --allow-unrestricted-enrollment")
 	}
 	if keysFile != "" {
 		// #nosec G304 -- path comes from explicit operator CLI flag --allowed-pubkeys-file.
@@ -437,7 +400,6 @@ func runRelayServer(ctx context.Context, opts relayServerOptions) error {
 	}
 	admission := relayAdmissionConfig{
 		domainSuffix:                domainSuffix,
-		inlineAllowedKeys:           inlineKeys,
 		allowedKeysFile:             keysFile,
 		allowUnrestrictedEnrollment: opts.allowUnrestrictedEnrollment,
 		bandwidthLimit:              strings.TrimSpace(opts.bandwidthLimit),
@@ -447,32 +409,6 @@ func runRelayServer(ctx context.Context, opts relayServerOptions) error {
 		return err
 	}
 	defer stopPlugin()
-
-	if opts.allowInsecureControlTL {
-		serverConfig := &v1.ServerConfig{
-			BindAddr:       opts.bindAddr,
-			BindPort:       opts.bindPort,
-			VhostHTTPSPort: opts.httpsPort,
-			HTTPPlugins: []v1.HTTPPluginOptions{
-				{
-					Name: "opentrawl-ed25519-domain-bind",
-					Addr: pluginAddr,
-					Path: "/frp-plugin",
-					Ops:  []string{"Login", "NewProxy"},
-				},
-			},
-		}
-		if err := serverConfig.Complete(); err != nil {
-			return err
-		}
-		frpService, err := server.NewService(serverConfig)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = frpService.Close() }()
-		frpService.Run(ctx)
-		return nil
-	}
 
 	internalBindPort, err := reserveEphemeralLoopbackPort()
 	if err != nil {
@@ -534,7 +470,7 @@ func runRelayServer(ctx context.Context, opts relayServerOptions) error {
 	} else {
 		controlDomain := strings.TrimSpace(opts.controlDomain)
 		if controlDomain == "" {
-			return errors.New("--control-domain (or --tls-cert/--tls-key) is required unless --allow-insecure-control-tls is set")
+			return errors.New("--control-domain (or --tls-cert/--tls-key) is required")
 		}
 		tlsStateDir := strings.TrimSpace(opts.tlsStateDir)
 		if tlsStateDir == "" {
@@ -579,15 +515,6 @@ func runRelayServer(ctx context.Context, opts relayServerOptions) error {
 				ListenHost:              "127.0.0.1",
 				AltTLSALPNPort:          alpnPort,
 			}),
-			certmagic.NewACMEIssuer(certConfig, certmagic.ACMEIssuer{
-				CA:                      certmagic.ZeroSSLProductionCA,
-				Email:                   relayACMEContactEmail,
-				Agreed:                  true,
-				DisableHTTPChallenge:    true,
-				DisableTLSALPNChallenge: false,
-				ListenHost:              "127.0.0.1",
-				AltTLSALPNPort:          alpnPort,
-			}),
 		}
 		if manageErr := certConfig.ManageSync(ctx, []string{controlDomain}); manageErr != nil {
 			return errors.New("control-plane TLS certificate setup failed: " + manageErr.Error())
@@ -617,11 +544,9 @@ func main() {
 	flag.StringVar(&opts.tlsStateDir, "tls-state-dir", "./relay-tls", "CertMagic storage directory for control-plane TLS")
 	flag.StringVar(&opts.tlsCertFile, "tls-cert", "", "Explicit PEM certificate for control-plane TLS (pair with --tls-key)")
 	flag.StringVar(&opts.tlsKeyFile, "tls-key", "", "Explicit PEM private key for control-plane TLS (pair with --tls-cert)")
-	flag.StringVar(&opts.allowedPubKeysCSV, "allowed-pubkeys", "", "Comma-separated 64-hex Ed25519 pubkeys permitted to connect")
 	flag.StringVar(&opts.allowedPubKeysFile, "allowed-pubkeys-file", "", "File of enrolled 64-hex Ed25519 pubkeys (reloaded per login)")
 	flag.BoolVar(&opts.allowUnrestrictedEnrollment, "allow-unrestricted-enrollment", false, "Allow any Ed25519 key to enroll without an allowlist (unsafe for public relays)")
 	flag.StringVar(&opts.bandwidthLimit, "bandwidth-limit", "10MB", "Per-proxy bandwidth limit enforced server-side")
-	flag.BoolVar(&opts.allowInsecureControlTL, "allow-insecure-control-tls", false, "Disable mandatory TLS on control plane (local testing only)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
