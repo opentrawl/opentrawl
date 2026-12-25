@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// GroupRecipientDisplayNames returns human names for active group members only
+// GroupRecipientDisplayNames returns human names for group members only
 // when a stored sender identifier exactly matches the owner's participant or
 // contact identifier.
 func (s *Store) GroupRecipientDisplayNames(ctx context.Context, groupJID string) ([]string, error) {
@@ -22,11 +22,9 @@ select gp.user_jid,
        coalesce(c.jid, ''),
        coalesce(c.phone, ''),
        coalesce(c.username, ''),
-       coalesce(c.lid, ''),
        coalesce(
          nullif(trim(c.full_name), ''),
          nullif(trim(gp.contact_name), ''),
-         nullif(trim(c.business_name), ''),
          nullif(trim(c.first_name || ' ' || c.last_name), ''),
          nullif(trim(gp.first_name), ''),
          ''
@@ -35,7 +33,6 @@ from group_participants gp
 join chats ch on cast(ch.id as text) = gp.group_jid and ch.kind = 'group'
 left join contacts c on c.jid = gp.user_jid
 where gp.group_jid = ?
-  and gp.is_active != 0
 order by lower(display_name), display_name`, groupJID)
 	if err != nil {
 		return nil, err
@@ -46,13 +43,12 @@ order by lower(display_name), display_name`, groupJID)
 	ownerParticipantFound := false
 	for rows.Next() {
 		var participantJID string
-		var contactJID, contactPhone, contactUsername, contactLID, displayName string
+		var contactJID, contactPhone, contactUsername, displayName string
 		if err := rows.Scan(
 			&participantJID,
 			&contactJID,
 			&contactPhone,
 			&contactUsername,
-			&contactLID,
 			&displayName,
 		); err != nil {
 			return nil, err
@@ -62,7 +58,6 @@ order by lower(display_name), display_name`, groupJID)
 			contactJID,
 			contactPhone,
 			contactUsername,
-			contactLID,
 		) {
 			ownerParticipantFound = true
 			continue
@@ -73,7 +68,6 @@ order by lower(display_name), display_name`, groupJID)
 			contactJID,
 			contactPhone,
 			contactUsername,
-			contactLID,
 		)
 		if displayName == "" {
 			continue

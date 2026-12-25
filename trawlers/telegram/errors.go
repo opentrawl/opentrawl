@@ -39,10 +39,6 @@ func usageErr(err error) error {
 	return ckoutput.UsageError{Err: err}
 }
 
-func archiveErr(err error) error {
-	return commandErr(1, "archive", err)
-}
-
 func commandErr(code int, kind string, err error) error {
 	if err == nil {
 		err = errors.New(kind)

@@ -454,18 +454,6 @@ func CachedMediaFor(msg *Message, cache *MediaCacheIndex) (string, int64) {
 	return largestCacheCandidate(candidates)
 }
 
-func CachedPeerAvatarPath(peer map[string]any, cache *MediaCacheIndex) string {
-	photos, _ := peer["ph"].([]any)
-	var candidates []cacheCandidate
-	for _, photo := range photos {
-		for _, resourceID := range MediaResourceIDs(photo) {
-			candidates = append(candidates, cache.candidates(resourceID)...)
-		}
-	}
-	path, _ := largestCacheCandidate(candidates)
-	return path
-}
-
 type cacheCandidate struct {
 	path string
 	size int64

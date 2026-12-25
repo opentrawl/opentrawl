@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -13,16 +12,14 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit/render"
 )
 
+const openContextRadius = 10
+
 func (c *Crawler) loadOpenMessage(
 	ctx context.Context,
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	canonicalRecordReference *trawlkit.CanonicalArchiveRecordReference,
 ) (*message.OpenedMessageRecordWithConversationContext, error) {
-	st, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
-	defer func() { _ = st.Close() }()
+	st := store.Use(req.OpenedTrawlerArchiveStore)
 	sourcePK, err := parseMessageRef(trawlkit.CanonicalArchiveRecordReferenceText(canonicalRecordReference))
 	if err != nil {
 		return nil, err

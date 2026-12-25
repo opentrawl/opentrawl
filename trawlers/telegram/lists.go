@@ -21,70 +21,67 @@ func (c *Crawler) Conversations(ctx context.Context, req *trawlkit.TrawlerComman
 	} else if limit > 0 {
 		limit++
 	}
-	r := c.handler(ctx, req)
 	response := &conversation.ConversationListResponse{}
-	err := r.withReadOnlyStore(func(st *store.Store) error {
-		rows, err := st.ListChats(r.ctx, limit, q.Unread)
-		if err != nil {
-			return err
+	st := store.Use(req.OpenedTrawlerArchiveStore)
+	rows, err := st.ListChats(ctx, limit, q.Unread)
+	if err != nil {
+		return nil, err
+	}
+	// Telegram's group_participants table records observed group message
+	// authors. It does not establish current or historical membership.
+	observedGroupMessageAuthorsByChat, err := st.ObservedGroupMessageAuthorsByChat(ctx)
+	if err != nil {
+		return nil, err
+	}
+	response.MoreConversationRecordsExist = !q.All && q.Limit > 0 && len(rows) > q.Limit
+	if response.MoreConversationRecordsExist {
+		rows = rows[:q.Limit]
+	}
+	response.ConversationRecordsNewestFirst = make([]*conversation.ConversationRecord, 0, len(rows))
+	for _, chat := range rows {
+		unreadMessageCount := uint64(chat.UnreadCount)
+		conversationRecord := &conversation.ConversationRecord{
+			CanonicalRecordReference: trawlkit.NewCanonicalArchiveRecordReference(
+				store.ChatRef(chat.JID),
+			),
+			UnreadMessageCount: &unreadMessageCount,
 		}
-		// Telegram's group_participants table records observed group message
-		// authors. It does not establish current or historical membership.
-		observedGroupMessageAuthorsByChat, err := st.ObservedGroupMessageAuthorsByChat(r.ctx)
-		if err != nil {
-			return err
+		if !chat.LastMessageAt.IsZero() {
+			conversationRecord.MostRecentConversationActivityTime = timestamppb.New(chat.LastMessageAt)
 		}
-		response.MoreConversationRecordsExist = !q.All && q.Limit > 0 && len(rows) > q.Limit
-		if response.MoreConversationRecordsExist {
-			rows = rows[:q.Limit]
-		}
-		response.ConversationRecordsNewestFirst = make([]*conversation.ConversationRecord, 0, len(rows))
-		for _, chat := range rows {
-			unreadMessageCount := uint64(chat.UnreadCount)
-			conversationRecord := &conversation.ConversationRecord{
-				CanonicalRecordReference: trawlkit.NewCanonicalArchiveRecordReference(
-					store.ChatRef(chat.JID),
-				),
-				UnreadMessageCount: &unreadMessageCount,
+		switch chat.Kind {
+		case "user":
+			otherPersonDisplayName := humanTelegramName(chat.Name)
+			exactPersonFilterIdentifier := strings.TrimSpace(chat.JID)
+			if exactPersonFilterIdentifier != "" &&
+				!strings.EqualFold(otherPersonDisplayName, "me") {
+				conversationRecord.ConversationParticipantIdentitiesObservedByTrawlerArchive =
+					[]*conversation.ConversationParticipantIdentityObservedByTrawlerArchive{{
+						PersonDisplayName: otherPersonDisplayName,
+						ExactPersonFilterIdentifiersObservedByTrawlerArchive: trawlkit.NewExactPersonFilterIdentifiers(
+							[]string{exactPersonFilterIdentifier},
+						),
+					}}
 			}
-			if !chat.LastMessageAt.IsZero() {
-				conversationRecord.MostRecentConversationActivityTime = timestamppb.New(chat.LastMessageAt)
-			}
-			switch chat.Kind {
-			case "user":
-				otherPersonDisplayName := humanTelegramName(chat.Name)
-				exactPersonFilterIdentifier := strings.TrimSpace(chat.JID)
-				if exactPersonFilterIdentifier != "" &&
-					!strings.EqualFold(otherPersonDisplayName, "me") {
-					conversationRecord.ConversationParticipantIdentitiesObservedByTrawlerArchive =
-						[]*conversation.ConversationParticipantIdentityObservedByTrawlerArchive{{
-							PersonDisplayName: otherPersonDisplayName,
-							ExactPersonFilterIdentifiersObservedByTrawlerArchive: trawlkit.NewExactPersonFilterIdentifiers(
-								[]string{exactPersonFilterIdentifier},
-							),
-						}}
+		case "group", "channel":
+			conversationRecord.ConversationDisplayName = telegramConversationTitle(chat)
+			if observedGroupMessageAuthors, found := observedGroupMessageAuthorsByChat[chat.JID]; found {
+				conversationRecord.ConversationParticipantIdentitiesObservedByTrawlerArchive =
+					telegramConversationParticipantIdentitiesObservedByTrawlerArchive(
+						observedGroupMessageAuthors.ConversationParticipantIdentitiesObservedByTrawlerArchive,
+					)
+				if observedGroupMessageAuthors.NumberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive > 0 {
+					numberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive := uint64(
+						observedGroupMessageAuthors.NumberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive,
+					)
+					conversationRecord.NumberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive =
+						&numberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive
 				}
-			case "group", "channel":
-				conversationRecord.ConversationDisplayName = telegramConversationTitle(chat)
-				if observedGroupMessageAuthors, found := observedGroupMessageAuthorsByChat[chat.JID]; found {
-					conversationRecord.ConversationParticipantIdentitiesObservedByTrawlerArchive =
-						telegramConversationParticipantIdentitiesObservedByTrawlerArchive(
-							observedGroupMessageAuthors.ConversationParticipantIdentitiesObservedByTrawlerArchive,
-						)
-					if observedGroupMessageAuthors.NumberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive > 0 {
-						numberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive := uint64(
-							observedGroupMessageAuthors.NumberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive,
-						)
-						conversationRecord.NumberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive =
-							&numberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive
-					}
-				}
 			}
-			response.ConversationRecordsNewestFirst = append(response.ConversationRecordsNewestFirst, conversationRecord)
 		}
-		return nil
-	})
-	return response, err
+		response.ConversationRecordsNewestFirst = append(response.ConversationRecordsNewestFirst, conversationRecord)
+	}
+	return response, nil
 }
 
 func telegramConversationParticipantIdentitiesObservedByTrawlerArchive(

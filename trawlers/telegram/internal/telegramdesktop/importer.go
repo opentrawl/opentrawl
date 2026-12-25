@@ -35,21 +35,18 @@ type ProgressReporter interface {
 }
 
 type ExistingMediaRef struct {
-	SourcePK   int64  `json:"source_pk"`
-	MediaType  string `json:"media_type,omitempty"`
-	MediaTitle string `json:"media_title,omitempty"`
-	MediaPath  string `json:"media_path"`
-	MediaSize  int64  `json:"media_size,omitempty"`
+	SourcePK   int64
+	MediaType  string
+	MediaTitle string
+	MediaPath  string
+	MediaSize  int64
 }
 
 type ImportResult struct {
 	Stats        store.ImportStats
 	Contacts     []store.Contact
 	Chats        []store.Chat
-	Folders      []store.Folder
-	FolderChats  []store.FolderChat
 	Participants []store.GroupParticipant
-	Topics       []store.Topic
 	Messages     []store.Message
 }
 
@@ -72,9 +69,6 @@ func Import(ctx context.Context, opts ImportOptions, dbPath string) (ImportResul
 		return ImportResult{}, err
 	}
 	archiveDir := mediaArchiveDir(dbPath)
-	if err := copyImportedContactAvatars(result.Contacts, archiveDir); err != nil {
-		return ImportResult{}, err
-	}
 	if err := copyImportedMedia(result.Messages, archiveDir, &result.Stats); err != nil {
 		return ImportResult{}, err
 	}
@@ -112,18 +106,13 @@ func importPostboxGo(ctx context.Context, sourcePath string, opts ImportOptions,
 		}
 		for _, contact := range records.Contacts {
 			allContacts[contact.ID] = store.Contact{
-				JID:          contact.ID,
-				PeerType:     contact.PeerType,
-				Phone:        contact.Phone,
-				FullName:     contact.FullName,
-				FirstName:    contact.FirstName,
-				LastName:     contact.LastName,
-				BusinessName: contact.BusinessName,
-				Username:     contact.Username,
-				LID:          contact.LID,
-				AboutText:    contact.AboutText,
-				AvatarPath:   contact.AvatarPath,
-				UpdatedAt:    parseTime(contact.UpdatedAt),
+				JID:       contact.ID,
+				PeerType:  contact.PeerType,
+				Phone:     contact.Phone,
+				FullName:  contact.FullName,
+				FirstName: contact.FirstName,
+				LastName:  contact.LastName,
+				Username:  contact.Username,
 			}
 		}
 		for _, msg := range records.Messages {
@@ -139,20 +128,16 @@ func importPostboxGo(ctx context.Context, sourcePath string, opts ImportOptions,
 		return ImportResult{}, fmt.Errorf("could not find conversation in Postbox cache: %s", opts.ChatID)
 	}
 	messages = applyPostboxLimits(messages, opts.DialogsLimit, opts.MessagesLimit)
-	sharePostboxDuplicateMedia(messages)
 	sharePostboxResourceMedia(messages)
 	if applyPostboxExistingMediaRefs(messages, opts, sourcePath) > 0 {
-		sharePostboxDuplicateMedia(messages)
 		sharePostboxResourceMedia(messages)
 	}
 	remoteMedia := postboxRemoteMediaStats{Downloaded: 0, Missing: 0}
 	if opts.FetchMedia {
 		remoteMedia = downloadPostboxRemoteMedia(ctx, messages, sources, mediaTempDir, opts.HTTPClient, opts.Progress)
 	}
-	sharePostboxDuplicateMedia(messages)
 	sharePostboxResourceMedia(messages)
-	cleared := clearPostboxPlaceholderMedia(messages)
-	_ = cleared
+	clearPostboxPlaceholderMedia(messages)
 	postboxpkg.AttachMessageMetadata(messages)
 
 	contacts := make([]store.Contact, 0, len(allContacts))
@@ -203,7 +188,6 @@ func importPostboxGo(ctx context.Context, sourcePath string, opts ImportOptions,
 			}
 			chats[msg.ChatID] = chat
 		}
-		chat.MessageCount++
 		if ts := parseTime(msg.Timestamp); ts.After(chat.LastMessageAt) {
 			chat.LastMessageAt = ts
 		}
@@ -217,7 +201,6 @@ func importPostboxGo(ctx context.Context, sourcePath string, opts ImportOptions,
 	result.Participants = groupParticipantsFromMessages(result.Chats, result.Contacts, result.Messages)
 	finished := time.Now().UTC()
 	result.Stats.SourcePath = sourcePath
-	result.Stats.DBPath = dbPath
 	result.Stats.Chats = len(result.Chats)
 	result.Stats.Messages = len(result.Messages)
 	result.Stats.RemoteMediaCandidates = remoteMedia.Candidates
@@ -364,7 +347,6 @@ func groupParticipantsFromMessages(chats []store.Chat, contacts []store.Contact,
 			UserJID:     message.SenderJID,
 			ContactName: firstNonEmpty(store.ContactDisplayName(contact), message.SenderName),
 			FirstName:   contact.FirstName,
-			IsActive:    true,
 		}
 		key := participant.GroupJID + "\x00" + participant.UserJID
 		current := byKey[key]
@@ -376,7 +358,6 @@ func groupParticipantsFromMessages(chats []store.Chat, contacts []store.Contact,
 		}
 		current.GroupJID = participant.GroupJID
 		current.UserJID = participant.UserJID
-		current.IsActive = true
 		byKey[key] = current
 	}
 	out := make([]store.GroupParticipant, 0, len(byKey))
@@ -434,30 +415,6 @@ type postboxRemoteMediaStats struct {
 	Errors      int
 }
 
-func postboxRemoteMediaCandidates(messages []postboxpkg.MessageRecord) []postboxpkg.MessageRecord {
-	var candidates []postboxpkg.MessageRecord
-	for _, msg := range messages {
-		if msg.MediaPath != "" || msg.MediaType == "" {
-			continue
-		}
-		if !postboxHasRemoteMediaIdentity(msg) || postboxCloudMediaKey(msg) == nil {
-			continue
-		}
-		candidates = append(candidates, msg)
-	}
-	return candidates
-}
-
-func postboxRemoteMediaMissingCount(messages []postboxpkg.MessageRecord) int {
-	seen := make(map[string]struct{})
-	for _, msg := range messages {
-		if key := postboxDuplicateMediaKey(msg); key != "" {
-			seen[key] = struct{}{}
-		}
-	}
-	return len(seen)
-}
-
 func postboxHasRemoteMediaIdentity(msg postboxpkg.MessageRecord) bool {
 	return len(postboxMessageResourceIDs(msg)) > 0 || len(msg.ReferencedMediaIDs) > 0
 }
@@ -497,43 +454,7 @@ func postboxCloudMediaKey(msg postboxpkg.MessageRecord) *postboxCloudKey {
 	return &postboxCloudKey{PeerID: peerID, MessageID: int(messageID64)}
 }
 
-func postboxDuplicateMediaKey(msg postboxpkg.MessageRecord) string {
-	key := postboxCloudMediaKey(msg)
-	if key == nil {
-		return ""
-	}
-	return fmt.Sprintf("%s:%d:%d:%s:%s:%s", msg.AccountID, key.PeerID, key.MessageID, msg.Timestamp, msg.MediaType, msg.MediaTitle)
-}
-
-func sharePostboxDuplicateMedia(messages []postboxpkg.MessageRecord) int {
-	known := make(map[string]ExistingMediaRef)
-	for _, msg := range messages {
-		key := postboxDuplicateMediaKey(msg)
-		if key == "" || msg.MediaPath == "" {
-			continue
-		}
-		if _, ok := known[key]; !ok {
-			known[key] = ExistingMediaRef{MediaPath: msg.MediaPath, MediaSize: msg.MediaSize}
-		}
-	}
-	filled := 0
-	for i := range messages {
-		if messages[i].MediaPath != "" || messages[i].MediaType == "" {
-			continue
-		}
-		key := postboxDuplicateMediaKey(messages[i])
-		ref, ok := known[key]
-		if !ok {
-			continue
-		}
-		messages[i].MediaPath = ref.MediaPath
-		messages[i].MediaSize = ref.MediaSize
-		filled++
-	}
-	return filled
-}
-
-func sharePostboxResourceMedia(messages []postboxpkg.MessageRecord) int {
+func sharePostboxResourceMedia(messages []postboxpkg.MessageRecord) {
 	known := make(map[string]ExistingMediaRef)
 	for _, msg := range messages {
 		if msg.MediaPath == "" {
@@ -546,7 +467,6 @@ func sharePostboxResourceMedia(messages []postboxpkg.MessageRecord) int {
 			}
 		}
 	}
-	filled := 0
 	for i := range messages {
 		if messages[i].MediaPath != "" || messages[i].MediaType == "" {
 			continue
@@ -563,13 +483,10 @@ func sharePostboxResourceMedia(messages []postboxpkg.MessageRecord) int {
 		}
 		messages[i].MediaPath = best.MediaPath
 		messages[i].MediaSize = best.MediaSize
-		filled++
 	}
-	return filled
 }
 
-func clearPostboxPlaceholderMedia(messages []postboxpkg.MessageRecord) int {
-	cleared := 0
+func clearPostboxPlaceholderMedia(messages []postboxpkg.MessageRecord) {
 	for i := range messages {
 		if messages[i].MediaPath != "" || (messages[i].MediaType != "web_page" && messages[i].MediaType != "media") {
 			continue
@@ -577,9 +494,7 @@ func clearPostboxPlaceholderMedia(messages []postboxpkg.MessageRecord) int {
 		messages[i].MediaType = ""
 		messages[i].MediaTitle = ""
 		messages[i].MediaSize = 0
-		cleared++
 	}
-	return cleared
 }
 
 func firstNonEmpty(values ...string) string {
@@ -714,38 +629,6 @@ func copyImportedMedia(messages []store.Message, archiveDir string, stats *store
 			stats.MediaFiles++
 			stats.MediaBytes += size
 		}
-	}
-	return nil
-}
-
-func copyImportedContactAvatars(contacts []store.Contact, archiveDir string) error {
-	copiedSources := make(map[string]string)
-	for i := range contacts {
-		sourcePath := strings.TrimSpace(contacts[i].AvatarPath)
-		if sourcePath == "" {
-			continue
-		}
-		archivedPath, ok := copiedSources[sourcePath]
-		if !ok {
-			path, _, alreadyArchived, err := existingArchivedMedia(sourcePath, archiveDir)
-			if err != nil {
-				return err
-			}
-			if !alreadyArchived {
-				path, _, err = copyMediaFile(sourcePath, archiveDir)
-			}
-			if err != nil {
-				if isMediaSourceUnavailable(err) {
-					copiedSources[sourcePath] = ""
-					contacts[i].AvatarPath = ""
-					continue
-				}
-				return err
-			}
-			archivedPath = path
-			copiedSources[sourcePath] = archivedPath
-		}
-		contacts[i].AvatarPath = archivedPath
 	}
 	return nil
 }

@@ -518,7 +518,7 @@ func (l *postboxHistoryLoader) finishDialogResult(
 			JID: chatID,
 			AccountScopedConversationIdentifierForConversationAcrossTelegramMigrations: accountScopedConversationIdentifierForConversationAcrossTelegramMigrations,
 			Kind: firstNonEmpty(chatInfo.kind, "unknown"), Name: firstNonEmpty(chatInfo.name, chatID),
-			Username: chatInfo.username, MessageCount: len(messages), LastMessageAt: lastMessageAt,
+			Username: chatInfo.username, LastMessageAt: lastMessageAt,
 		}},
 		Messages: messages,
 	}

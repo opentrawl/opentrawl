@@ -50,11 +50,14 @@ func (c *Crawler) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	}
 	progress, stopProgress := r.startCommandProgress("update_progress", "messages", "starting update")
 	defer stopProgress()
+	st := store.Use(req.OpenedTrawlerArchiveStore)
+	if err := st.ApplySchema(ctx); err != nil {
+		return nil, err
+	}
 	sessionPath := telegramSessionPath(req)
 	if _, err := os.Stat(sessionPath); err == nil && c.update.Path == "" {
-		counts, err := directmtproto.SyncDirectMTProto(ctx, sessionPath, r.dbPath, directmtproto.SyncOptions{
+		counts, err := directmtproto.SyncDirectMTProto(ctx, sessionPath, st, directmtproto.SyncOptions{
 			ClientOptions:  c.directClientOptions(req),
-			OpenedArchive:  req.OpenedTrawlerArchiveStore,
 			FetchMedia:     c.update.FetchMedia,
 			ConversationID: providerNativeConversationIdentifier,
 			Progress:       progress.Report,
@@ -71,97 +74,95 @@ func (c *Crawler) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, updateImportError(err)
 	}
-	var report *update.TrawlerArchiveUpdateReport
-	err = r.withStore(func(st *store.Store) error {
-		historyState, err := historystate.LoadTelegramHistoryState(st.Path())
-		if err != nil {
-			return err
-		}
-		preserveCloudProjection := c.cfg.FullHistory || historyState.Started()
-		var existingMediaSourcePath string
-		var existingMediaRefs []telegramdesktop.ExistingMediaRef
-		if c.update.FetchMedia {
-			var err error
-			existingMediaSourcePath, existingMediaRefs, err = existingMediaRefsForImport(r.ctx, st)
-			if err != nil {
-				return err
-			}
-		}
-		importStarted := time.Now()
-		result, err := telegramdesktop.Import(r.ctx, telegramdesktop.ImportOptions{
-			HTTPClient:              req.PluginHTTPClient,
-			Path:                    c.update.Path,
-			DialogsLimit:            c.update.DialogsLimit,
-			MessagesLimit:           c.update.MessagesLimit,
-			ChatID:                  providerNativeConversationIdentifier,
-			FetchMedia:              c.update.FetchMedia,
-			Progress:                progress,
-			ExistingMediaSourcePath: existingMediaSourcePath,
-			ExistingMediaRefs:       existingMediaRefs,
-		}, st.Path())
-		importElapsed := time.Since(importStarted)
-		if err != nil {
-			return err
-		}
-		if err := prepareImportResultForWrite(r.ctx, st, &result); err != nil {
-			return err
-		}
-		if preserveCloudProjection {
-			if err := preserveArchivedTelegramProjection(r.ctx, st, result.Messages); err != nil {
-				return err
-			}
-		}
-		writeStarted := time.Now()
-		counts, err := storeImportResult(r.ctx, st, &result, providerNativeConversationIdentifier)
-		if err != nil {
-			return err
-		}
-		if c.update.FullHistory || (c.cfg.FullHistory && strings.TrimSpace(providerNativeConversationIdentifier) == "") {
-			historyCounts, err := c.updateFullTelegramHistory(r.ctx, r, st, result.Stats.SourcePath, progress)
-			if err != nil {
-				return err
-			}
-			counts.Added += historyCounts.Added
-			counts.Updated += historyCounts.Updated
-			counts.Removed += historyCounts.Removed
-		}
-		if c.update.FetchMedia {
-			localSourcePKs := make(map[int64]struct{}, len(result.Messages))
-			for _, message := range result.Messages {
-				localSourcePKs[message.SourcePK] = struct{}{}
-			}
-			mediaCounts, mediaStats, err := backfillArchivedTelegramMedia(r.ctx, st, result.Stats.SourcePath, providerNativeConversationIdentifier, localSourcePKs, req.PluginHTTPClient, progress)
-			if err != nil {
-				return err
-			}
-			counts.Updated += mediaCounts
-			result.Stats.RemoteMediaCandidates += mediaStats.RemoteMediaCandidates
-			result.Stats.RemoteMediaAttempted += mediaStats.RemoteMediaAttempted
-			result.Stats.RemoteMediaDownloads += mediaStats.RemoteMediaDownloads
-			result.Stats.RemoteMediaMissing += mediaStats.RemoteMediaMissing
-			result.Stats.RemoteMediaUnavailable += mediaStats.RemoteMediaUnavailable
-			result.Stats.RemoteMediaTimeouts += mediaStats.RemoteMediaTimeouts
-			result.Stats.RemoteMediaErrors += mediaStats.RemoteMediaErrors
-			result.Stats.MediaFiles += mediaStats.MediaFiles
-			result.Stats.MediaBytes += mediaStats.MediaBytes
-		}
-		writeElapsed := time.Since(writeStarted)
-		r.logUpdateTimings(result.Stats, importElapsed, writeElapsed, c.update.FetchMedia, providerNativeConversationIdentifier)
-		_ = progress.Report(int64(result.Stats.Messages), "update complete")
-		report = &update.TrawlerArchiveUpdateReport{
-			ArchiveRecordCountAddedByThisUpdate:   proto.Uint64(uint64(counts.Added)),
-			ArchiveRecordCountUpdatedByThisUpdate: proto.Uint64(uint64(counts.Updated)),
-			ArchiveRecordCountRemovedByThisUpdate: proto.Uint64(uint64(counts.Removed)),
-		}
-		c.archiveSourcePathUsedByCurrentUpdate = result.Stats.SourcePath
-		return nil
-	})
+	report, err := c.updateFromTelegramForMacOS(ctx, r, st, providerNativeConversationIdentifier, progress)
 	if err != nil {
 		return nil, updateImportError(err)
 	}
-	if report == nil {
-		return &update.TrawlerArchiveUpdateReport{}, nil
+	return report, nil
+}
+
+func (c *Crawler) updateFromTelegramForMacOS(ctx context.Context, r *runtime, st *store.Store, providerNativeConversationIdentifier string, progress *commandProgress) (*update.TrawlerArchiveUpdateReport, error) {
+	req := r.req
+	historyState, err := historystate.LoadTelegramHistoryState(st.Path())
+	if err != nil {
+		return nil, err
 	}
+	preserveCloudProjection := c.cfg.FullHistory || historyState.Started()
+	var existingMediaSourcePath string
+	var existingMediaRefs []telegramdesktop.ExistingMediaRef
+	if c.update.FetchMedia {
+		existingMediaSourcePath, existingMediaRefs, err = existingMediaRefsForImport(ctx, st)
+		if err != nil {
+			return nil, err
+		}
+	}
+	importStarted := time.Now()
+	result, err := telegramdesktop.Import(ctx, telegramdesktop.ImportOptions{
+		HTTPClient:              req.PluginHTTPClient,
+		Path:                    c.update.Path,
+		DialogsLimit:            c.update.DialogsLimit,
+		MessagesLimit:           c.update.MessagesLimit,
+		ChatID:                  providerNativeConversationIdentifier,
+		FetchMedia:              c.update.FetchMedia,
+		Progress:                progress,
+		ExistingMediaSourcePath: existingMediaSourcePath,
+		ExistingMediaRefs:       existingMediaRefs,
+	}, st.Path())
+	importElapsed := time.Since(importStarted)
+	if err != nil {
+		return nil, err
+	}
+	if err := prepareImportResultForWrite(ctx, st, &result); err != nil {
+		return nil, err
+	}
+	if preserveCloudProjection {
+		if err := preserveArchivedTelegramProjection(ctx, st, result.Messages); err != nil {
+			return nil, err
+		}
+	}
+	writeStarted := time.Now()
+	counts, err := storeImportResult(ctx, st, &result, providerNativeConversationIdentifier)
+	if err != nil {
+		return nil, err
+	}
+	if c.update.FullHistory || (c.cfg.FullHistory && strings.TrimSpace(providerNativeConversationIdentifier) == "") {
+		historyCounts, err := c.updateFullTelegramHistory(ctx, r, st, result.Stats.SourcePath, progress)
+		if err != nil {
+			return nil, err
+		}
+		counts.Added += historyCounts.Added
+		counts.Updated += historyCounts.Updated
+		counts.Removed += historyCounts.Removed
+	}
+	if c.update.FetchMedia {
+		localSourcePKs := make(map[int64]struct{}, len(result.Messages))
+		for _, message := range result.Messages {
+			localSourcePKs[message.SourcePK] = struct{}{}
+		}
+		mediaCounts, mediaStats, err := backfillArchivedTelegramMedia(ctx, st, result.Stats.SourcePath, providerNativeConversationIdentifier, localSourcePKs, req.PluginHTTPClient, progress)
+		if err != nil {
+			return nil, err
+		}
+		counts.Updated += mediaCounts
+		result.Stats.RemoteMediaCandidates += mediaStats.RemoteMediaCandidates
+		result.Stats.RemoteMediaAttempted += mediaStats.RemoteMediaAttempted
+		result.Stats.RemoteMediaDownloads += mediaStats.RemoteMediaDownloads
+		result.Stats.RemoteMediaMissing += mediaStats.RemoteMediaMissing
+		result.Stats.RemoteMediaUnavailable += mediaStats.RemoteMediaUnavailable
+		result.Stats.RemoteMediaTimeouts += mediaStats.RemoteMediaTimeouts
+		result.Stats.RemoteMediaErrors += mediaStats.RemoteMediaErrors
+		result.Stats.MediaFiles += mediaStats.MediaFiles
+		result.Stats.MediaBytes += mediaStats.MediaBytes
+	}
+	writeElapsed := time.Since(writeStarted)
+	r.logUpdateTimings(result.Stats, importElapsed, writeElapsed, c.update.FetchMedia, providerNativeConversationIdentifier)
+	_ = progress.Report(int64(result.Stats.Messages), "update complete")
+	report := &update.TrawlerArchiveUpdateReport{
+		ArchiveRecordCountAddedByThisUpdate:   proto.Uint64(uint64(counts.Added)),
+		ArchiveRecordCountUpdatedByThisUpdate: proto.Uint64(uint64(counts.Updated)),
+		ArchiveRecordCountRemovedByThisUpdate: proto.Uint64(uint64(counts.Removed)),
+	}
+	c.archiveSourcePathUsedByCurrentUpdate = result.Stats.SourcePath
 	return report, nil
 }
 
@@ -170,12 +171,7 @@ func (c *Crawler) RecordSuccessfullyCompletedArchiveUpdate(ctx context.Context, 
 	if archiveSourcePathUsedByCurrentUpdate == "" {
 		return errors.New("telegram update did not report its archive source path")
 	}
-	archiveStore, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = archiveStore.Close() }()
-	return archiveStore.RecordSuccessfullyCompletedArchiveUpdate(ctx, archiveSourcePathUsedByCurrentUpdate, time.Now().UTC())
+	return store.Use(req.OpenedTrawlerArchiveStore).RecordSuccessfullyCompletedArchiveUpdate(ctx, archiveSourcePathUsedByCurrentUpdate, time.Now().UTC())
 }
 
 // Once full-history update has established Telegram's remote message semantics,
@@ -346,9 +342,6 @@ func storeImportResult(ctx context.Context, st *store.Store, result *telegramdes
 		ctx,
 		result.Contacts,
 		result.Chats,
-		result.Folders,
-		result.FolderChats,
-		result.Topics,
 		result.Participants,
 		result.Messages,
 	)

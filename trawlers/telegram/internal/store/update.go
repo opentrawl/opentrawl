@@ -22,7 +22,7 @@ func observedMessageChanges(ctx context.Context, tx *sql.Tx, messages []Message)
 	// growing archive for every checkpoint.
 	const queryBatchSize = 500
 	if len(messages) > queryBatchSize {
-		existing, err := updateMessages(ctx, tx, "")
+		existing, err := updateMessagesQuery(ctx, tx, "", nil)
 		if err != nil {
 			return UpdateStats{}, nil, err
 		}
@@ -39,7 +39,7 @@ func observedMessageChanges(ctx context.Context, tx *sql.Tx, messages []Message)
 			args = append(args, message.SourcePK)
 		}
 		batch, err := updateMessagesQuery(ctx, tx,
-			fmt.Sprintf(" where source_pk in (%s)", strings.Join(placeholders, ",")), args)
+			fmt.Sprintf(" where m.source_pk in (%s)", strings.Join(placeholders, ",")), args)
 		if err != nil {
 			return UpdateStats{}, nil, err
 		}
@@ -67,39 +67,20 @@ func compareObservedMessages(existing map[int64]Message, messages []Message) (Up
 	return stats, changed
 }
 
-func updateMessages(ctx context.Context, tx *sql.Tx, chatJID string) (map[int64]Message, error) {
-	where := ""
-	args := []any{}
-	if strings.TrimSpace(chatJID) != "" {
-		where = ` where chat_jid = ?`
-		args = append(args, chatJID)
-	}
-	return updateMessagesQuery(ctx, tx, where, args)
-}
-
 func updateMessagesQuery(ctx context.Context, tx *sql.Tx, where string, args []any) (map[int64]Message, error) {
-	query := `select source_pk,chat_jid,coalesce(chat_name,''),msg_id,coalesce(sender_jid,''),coalesce(sender_name,''),ts,coalesce(edit_ts,0),from_me,coalesce(text,''),raw_type,coalesce(message_type,''),coalesce(media_type,''),coalesce(media_title,''),coalesce(media_path,''),coalesce(media_url,''),coalesce(media_size,0),coalesce(metadata_type,''),coalesce(metadata_title,''),coalesce(metadata_url,''),coalesce(metadata_json,''),starred,coalesce(topic_id,''),coalesce(reply_to_msg_id,''),coalesce(reply_to_chat_jid,''),coalesce(thread_id,''),coalesce(forward_json,''),coalesce(reactions_json,''),coalesce(views,0),coalesce(forwards,0),coalesce(replies_count,0),coalesce(pinned,0) from messages` + where
-	rows, err := tx.QueryContext(ctx, query, args...)
+	rows, err := tx.QueryContext(ctx, `select `+messageColumns+` from messages m`+where, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-	out := map[int64]Message{}
-	for rows.Next() {
-		var message Message
-		var ts, editTS int64
-		var fromMe, starred, pinned int
-		if err := rows.Scan(&message.SourcePK, &message.ChatJID, &message.ChatName, &message.MessageID, &message.SenderJID, &message.SenderName, &ts, &editTS, &fromMe, &message.Text, &message.RawType, &message.MessageType, &message.MediaType, &message.MediaTitle, &message.MediaPath, &message.MediaURL, &message.MediaSize, &message.MetadataType, &message.MetadataTitle, &message.MetadataURL, &message.MetadataJSON, &starred, &message.TopicID, &message.ReplyToID, &message.ReplyToChat, &message.ThreadID, &message.ForwardJSON, &message.ReactionsJSON, &message.Views, &message.Forwards, &message.RepliesCount, &pinned); err != nil {
-			return nil, err
-		}
-		message.Timestamp = fromUnix(ts)
-		message.EditTime = fromUnix(editTS)
-		message.FromMe = fromMe != 0
-		message.Starred = starred != 0
-		message.Pinned = pinned != 0
+	messages, err := scanMessages(rows)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]Message, len(messages))
+	for _, message := range messages {
 		out[message.SourcePK] = message
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 type updateMessage struct {
@@ -113,18 +94,15 @@ type updateMessage struct {
 	EditTime      int64
 	FromMe        bool
 	Text          string
-	RawType       int
 	MessageType   string
 	MediaType     string
 	MediaTitle    string
 	MediaPath     string
-	MediaURL      string
 	MediaSize     int64
 	MetadataType  string
 	MetadataTitle string
 	MetadataURL   string
 	MetadataJSON  string
-	Starred       bool
 	TopicID       string
 	ReplyToID     string
 	ReplyToChat   string
@@ -149,18 +127,15 @@ func updateMessageRecord(message Message) updateMessage {
 		EditTime:      unix(message.EditTime),
 		FromMe:        message.FromMe,
 		Text:          message.Text,
-		RawType:       message.RawType,
 		MessageType:   message.MessageType,
 		MediaType:     message.MediaType,
 		MediaTitle:    message.MediaTitle,
 		MediaPath:     message.MediaPath,
-		MediaURL:      message.MediaURL,
 		MediaSize:     message.MediaSize,
 		MetadataType:  message.MetadataType,
 		MetadataTitle: message.MetadataTitle,
 		MetadataURL:   message.MetadataURL,
 		MetadataJSON:  message.MetadataJSON,
-		Starred:       message.Starred,
 		TopicID:       message.TopicID,
 		ReplyToID:     message.ReplyToID,
 		ReplyToChat:   message.ReplyToChat,

@@ -29,19 +29,13 @@ func (c *Crawler) updateFullTelegramHistory(ctx context.Context, r *runtime, st 
 	if err != nil {
 		return store.UpdateStats{}, err
 	}
-	chatCounts := make(map[string]int, len(existingChats))
 	chatLatest := make(map[string]time.Time, len(existingChats))
 	for _, chat := range existingChats {
-		chatCounts[chat.JID] = chat.MessageCount
 		chatLatest[chat.JID] = chat.LastMessageAt
 	}
-	existingContacts, err := st.ListContacts(ctx, -1)
+	contactsByJID, err := st.ContactsByJID(ctx)
 	if err != nil {
 		return store.UpdateStats{}, err
-	}
-	contactsByJID := make(map[string]store.Contact, len(existingContacts))
-	for _, contact := range existingContacts {
-		contactsByJID[contact.JID] = contact
 	}
 	if progress != nil {
 		_ = progress.Report(0, "connecting to Telegram for older messages")
@@ -82,15 +76,12 @@ func (c *Crawler) updateFullTelegramHistory(ctx context.Context, r *runtime, st 
 				current, existed := existingByPK[result.Messages[index].SourcePK]
 				if existed {
 					preserveCloudMessageFields(&result.Messages[index], current)
-				} else {
-					chatCounts[result.Messages[index].ChatJID]++
 				}
 				if result.Messages[index].Timestamp.After(chatLatest[result.Messages[index].ChatJID]) {
 					chatLatest[result.Messages[index].ChatJID] = result.Messages[index].Timestamp
 				}
 			}
 			for index := range result.Chats {
-				result.Chats[index].MessageCount = chatCounts[result.Chats[index].JID]
 				result.Chats[index].LastMessageAt = chatLatest[result.Chats[index].JID]
 			}
 			if len(result.Messages) > 0 || !state.Complete {
@@ -151,23 +142,8 @@ func preserveLocalContactFields(next, current store.Contact) store.Contact {
 	if next.LastName == "" {
 		next.LastName = current.LastName
 	}
-	if next.BusinessName == "" {
-		next.BusinessName = current.BusinessName
-	}
 	if next.Username == "" {
 		next.Username = current.Username
-	}
-	if next.LID == "" {
-		next.LID = current.LID
-	}
-	if next.AboutText == "" {
-		next.AboutText = current.AboutText
-	}
-	if next.AvatarPath == "" {
-		next.AvatarPath = current.AvatarPath
-	}
-	if next.UpdatedAt.IsZero() {
-		next.UpdatedAt = current.UpdatedAt
 	}
 	return next
 }

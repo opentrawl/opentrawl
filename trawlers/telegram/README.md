@@ -73,9 +73,9 @@ trawl search "words" --trawler telegram
 trawl open LINK
 ```
 
-The CLI uses normal text output. The archive preserves available folders,
-topics, replies, pins, edits, forwards, reactions and media metadata as
-source-native Telegram facts; it does not turn them into a cross-source schema.
+The CLI uses normal text output. The archive preserves available replies, pins,
+edits, forwards, reactions and media metadata as source-native Telegram facts;
+it does not turn them into a cross-source schema.
 
 ## Privacy
 

@@ -16,7 +16,7 @@ const savedMessagesName = "Saved Messages"
 // all empty, which is how Telegram keeps a deleted account.
 const deletedAccountName = "Deleted Account"
 
-const displayContactColumns = `jid,coalesce(peer_type,''),coalesce(phone,''),coalesce(full_name,''),coalesce(first_name,''),coalesce(last_name,''),coalesce(business_name,''),coalesce(username,''),coalesce(lid,''),coalesce(about_text,''),coalesce(avatar_path,''),coalesce(updated_at,0)`
+const displayContactColumns = `jid,coalesce(peer_type,''),coalesce(phone,''),coalesce(full_name,''),coalesce(first_name,''),coalesce(last_name,''),coalesce(username,'')`
 
 func (s *Store) humanizeMessages(ctx context.Context, messages []Message) error {
 	contacts := map[string]Contact{}
@@ -76,9 +76,9 @@ func (s *Store) nameSelfChat(ctx context.Context, chats []Chat) error {
 	return nil
 }
 
-// allContactsForDisplay reads every contact up front so a caller streaming
-// messages from the same database never needs a second connection.
-func (s *Store) allContactsForDisplay(ctx context.Context) (map[string]Contact, error) {
+// ContactsByJID reads every contact up front so a caller streaming messages
+// from the same database never needs a second connection.
+func (s *Store) ContactsByJID(ctx context.Context) (map[string]Contact, error) {
 	rows, err := s.db.QueryContext(ctx, `select `+displayContactColumns+` from contacts`)
 	if err != nil {
 		return nil, err
@@ -115,27 +115,18 @@ func (s *Store) contactForDisplay(ctx context.Context, cache map[string]Contact,
 
 func scanDisplayContact(scanner messageScanner) (Contact, error) {
 	var contact Contact
-	var updatedAt int64
-	if err := scanner.Scan(&contact.JID, &contact.PeerType, &contact.Phone, &contact.FullName, &contact.FirstName, &contact.LastName, &contact.BusinessName, &contact.Username, &contact.LID, &contact.AboutText, &contact.AvatarPath, &updatedAt); err != nil {
-		return Contact{}, err
-	}
-	contact.UpdatedAt = fromUnix(updatedAt)
-	return contact, nil
+	err := scanner.Scan(&contact.JID, &contact.PeerType, &contact.Phone, &contact.FullName, &contact.FirstName, &contact.LastName, &contact.Username)
+	return contact, err
 }
 
 func humanPeerName(stored string, contact Contact, refs ...string) string {
-	refs = append(refs, contact.JID, contact.Phone, contact.Username, contact.LID)
+	refs = append(refs, contact.JID, contact.Phone, contact.Username)
 	displayName := cleanPeerName(stored, refs...)
 	if displayName != "" {
 		return displayName
 	}
-	for _, candidate := range []string{
-		contact.FullName,
-		contact.BusinessName,
-	} {
-		if name := cleanPeerName(candidate, refs...); name != "" {
-			return name
-		}
+	if name := cleanPeerName(contact.FullName, refs...); name != "" {
+		return name
 	}
 	if username := cleanPeerUsername(contact.Username); username != "" {
 		return username
@@ -143,7 +134,7 @@ func humanPeerName(stored string, contact Contact, refs ...string) string {
 	if firstName := cleanPeerFirstName(contact.FirstName, contact); firstName != "" {
 		return firstName
 	}
-	if contact.PeerType == "user" && strings.TrimSpace(contact.LastName) == "" && strings.TrimSpace(contact.BusinessName) == "" {
+	if contact.PeerType == "user" && strings.TrimSpace(contact.LastName) == "" {
 		return deletedAccountName
 	}
 	return ""
@@ -166,8 +157,6 @@ func cleanContactDisplayName(name string, contact Contact) string {
 	case sameContactText(name, contact.JID):
 		return ""
 	case sameContactText(name, contact.Username):
-		return ""
-	case sameContactText(name, contact.LID):
 		return ""
 	case strings.HasPrefix(name, "@"):
 		return ""
@@ -193,7 +182,7 @@ func cleanPeerUsername(username string) string {
 }
 
 func cleanPeerFirstName(firstName string, contact Contact) string {
-	firstName = cleanPeerName(firstName, contact.JID, contact.Phone, contact.Username, contact.LID)
+	firstName = cleanPeerName(firstName, contact.JID, contact.Phone, contact.Username)
 	if firstName == "" || looksLikePhone(firstName) {
 		return ""
 	}

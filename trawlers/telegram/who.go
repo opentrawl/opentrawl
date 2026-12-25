@@ -16,11 +16,7 @@ func (c *Crawler) Who(ctx context.Context, req *trawlkit.TrawlerCommandExecution
 	if query == "" {
 		return nil, usageErr(render.WhoNeedsName())
 	}
-	st, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
-	defer func() { _ = st.Close() }()
+	st := store.Use(req.OpenedTrawlerArchiveStore)
 	candidates, err := st.ResolveWho(ctx, query)
 	if err != nil {
 		return nil, err
@@ -29,11 +25,7 @@ func (c *Crawler) Who(ctx context.Context, req *trawlkit.TrawlerCommandExecution
 }
 
 func (c *Crawler) CountPersonMessages(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, request *person.ExactPersonMessageCountRequest) (*person.ExactPersonMessageCountResponse, error) {
-	archiveStore, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
-	defer func() { _ = archiveStore.Close() }()
+	archiveStore := store.Use(req.OpenedTrawlerArchiveStore)
 	messageCount, err := archiveStore.CountMessages(ctx, store.MessageFilter{
 		PersonFilter: trawlkit.NewResolvedSearchPersonFilter("", request.GetExactPersonFilterIdentifiers()),
 	})

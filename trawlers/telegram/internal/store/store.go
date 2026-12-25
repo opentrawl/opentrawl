@@ -19,29 +19,26 @@ import (
 )
 
 type Store struct {
-	store *ckstore.Store
-	db    *sql.DB
-	path  string
-	owned bool
+	db   *sql.DB
+	path string
 }
 
 type ImportStats struct {
-	SourcePath             string    `json:"source_path"`
-	DBPath                 string    `json:"db_path"`
-	Chats                  int       `json:"chats"`
-	Messages               int       `json:"messages"`
-	MediaMessages          int       `json:"media_messages"`
-	MediaFiles             int       `json:"media_files"`
-	MediaBytes             int64     `json:"media_bytes"`
-	RemoteMediaCandidates  int       `json:"remote_media_candidates,omitempty"`
-	RemoteMediaAttempted   int       `json:"remote_media_attempted,omitempty"`
-	RemoteMediaDownloads   int       `json:"remote_media_downloads,omitempty"`
-	RemoteMediaMissing     int       `json:"remote_media_missing,omitempty"`
-	RemoteMediaUnavailable int       `json:"remote_media_unavailable,omitempty"`
-	RemoteMediaTimeouts    int       `json:"remote_media_timeouts,omitempty"`
-	RemoteMediaErrors      int       `json:"remote_media_errors,omitempty"`
-	StartedAt              time.Time `json:"started_at"`
-	FinishedAt             time.Time `json:"finished_at"`
+	SourcePath             string
+	Chats                  int
+	Messages               int
+	MediaMessages          int
+	MediaFiles             int
+	MediaBytes             int64
+	RemoteMediaCandidates  int
+	RemoteMediaAttempted   int
+	RemoteMediaDownloads   int
+	RemoteMediaMissing     int
+	RemoteMediaUnavailable int
+	RemoteMediaTimeouts    int
+	RemoteMediaErrors      int
+	StartedAt              time.Time
+	FinishedAt             time.Time
 }
 
 // MessageMediaUpdate attaches an archived file without rewriting the message
@@ -88,7 +85,6 @@ func (s *Store) UpdateMessageMedia(ctx context.Context, updates []MessageMediaUp
 type Status struct {
 	ArchiveMessageCountAfterLastSuccessfullyCompletedUpdate      int
 	ArchiveConversationCountAfterLastSuccessfullyCompletedUpdate int
-	ArchiveFolderCountAfterLastSuccessfullyCompletedUpdate       int
 	ArchiveSourcePathUsedByLastSuccessfullyCompletedUpdate       string
 	LastSuccessfullyCompletedArchiveUpdateTime                   time.Time
 	NewestArchivedMessageTime                                    time.Time
@@ -96,61 +92,23 @@ type Status struct {
 }
 
 type Chat struct {
-	JID                                                                        string `json:"jid"`
+	JID                                                                        string
 	AccountScopedConversationIdentifierForConversationAcrossTelegramMigrations string
-	Kind                                                                       string    `json:"kind"`
-	Name                                                                       string    `json:"name,omitempty"`
-	Username                                                                   string    `json:"username,omitempty"`
-	LastMessageAt                                                              time.Time `json:"last_message_at,omitzero"`
-	UnreadCount                                                                int       `json:"unread_count"`
-	MessageCount                                                               int       `json:"message_count"`
-	FolderID                                                                   string    `json:"folder_id,omitempty"`
-	Forum                                                                      bool      `json:"forum,omitempty"`
-}
-
-type Folder struct {
-	ID        string `json:"id"`
-	Title     string `json:"title,omitempty"`
-	Emoticon  string `json:"emoticon,omitempty"`
-	Color     int    `json:"color,omitempty"`
-	FlagsJSON string `json:"flags_json,omitempty"`
-}
-
-type FolderChat struct {
-	FolderID string `json:"folder_id"`
-	ChatJID  string `json:"chat_jid"`
-	Position int    `json:"position"`
-}
-
-type Topic struct {
-	ChatJID              string    `json:"chat_jid"`
-	TopicID              string    `json:"topic_id"`
-	Title                string    `json:"title,omitempty"`
-	TopMessageID         string    `json:"top_message_id,omitempty"`
-	IconColor            int       `json:"icon_color,omitempty"`
-	IconEmojiID          string    `json:"icon_emoji_id,omitempty"`
-	UnreadCount          int       `json:"unread_count"`
-	UnreadMentionsCount  int       `json:"unread_mentions_count"`
-	UnreadReactionsCount int       `json:"unread_reactions_count"`
-	Pinned               bool      `json:"pinned,omitempty"`
-	Closed               bool      `json:"closed,omitempty"`
-	Hidden               bool      `json:"hidden,omitempty"`
-	LastMessageAt        time.Time `json:"last_message_at,omitzero"`
+	Kind                                                                       string
+	Name                                                                       string
+	Username                                                                   string
+	LastMessageAt                                                              time.Time
+	UnreadCount                                                                int
 }
 
 type Contact struct {
-	JID          string    `json:"jid"`
-	PeerType     string    `json:"peer_type,omitempty"`
-	Phone        string    `json:"phone,omitempty"`
-	FullName     string    `json:"full_name,omitempty"`
-	FirstName    string    `json:"first_name,omitempty"`
-	LastName     string    `json:"last_name,omitempty"`
-	BusinessName string    `json:"business_name,omitempty"`
-	Username     string    `json:"username,omitempty"`
-	LID          string    `json:"lid,omitempty"`
-	AboutText    string    `json:"about_text,omitempty"`
-	AvatarPath   string    `json:"avatar_path,omitempty"`
-	UpdatedAt    time.Time `json:"updated_at,omitzero"`
+	JID       string
+	PeerType  string
+	Phone     string
+	FullName  string
+	FirstName string
+	LastName  string
+	Username  string
 }
 
 type ParticipantMatch struct {
@@ -169,59 +127,46 @@ type WhoCandidate struct {
 	matchRank int
 }
 
-type Group struct {
-	JID       string    `json:"jid"`
-	Name      string    `json:"name,omitempty"`
-	OwnerJID  string    `json:"owner_jid,omitempty"`
-	CreatedAt time.Time `json:"created_at,omitzero"`
-}
-
 type GroupParticipant struct {
-	GroupJID    string `json:"group_jid"`
-	UserJID     string `json:"user_jid"`
-	ContactName string `json:"contact_name,omitempty"`
-	FirstName   string `json:"first_name,omitempty"`
-	IsAdmin     bool   `json:"is_admin,omitempty"`
-	IsActive    bool   `json:"is_active,omitempty"`
+	GroupJID    string
+	UserJID     string
+	ContactName string
+	FirstName   string
 }
 
 type Message struct {
-	SourcePK      int64                `json:"source_pk"`
-	ChatJID       string               `json:"chat_jid"`
-	ChatName      string               `json:"chat_name,omitempty"`
-	ChatKind      string               `json:"chat_kind,omitempty"`
-	TopicTitle    string               `json:"topic_title,omitempty"`
-	MessageID     string               `json:"message_id"`
-	SenderJID     string               `json:"sender_jid,omitempty"`
-	SenderName    string               `json:"sender_name,omitempty"`
-	Timestamp     time.Time            `json:"timestamp"`
-	EditTime      time.Time            `json:"edit_timestamp,omitzero"`
-	FromMe        bool                 `json:"from_me"`
-	Text          string               `json:"text,omitempty"`
-	RawType       int                  `json:"raw_type"`
-	MessageType   string               `json:"message_type,omitempty"`
-	MediaType     string               `json:"media_type,omitempty"`
-	MediaTitle    string               `json:"media_title,omitempty"`
-	MediaPath     string               `json:"media_path,omitempty"`
-	MediaURL      string               `json:"media_url,omitempty"`
-	MediaSize     int64                `json:"media_size,omitempty"`
-	MetadataType  string               `json:"metadata_type,omitempty"`
-	MetadataTitle string               `json:"metadata_title,omitempty"`
-	MetadataURL   string               `json:"metadata_url,omitempty"`
-	MetadataJSON  string               `json:"metadata_json,omitempty"`
-	Starred       bool                 `json:"starred,omitempty"`
-	TopicID       string               `json:"topic_id,omitempty"`
-	ReplyToID     string               `json:"reply_to_message_id,omitempty"`
-	ReplyToChat   string               `json:"reply_to_chat_id,omitempty"`
-	ThreadID      string               `json:"thread_id,omitempty"`
-	ForwardJSON   string               `json:"forward_json,omitempty"`
-	ReactionsJSON string               `json:"reactions_json,omitempty"`
-	Views         int                  `json:"views,omitempty"`
-	Forwards      int                  `json:"forwards,omitempty"`
-	RepliesCount  int                  `json:"replies_count,omitempty"`
-	Pinned        bool                 `json:"pinned,omitempty"`
-	Snippet       string               `json:"snippet,omitempty"`
-	SearchMatches []MessageSearchMatch `json:"-"`
+	SourcePK      int64
+	ChatJID       string
+	ChatName      string
+	ChatKind      string
+	MessageID     string
+	SenderJID     string
+	SenderName    string
+	Timestamp     time.Time
+	EditTime      time.Time
+	FromMe        bool
+	Text          string
+	MessageType   string
+	MediaType     string
+	MediaTitle    string
+	MediaPath     string
+	MediaSize     int64
+	MetadataType  string
+	MetadataTitle string
+	MetadataURL   string
+	MetadataJSON  string
+	TopicID       string
+	ReplyToID     string
+	ReplyToChat   string
+	ThreadID      string
+	ForwardJSON   string
+	ReactionsJSON string
+	Views         int
+	Forwards      int
+	RepliesCount  int
+	Pinned        bool
+	Snippet       string
+	SearchMatches []MessageSearchMatch
 }
 
 type MessageSearchMatch struct {
@@ -250,56 +195,14 @@ func (filter MessageFilter) AllowsFilterOnlySearch() bool {
 	return filter.PersonFilter.UnresolvedPersonFilterText() != "" || filter.PersonFilter.ResolvedPersonFilter() != nil || filter.After != nil || filter.Before != nil
 }
 
-func Open(ctx context.Context, path string) (*Store, error) {
-	if strings.TrimSpace(path) == "" {
-		return nil, errors.New("db path is required")
-	}
-	st, err := ckstore.Open(ctx, ckstore.Options{Path: path})
-	if err != nil {
-		return nil, err
-	}
-	out, err := Use(ctx, st, path)
-	if err != nil {
-		_ = st.Close()
-		return nil, err
-	}
-	out.owned = true
-	return out, nil
+func Use(st *ckstore.Store) *Store {
+	return &Store{db: st.DB(), path: st.Path()}
 }
 
-func Use(ctx context.Context, st *ckstore.Store, path string) (*Store, error) {
-	if st == nil {
-		return nil, errors.New("archive store is not open")
-	}
-	if strings.TrimSpace(path) == "" {
-		path = st.Path()
-	}
-	db := st.DB()
-	s := &Store{store: st, db: db, path: path}
-	if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
-		return nil, err
-	}
-	if _, err := db.ExecContext(ctx, indexSQL); err != nil {
-		return nil, err
-	}
-	return s, nil
-}
-
-func UseExisting(ctx context.Context, st *ckstore.Store, path string) (*Store, error) {
-	if st == nil {
-		return nil, errors.New("archive store is not open")
-	}
-	if strings.TrimSpace(path) == "" {
-		path = st.Path()
-	}
-	return &Store{store: st, db: st.DB(), path: path}, nil
-}
-
-func (s *Store) Close() error {
-	if s == nil || !s.owned || s.store == nil {
-		return nil
-	}
-	return s.store.Close()
+// ApplySchema creates the tables and indexes that an archive lacks.
+func (s *Store) ApplySchema(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, schemaSQL+indexSQL)
+	return err
 }
 
 func (s *Store) Path() string { return s.path }
@@ -329,12 +232,11 @@ insert into last_successfully_completed_archive_update (
 select 1,
 	(select count(*) from messages),
 	(select count(distinct account_scoped_conversation_identifier_for_conversation_across_telegram_migrations) from chats),
-	(select count(*) from folders),
+	0, -- installed archives have a count of folders that may not be null
 	?, ?
 on conflict(last_successfully_completed_archive_update_id) do update set
 	archive_message_count = excluded.archive_message_count,
 	archive_conversation_count = excluded.archive_conversation_count,
-	archive_folder_count = excluded.archive_folder_count,
 	archive_source_path = excluded.archive_source_path,
 	successfully_completed_at_unix_milliseconds = excluded.successfully_completed_at_unix_milliseconds`,
 		archiveSourcePath,
@@ -352,9 +254,6 @@ func (s *Store) MergeObserved(
 	ctx context.Context,
 	contacts []Contact,
 	chats []Chat,
-	folders []Folder,
-	folderChats []FolderChat,
-	topics []Topic,
 	participants []GroupParticipant,
 	messages []Message,
 ) (UpdateStats, error) {
@@ -375,8 +274,7 @@ func (s *Store) MergeObserved(
 			strings.TrimSpace(c.AccountScopedConversationIdentifierForConversationAcrossTelegramMigrations)
 		accountScopedConversationIdentifierForConversationAcrossTelegramMigrations :=
 			accountScopedConversationIdentifierAcrossTelegramMigrations(c)
-		var storedAccountScopedConversationIdentifierForConversationAcrossTelegramMigrations string
-		if err := tx.QueryRowContext(ctx, `insert into chats(id,account_scoped_conversation_identifier_for_conversation_across_telegram_migrations,kind,name,username,last_message_at,unread_count,message_count,folder_id,forum) values(?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set account_scoped_conversation_identifier_for_conversation_across_telegram_migrations=case when ? <> '' then ? else chats.account_scoped_conversation_identifier_for_conversation_across_telegram_migrations end, kind=excluded.kind, name=excluded.name, username=excluded.username, last_message_at=excluded.last_message_at, unread_count=excluded.unread_count, message_count=excluded.message_count, folder_id=excluded.folder_id, forum=excluded.forum returning account_scoped_conversation_identifier_for_conversation_across_telegram_migrations`,
+		if _, err := tx.ExecContext(ctx, `insert into chats(id,account_scoped_conversation_identifier_for_conversation_across_telegram_migrations,kind,name,username,last_message_at,unread_count) values(?,?,?,?,?,?,?) on conflict(id) do update set account_scoped_conversation_identifier_for_conversation_across_telegram_migrations=case when ? <> '' then ? else chats.account_scoped_conversation_identifier_for_conversation_across_telegram_migrations end, kind=excluded.kind, name=excluded.name, username=excluded.username, last_message_at=excluded.last_message_at, unread_count=excluded.unread_count`,
 			parseInt64(c.JID),
 			accountScopedConversationIdentifierForConversationAcrossTelegramMigrations,
 			c.Kind,
@@ -384,31 +282,9 @@ func (s *Store) MergeObserved(
 			c.Username,
 			unix(c.LastMessageAt),
 			c.UnreadCount,
-			c.MessageCount,
-			c.FolderID,
-			boolInt(c.Forum),
 			observedAccountScopedConversationIdentifierForConversationAcrossTelegramMigrations,
 			observedAccountScopedConversationIdentifierForConversationAcrossTelegramMigrations,
-		).Scan(&storedAccountScopedConversationIdentifierForConversationAcrossTelegramMigrations); err != nil {
-			return UpdateStats{}, err
-		}
-		_ = storedAccountScopedConversationIdentifierForConversationAcrossTelegramMigrations
-	}
-	for _, f := range folders {
-		if _, err := tx.ExecContext(ctx, `insert into folders(id,title,emoticon,color,flags_json) values(?,?,?,?,?) on conflict(id) do update set title=excluded.title, emoticon=excluded.emoticon, color=excluded.color, flags_json=excluded.flags_json`,
-			f.ID, f.Title, f.Emoticon, f.Color, f.FlagsJSON); err != nil {
-			return UpdateStats{}, err
-		}
-	}
-	for _, fc := range folderChats {
-		if _, err := tx.ExecContext(ctx, `insert into folder_chats(folder_id,chat_jid,position) values(?,?,?) on conflict(folder_id,chat_jid) do update set position=excluded.position`,
-			fc.FolderID, fc.ChatJID, fc.Position); err != nil {
-			return UpdateStats{}, err
-		}
-	}
-	for _, t := range topics {
-		if _, err := tx.ExecContext(ctx, `insert into topics(chat_jid,topic_id,title,top_message_id,icon_color,icon_emoji_id,unread_count,unread_mentions_count,unread_reactions_count,pinned,closed,hidden,last_message_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(chat_jid,topic_id) do update set title=excluded.title, top_message_id=excluded.top_message_id, icon_color=excluded.icon_color, icon_emoji_id=excluded.icon_emoji_id, unread_count=excluded.unread_count, unread_mentions_count=excluded.unread_mentions_count, unread_reactions_count=excluded.unread_reactions_count, pinned=excluded.pinned, closed=excluded.closed, hidden=excluded.hidden, last_message_at=excluded.last_message_at`,
-			t.ChatJID, t.TopicID, t.Title, t.TopMessageID, t.IconColor, t.IconEmojiID, t.UnreadCount, t.UnreadMentionsCount, t.UnreadReactionsCount, boolInt(t.Pinned), boolInt(t.Closed), boolInt(t.Hidden), unix(t.LastMessageAt)); err != nil {
+		); err != nil {
 			return UpdateStats{}, err
 		}
 	}
@@ -435,8 +311,8 @@ func insertContacts(ctx context.Context, tx *sql.Tx, contacts []Contact) error {
 		if strings.TrimSpace(c.JID) == "" {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `insert into contacts(jid,peer_type,phone,full_name,first_name,last_name,business_name,username,lid,about_text,avatar_path,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?) on conflict(jid) do update set peer_type=excluded.peer_type, phone=excluded.phone, full_name=excluded.full_name, first_name=excluded.first_name, last_name=excluded.last_name, business_name=excluded.business_name, username=excluded.username, lid=excluded.lid, about_text=excluded.about_text, avatar_path=excluded.avatar_path, updated_at=excluded.updated_at`,
-			c.JID, c.PeerType, c.Phone, c.FullName, c.FirstName, c.LastName, c.BusinessName, c.Username, c.LID, c.AboutText, c.AvatarPath, unix(c.UpdatedAt)); err != nil {
+		if _, err := tx.ExecContext(ctx, `insert into contacts(jid,peer_type,phone,full_name,first_name,last_name,username) values(?,?,?,?,?,?,?) on conflict(jid) do update set peer_type=excluded.peer_type, phone=excluded.phone, full_name=excluded.full_name, first_name=excluded.first_name, last_name=excluded.last_name, username=excluded.username`,
+			c.JID, c.PeerType, c.Phone, c.FullName, c.FirstName, c.LastName, c.Username); err != nil {
 			return err
 		}
 	}
@@ -445,8 +321,8 @@ func insertContacts(ctx context.Context, tx *sql.Tx, contacts []Contact) error {
 
 func insertGroupParticipants(ctx context.Context, tx *sql.Tx, participants []GroupParticipant) error {
 	for _, p := range mergeGroupParticipants(participants) {
-		if _, err := tx.ExecContext(ctx, `insert into group_participants(group_jid,user_jid,contact_name,first_name,is_admin,is_active) values(?,?,?,?,?,?) on conflict(group_jid,user_jid) do update set contact_name=excluded.contact_name, first_name=excluded.first_name, is_admin=excluded.is_admin, is_active=excluded.is_active`,
-			p.GroupJID, p.UserJID, p.ContactName, p.FirstName, boolInt(p.IsAdmin), boolInt(p.IsActive)); err != nil {
+		if _, err := tx.ExecContext(ctx, `insert into group_participants(group_jid,user_jid,contact_name,first_name) values(?,?,?,?) on conflict(group_jid,user_jid) do update set contact_name=excluded.contact_name, first_name=excluded.first_name`,
+			p.GroupJID, p.UserJID, p.ContactName, p.FirstName); err != nil {
 			return err
 		}
 	}
@@ -473,8 +349,6 @@ func mergeGroupParticipants(participants []GroupParticipant) []GroupParticipant 
 		}
 		existing.GroupJID = p.GroupJID
 		existing.UserJID = p.UserJID
-		existing.IsAdmin = existing.IsAdmin || p.IsAdmin
-		existing.IsActive = existing.IsActive || p.IsActive
 		byKey[key] = existing
 	}
 	out := make([]GroupParticipant, 0, len(byKey))
@@ -495,8 +369,8 @@ func upsertMessages(ctx context.Context, tx *sql.Tx, messages []Message) error {
 		if _, err := tx.ExecContext(ctx, `delete from messages_fts where rowid = (select rowid from messages where source_pk = ?)`, m.SourcePK); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `insert into messages(source_pk,chat_jid,chat_name,msg_id,sender_jid,sender_name,ts,from_me,text,raw_type,message_type,media_type,media_title,media_path,media_url,media_size,metadata_type,metadata_title,metadata_url,metadata_json,starred,topic_id,reply_to_msg_id,reply_to_chat_jid,thread_id,edit_ts,forward_json,reactions_json,views,forwards,replies_count,pinned) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(source_pk) do update set chat_jid=excluded.chat_jid, chat_name=excluded.chat_name, msg_id=excluded.msg_id, sender_jid=excluded.sender_jid, sender_name=excluded.sender_name, ts=excluded.ts, from_me=excluded.from_me, text=excluded.text, raw_type=excluded.raw_type, message_type=excluded.message_type, media_type=excluded.media_type, media_title=excluded.media_title, media_path=excluded.media_path, media_url=excluded.media_url, media_size=excluded.media_size, metadata_type=excluded.metadata_type, metadata_title=excluded.metadata_title, metadata_url=excluded.metadata_url, metadata_json=excluded.metadata_json, starred=excluded.starred, topic_id=excluded.topic_id, reply_to_msg_id=excluded.reply_to_msg_id, reply_to_chat_jid=excluded.reply_to_chat_jid, thread_id=excluded.thread_id, edit_ts=excluded.edit_ts, forward_json=excluded.forward_json, reactions_json=excluded.reactions_json, views=excluded.views, forwards=excluded.forwards, replies_count=excluded.replies_count, pinned=excluded.pinned`,
-			m.SourcePK, m.ChatJID, m.ChatName, m.MessageID, m.SenderJID, m.SenderName, unix(m.Timestamp), boolInt(m.FromMe), m.Text, m.RawType, m.MessageType, m.MediaType, m.MediaTitle, m.MediaPath, m.MediaURL, m.MediaSize, m.MetadataType, m.MetadataTitle, m.MetadataURL, m.MetadataJSON, boolInt(m.Starred), m.TopicID, m.ReplyToID, m.ReplyToChat, m.ThreadID, unix(m.EditTime), m.ForwardJSON, m.ReactionsJSON, m.Views, m.Forwards, m.RepliesCount, boolInt(m.Pinned)); err != nil {
+		if _, err := tx.ExecContext(ctx, `insert into messages(source_pk,chat_jid,chat_name,msg_id,sender_jid,sender_name,ts,from_me,text,message_type,media_type,media_title,media_path,media_size,metadata_type,metadata_title,metadata_url,metadata_json,topic_id,reply_to_msg_id,reply_to_chat_jid,thread_id,edit_ts,forward_json,reactions_json,views,forwards,replies_count,pinned) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(source_pk) do update set chat_jid=excluded.chat_jid, chat_name=excluded.chat_name, msg_id=excluded.msg_id, sender_jid=excluded.sender_jid, sender_name=excluded.sender_name, ts=excluded.ts, from_me=excluded.from_me, text=excluded.text, message_type=excluded.message_type, media_type=excluded.media_type, media_title=excluded.media_title, media_path=excluded.media_path, media_size=excluded.media_size, metadata_type=excluded.metadata_type, metadata_title=excluded.metadata_title, metadata_url=excluded.metadata_url, metadata_json=excluded.metadata_json, topic_id=excluded.topic_id, reply_to_msg_id=excluded.reply_to_msg_id, reply_to_chat_jid=excluded.reply_to_chat_jid, thread_id=excluded.thread_id, edit_ts=excluded.edit_ts, forward_json=excluded.forward_json, reactions_json=excluded.reactions_json, views=excluded.views, forwards=excluded.forwards, replies_count=excluded.replies_count, pinned=excluded.pinned`,
+			m.SourcePK, m.ChatJID, m.ChatName, m.MessageID, m.SenderJID, m.SenderName, unix(m.Timestamp), boolInt(m.FromMe), m.Text, m.MessageType, m.MediaType, m.MediaTitle, m.MediaPath, m.MediaSize, m.MetadataType, m.MetadataTitle, m.MetadataURL, m.MetadataJSON, m.TopicID, m.ReplyToID, m.ReplyToChat, m.ThreadID, unix(m.EditTime), m.ForwardJSON, m.ReactionsJSON, m.Views, m.Forwards, m.RepliesCount, boolInt(m.Pinned)); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `insert into messages_fts(rowid,text,chat,sender,media) values((select rowid from messages where source_pk=?),?,?,?,?)`,

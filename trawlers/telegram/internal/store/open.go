@@ -22,12 +22,6 @@ type MessageWindow struct {
 	AfterTruncated                                                             bool
 }
 
-const telegramMessageColumnsReadForOpenedMessageContext = `source_pk,chat_jid,coalesce(chat_name,''),msg_id,coalesce(sender_jid,''),coalesce(sender_name,''),ts,coalesce(edit_ts,0),from_me,coalesce(text,''),raw_type,coalesce(message_type,''),coalesce(media_type,''),coalesce(media_title,''),coalesce(media_path,''),coalesce(media_url,''),coalesce(media_size,0),coalesce(metadata_type,''),coalesce(metadata_title,''),coalesce(metadata_url,''),coalesce(metadata_json,''),starred,coalesce(topic_id,''),coalesce(reply_to_msg_id,''),coalesce(reply_to_chat_jid,''),coalesce(thread_id,''),coalesce(forward_json,''),coalesce(reactions_json,''),coalesce(views,0),coalesce(forwards,0),coalesce(replies_count,0),coalesce(pinned,0),coalesce((select kind from chats where cast(chats.id as text) = messages.chat_jid),''),coalesce((select title from topics where topics.chat_jid = messages.chat_jid and topics.topic_id = messages.topic_id),''),''`
-
-type messageScanner interface {
-	Scan(dest ...any) error
-}
-
 func (s *Store) OpenMessageWindow(ctx context.Context, sourcePK int64, radius int) (MessageWindow, error) {
 	target, err := s.messageBySourcePK(ctx, sourcePK)
 	if err != nil {
@@ -81,8 +75,8 @@ where cast(id as text) = ?`, target.ChatJID).Scan(
 }
 
 func (s *Store) messageBySourcePK(ctx context.Context, sourcePK int64) (Message, error) {
-	row := s.db.QueryRowContext(ctx, `select `+telegramMessageColumnsReadForOpenedMessageContext+` from messages where source_pk = ?`, sourcePK)
-	message, err := scanOpenMessage(row)
+	row := s.db.QueryRowContext(ctx, `select `+messageColumns+` from messages m where m.source_pk = ?`, sourcePK)
+	message, err := scanMessage(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, ErrMessageNotFound
 	}
@@ -90,12 +84,12 @@ func (s *Store) messageBySourcePK(ctx context.Context, sourcePK int64) (Message,
 }
 
 func (s *Store) neighbourMessages(ctx context.Context, target Message, limit int, before bool) ([]Message, error) {
-	predicate, orderBy := ckstore.SQLKeysetBeforeAfterClause("ts", "source_pk", before)
+	predicate, orderBy := ckstore.SQLKeysetBeforeAfterClause("m.ts", "m.source_pk", before)
 	rows, err := s.db.QueryContext(
 		ctx,
 		fmt.Sprintf(
-			`select %s from messages where chat_jid = ? and %s order by %s limit ?`,
-			telegramMessageColumnsReadForOpenedMessageContext,
+			`select %s from messages m where m.chat_jid = ? and %s order by %s limit ?`,
+			messageColumns,
 			predicate,
 			orderBy,
 		),
@@ -104,35 +98,7 @@ func (s *Store) neighbourMessages(ctx context.Context, target Message, limit int
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-	return scanOpenMessages(rows)
-}
-
-func scanOpenMessages(rows *sql.Rows) ([]Message, error) {
-	var messages []Message
-	for rows.Next() {
-		message, err := scanOpenMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		messages = append(messages, message)
-	}
-	return messages, rows.Err()
-}
-
-func scanOpenMessage(scanner messageScanner) (Message, error) {
-	var m Message
-	var ts, editTS int64
-	var fromMe, starred, pinned int
-	if err := scanner.Scan(&m.SourcePK, &m.ChatJID, &m.ChatName, &m.MessageID, &m.SenderJID, &m.SenderName, &ts, &editTS, &fromMe, &m.Text, &m.RawType, &m.MessageType, &m.MediaType, &m.MediaTitle, &m.MediaPath, &m.MediaURL, &m.MediaSize, &m.MetadataType, &m.MetadataTitle, &m.MetadataURL, &m.MetadataJSON, &starred, &m.TopicID, &m.ReplyToID, &m.ReplyToChat, &m.ThreadID, &m.ForwardJSON, &m.ReactionsJSON, &m.Views, &m.Forwards, &m.RepliesCount, &pinned, &m.ChatKind, &m.TopicTitle, &m.Snippet); err != nil {
-		return Message{}, err
-	}
-	m.Timestamp = fromUnix(ts)
-	m.EditTime = fromUnix(editTS)
-	m.FromMe = fromMe != 0
-	m.Starred = starred != 0
-	m.Pinned = pinned != 0
-	return m, nil
+	return scanMessages(rows)
 }
 
 func (s *Store) groupParticipants(ctx context.Context, chatJID string) ([]string, error) {
@@ -144,7 +110,6 @@ func (s *Store) groupParticipants(ctx context.Context, chatJID string) ([]string
 select coalesce(
 	nullif(trim(c.full_name), ''),
 	nullif(trim(gp.contact_name), ''),
-	nullif(trim(c.business_name), ''),
 	nullif(trim(c.first_name || ' ' || c.last_name), ''),
 	nullif(trim(gp.first_name), ''),
 	nullif(trim(c.username), ''),
@@ -154,7 +119,6 @@ from group_participants gp
 join chats ch on cast(ch.id as text) = gp.group_jid and ch.kind in ('group','channel')
 left join contacts c on c.jid = gp.user_jid
 where gp.group_jid = ?
-  and gp.is_active != 0
 order by lower(display_name), display_name`, chatJID)
 	if err != nil {
 		return nil, err
@@ -203,11 +167,9 @@ select gp.group_jid,
 	coalesce(c.jid, ''),
 	coalesce(c.phone, ''),
 	coalesce(c.username, ''),
-	coalesce(c.lid, ''),
 	coalesce(
 	nullif(trim(c.full_name), ''),
 	nullif(trim(gp.contact_name), ''),
-	nullif(trim(c.business_name), ''),
 	nullif(trim(c.first_name || ' ' || c.last_name), ''),
 	nullif(trim(gp.first_name), ''),
 	''
@@ -215,7 +177,6 @@ select gp.group_jid,
 from group_participants gp
 join chats ch on cast(ch.id as text) = gp.group_jid and ch.kind in ('group','channel')
 left join contacts c on c.jid = gp.user_jid
-where gp.is_active != 0
 order by gp.group_jid, lower(display_name), display_name`)
 	if err != nil {
 		return nil, err
@@ -224,14 +185,13 @@ order by gp.group_jid, lower(display_name), display_name`)
 	observedGroupMessageAuthorsByChat := map[string]ObservedGroupMessageAuthors{}
 	for rows.Next() {
 		var groupJID, observedGroupMessageAuthorJID string
-		var contactJID, contactPhone, contactUsername, contactLID, displayName string
+		var contactJID, contactPhone, contactUsername, displayName string
 		if err := rows.Scan(
 			&groupJID,
 			&observedGroupMessageAuthorJID,
 			&contactJID,
 			&contactPhone,
 			&contactUsername,
-			&contactLID,
 			&displayName,
 		); err != nil {
 			return nil, err
@@ -244,7 +204,6 @@ order by gp.group_jid, lower(display_name), display_name`)
 			contactJID,
 			contactPhone,
 			contactUsername,
-			contactLID,
 		)
 		exactPersonFilterIdentifiers := []*person.ExactPersonFilterIdentifier{}
 		if observedGroupMessageAuthorJID = strings.TrimSpace(observedGroupMessageAuthorJID); observedGroupMessageAuthorJID != "" {

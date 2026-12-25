@@ -28,8 +28,8 @@ func (s *Store) ExportArchiveIndexChanges(
 		return fmt.Errorf("read telegram chat cursor state: %w", err)
 	}
 	displayNameFingerprint, err := ckstore.FingerprintQueryRows(ctx, s.db,
-		`select jid, peer_type, phone, full_name, first_name, last_name, business_name, username, lid from contacts order by jid`,
-		`select id, kind, name from chats order by id`,
+		`select jid, peer_type = 'user', phone, full_name, first_name, last_name, username from contacts order by jid`,
+		`select id, name from chats order by id`,
 	)
 	if err != nil {
 		return fmt.Errorf("read telegram display names for index cursor: %w", err)
@@ -53,7 +53,7 @@ func (s *Store) ExportArchiveIndexChanges(
 		return err
 	}
 
-	contactsByJID, err := s.allContactsForDisplay(ctx)
+	contactsByJID, err := s.ContactsByJID(ctx)
 	if err != nil {
 		return fmt.Errorf("read telegram contacts for unified index: %w", err)
 	}

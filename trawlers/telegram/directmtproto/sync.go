@@ -4,19 +4,16 @@ import (
 	"context"
 	"errors"
 	"os"
-	"time"
 
 	"github.com/opentrawl/opentrawl/trawlers/telegram/internal/historystate"
 	"github.com/opentrawl/opentrawl/trawlers/telegram/internal/store"
 	"github.com/opentrawl/opentrawl/trawlers/telegram/internal/telegramdesktop"
-	archiveStore "github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
 const ArchiveSource = "telegram-mtproto"
 
 type SyncOptions struct {
 	ClientOptions
-	OpenedArchive  *archiveStore.Store
 	ConversationID string
 	FetchMedia     bool
 	Progress       func(int64, string) error
@@ -36,7 +33,7 @@ func (callback progressCallback) Report(count int64, message string) error {
 }
 
 // SyncDirectMTProto reads Telegram cloud dialogs and history into the normal Telegram archive.
-func SyncDirectMTProto(ctx context.Context, sessionPath, archiveDBPath string, options SyncOptions) (SyncReport, error) {
+func SyncDirectMTProto(ctx context.Context, sessionPath string, archive *store.Store, options SyncOptions) (SyncReport, error) {
 	var report SyncReport
 	if _, err := os.Stat(sessionPath); err != nil {
 		return report, err
@@ -45,18 +42,7 @@ func SyncDirectMTProto(ctx context.Context, sessionPath, archiveDBPath string, o
 	if err != nil {
 		return report, err
 	}
-	var archive *store.Store
-	if options.OpenedArchive == nil {
-		archive, err = store.Open(ctx, archiveDBPath)
-	} else {
-		archive, err = store.Use(ctx, options.OpenedArchive, archiveDBPath)
-	}
-	if err != nil {
-		return report, err
-	}
-	defer func() { _ = archive.Close() }()
-
-	checkpointPath := archiveDBPath + ".direct-mtproto"
+	checkpointPath := archive.Path() + ".direct-mtproto"
 	historyState, err := historystate.LoadTelegramHistoryState(checkpointPath)
 	if err != nil {
 		return report, err
@@ -107,11 +93,8 @@ func SyncDirectMTProto(ctx context.Context, sessionPath, archiveDBPath string, o
 				}
 				chat := &batch.Chats[0]
 				currentChat := chatsByID[chat.JID]
-				chat.MessageCount = currentChat.MessageCount
 				chat.LastMessageAt = currentChat.LastMessageAt
 				chat.UnreadCount = currentChat.UnreadCount
-				chat.FolderID = currentChat.FolderID
-				chat.Forum = currentChat.Forum
 				for index := range batch.Messages {
 					message := &batch.Messages[index]
 					if current, exists := currentMessagesByPK[message.SourcePK]; exists {
@@ -121,14 +104,12 @@ func SyncDirectMTProto(ctx context.Context, sessionPath, archiveDBPath string, o
 								message.MediaSize = current.MediaSize
 							}
 						}
-					} else {
-						chat.MessageCount++
 					}
 					if message.Timestamp.After(chat.LastMessageAt) {
 						chat.LastMessageAt = message.Timestamp
 					}
 				}
-				counts, err := archive.MergeObserved(ctx, batch.Contacts, batch.Chats, nil, nil, nil, batch.Participants, batch.Messages)
+				counts, err := archive.MergeObserved(ctx, batch.Contacts, batch.Chats, batch.Participants, batch.Messages)
 				if err != nil {
 					return err
 				}
@@ -160,13 +141,10 @@ func SyncDirectMTProto(ctx context.Context, sessionPath, archiveDBPath string, o
 		if err != nil {
 			return err
 		}
-		media, err := telegramdesktop.BackfillAuthenticatedArchiveMedia(ctx, client, archiveDBPath, messages, progressCallback(options.Progress))
+		media, err := telegramdesktop.BackfillAuthenticatedArchiveMedia(ctx, client, archive.Path(), messages, progressCallback(options.Progress))
 		updated, _, err := telegramdesktop.PersistArchivedTelegramMedia(ctx, archive, media, err)
 		report.Updated += updated
 		return err
 	})
-	if err == nil && options.OpenedArchive == nil {
-		err = archive.RecordSuccessfullyCompletedArchiveUpdate(ctx, ArchiveSource, time.Now().UTC())
-	}
 	return report, err
 }

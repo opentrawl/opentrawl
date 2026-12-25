@@ -120,11 +120,7 @@ func (c *Crawler) ExportArchiveIndexChanges(
 	sinceOpaqueCursor string,
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
-	st, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return archiveErr(fmt.Errorf("open archive: %w", err))
-	}
-	defer func() { _ = st.Close() }()
+	st := store.Use(req.OpenedTrawlerArchiveStore)
 	return st.ExportArchiveIndexChanges(ctx, sinceOpaqueCursor, emit)
 }
 
@@ -172,7 +168,6 @@ func (c *Crawler) handler(ctx context.Context, req *trawlkit.TrawlerCommandExecu
 		c:          c,
 		ctx:        ctx,
 		req:        req,
-		dbPath:     req.TrawlerArchivePaths.TrawlerArchivePath,
 		configPath: string(req.TrawlerArchivePaths.TrawlerConfigurationPath),
 		log:        req.TrawlerCommandLog,
 	}
@@ -182,27 +177,8 @@ type runtime struct {
 	c          *Crawler
 	ctx        context.Context
 	req        *trawlkit.TrawlerCommandExecutionRequest
-	dbPath     string
 	configPath string
 	log        *cklog.Run
-}
-
-func (r *runtime) withStore(fn func(*store.Store) error) error {
-	st, err := store.Use(r.ctx, r.req.OpenedTrawlerArchiveStore, r.req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = st.Close() }()
-	return fn(st)
-}
-
-func (r *runtime) withReadOnlyStore(fn func(*store.Store) error) error {
-	st, err := store.UseExisting(r.ctx, r.req.OpenedTrawlerArchiveStore, r.req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = st.Close() }()
-	return fn(st)
 }
 
 func (r *runtime) logInfo(event, message string) error {

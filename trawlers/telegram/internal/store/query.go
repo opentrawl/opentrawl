@@ -17,14 +17,12 @@ func (s *Store) Status(ctx context.Context) (Status, error) {
 	err := s.db.QueryRowContext(ctx, `
 select archive_message_count,
 	archive_conversation_count,
-	archive_folder_count,
 	archive_source_path,
 	successfully_completed_at_unix_milliseconds
 from last_successfully_completed_archive_update
 where last_successfully_completed_archive_update_id = 1`).Scan(
 		&out.ArchiveMessageCountAfterLastSuccessfullyCompletedUpdate,
 		&out.ArchiveConversationCountAfterLastSuccessfullyCompletedUpdate,
-		&out.ArchiveFolderCountAfterLastSuccessfullyCompletedUpdate,
 		&out.ArchiveSourcePathUsedByLastSuccessfullyCompletedUpdate,
 		&successfullyCompletedAtUnixMilliseconds,
 	)
@@ -58,8 +56,7 @@ func (s *Store) ListChats(ctx context.Context, limit int, unread bool) ([]Chat, 
 with conversation_totals_across_provider_migrations as (
 	select account_scoped_conversation_identifier_for_conversation_across_telegram_migrations,
 		max(last_message_at) as last_message_at,
-		sum(unread_count) as unread_count,
-		sum(message_count) as message_count
+		sum(unread_count) as unread_count
 	from chats
 	group by account_scoped_conversation_identifier_for_conversation_across_telegram_migrations
 	%s
@@ -69,10 +66,7 @@ select conversation_totals.account_scoped_conversation_identifier_for_conversati
 	current_conversation.name,
 	current_conversation.username,
 	conversation_totals.last_message_at,
-	conversation_totals.unread_count,
-	conversation_totals.message_count,
-	coalesce(current_conversation.folder_id, ''),
-	current_conversation.forum
+	conversation_totals.unread_count
 from conversation_totals_across_provider_migrations conversation_totals
 join chats current_conversation
 	on cast(current_conversation.id as text) =
@@ -87,7 +81,6 @@ limit ?`, having), limit)
 	for rows.Next() {
 		var c Chat
 		var ts int64
-		var forum int
 		if err := rows.Scan(
 			&c.JID,
 			&c.Kind,
@@ -95,21 +88,58 @@ limit ?`, having), limit)
 			&c.Username,
 			&ts,
 			&c.UnreadCount,
-			&c.MessageCount,
-			&c.FolderID,
-			&forum,
 		); err != nil {
 			return nil, err
 		}
 		c.AccountScopedConversationIdentifierForConversationAcrossTelegramMigrations = c.JID
 		c.LastMessageAt = fromUnix(ts)
-		c.Forum = forum != 0
 		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return out, s.nameSelfChat(ctx, out)
+}
+
+// messageColumns are the columns of messages m that scanMessage reads.
+const messageColumns = `m.source_pk,m.chat_jid,coalesce(m.chat_name,''),m.msg_id,coalesce(m.sender_jid,''),coalesce(m.sender_name,''),m.ts,coalesce(m.edit_ts,0),m.from_me,coalesce(m.text,''),coalesce(m.message_type,''),coalesce(m.media_type,''),coalesce(m.media_title,''),coalesce(m.media_path,''),coalesce(m.media_size,0),coalesce(m.metadata_type,''),coalesce(m.metadata_title,''),coalesce(m.metadata_url,''),coalesce(m.metadata_json,''),coalesce(m.topic_id,''),coalesce(m.reply_to_msg_id,''),coalesce(m.reply_to_chat_jid,''),coalesce(m.thread_id,''),coalesce(m.forward_json,''),coalesce(m.reactions_json,''),coalesce(m.views,0),coalesce(m.forwards,0),coalesce(m.replies_count,0),coalesce(m.pinned,0),coalesce((select kind from chats where chats.id = cast(m.chat_jid as integer)),'')`
+
+type messageScanner interface {
+	Scan(dest ...any) error
+}
+
+// scanMessage reads messageColumns and any further columns of the row.
+func scanMessage(scanner messageScanner, furtherColumns ...any) (Message, error) {
+	var m Message
+	var ts, editTS int64
+	var fromMe, pinned int
+	if err := scanner.Scan(append([]any{
+		&m.SourcePK, &m.ChatJID, &m.ChatName, &m.MessageID, &m.SenderJID, &m.SenderName, &ts, &editTS, &fromMe, &m.Text,
+		&m.MessageType, &m.MediaType, &m.MediaTitle, &m.MediaPath, &m.MediaSize,
+		&m.MetadataType, &m.MetadataTitle, &m.MetadataURL, &m.MetadataJSON,
+		&m.TopicID, &m.ReplyToID, &m.ReplyToChat, &m.ThreadID, &m.ForwardJSON, &m.ReactionsJSON,
+		&m.Views, &m.Forwards, &m.RepliesCount, &pinned, &m.ChatKind,
+	}, furtherColumns...)...); err != nil {
+		return Message{}, err
+	}
+	m.Timestamp = fromUnix(ts)
+	m.EditTime = fromUnix(editTS)
+	m.FromMe = fromMe != 0
+	m.Pinned = pinned != 0
+	return m, nil
+}
+
+func scanMessages(rows *sql.Rows) ([]Message, error) {
+	defer func() { _ = rows.Close() }()
+	var messages []Message
+	for rows.Next() {
+		message, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		messages = append(messages, message)
+	}
+	return messages, rows.Err()
 }
 
 func (s *Store) Messages(ctx context.Context, filter MessageFilter) ([]Message, error) {
@@ -134,31 +164,15 @@ func (s *Store) MessagesBySourcePKs(ctx context.Context, sourcePKs []int64) ([]M
 		for _, sourcePK := range sourcePKs[start:end] {
 			args = append(args, sourcePK)
 		}
-		rows, err := s.db.QueryContext(ctx, `select source_pk,coalesce(sender_jid,''),coalesce(sender_name,''),from_me,coalesce(message_type,''),coalesce(media_type,''),coalesce(media_title,''),coalesce(media_path,''),coalesce(media_size,0),coalesce(topic_id,''),coalesce(reply_to_msg_id,''),coalesce(reply_to_chat_jid,''),coalesce(thread_id,''),coalesce(edit_ts,0),coalesce(forward_json,''),coalesce(reactions_json,''),coalesce(views,0),coalesce(forwards,0),coalesce(replies_count,0),coalesce(pinned,0)
-from messages where source_pk in (`+placeholders+`)`, args...)
+		rows, err := s.db.QueryContext(ctx, `select `+messageColumns+` from messages m where m.source_pk in (`+placeholders+`)`, args...)
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
-			var message Message
-			var fromMe, pinned int
-			var editTS int64
-			if err := rows.Scan(&message.SourcePK, &message.SenderJID, &message.SenderName, &fromMe, &message.MessageType, &message.MediaType, &message.MediaTitle, &message.MediaPath, &message.MediaSize, &message.TopicID, &message.ReplyToID, &message.ReplyToChat, &message.ThreadID, &editTS, &message.ForwardJSON, &message.ReactionsJSON, &message.Views, &message.Forwards, &message.RepliesCount, &pinned); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			message.FromMe = fromMe != 0
-			message.Pinned = pinned != 0
-			message.EditTime = fromUnix(editTS)
-			out = append(out, message)
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
+		messages, err := scanMessages(rows)
+		if err != nil {
 			return nil, err
 		}
-		if err := rows.Close(); err != nil {
-			return nil, err
-		}
+		out = append(out, messages...)
 	}
 	return out, nil
 }
@@ -190,11 +204,7 @@ func (s *Store) messages(ctx context.Context, filter MessageFilter, search bool)
 	if filter.Limit <= 0 {
 		filter.Limit = -1 // SQLite LIMIT -1 is unbounded.
 	}
-	query := `select m.source_pk,m.chat_jid,coalesce(m.chat_name,''),m.msg_id,coalesce(m.sender_jid,''),coalesce(m.sender_name,''),m.ts,coalesce(m.edit_ts,0),m.from_me,coalesce(m.text,''),m.raw_type,coalesce(m.message_type,''),coalesce(m.media_type,''),coalesce(m.media_title,''),coalesce(m.media_path,''),coalesce(m.media_url,''),coalesce(m.media_size,0),coalesce(m.metadata_type,''),coalesce(m.metadata_title,''),coalesce(m.metadata_url,''),coalesce(m.metadata_json,''),m.starred,coalesce(m.topic_id,''),coalesce(m.reply_to_msg_id,''),coalesce(m.reply_to_chat_jid,''),coalesce(m.thread_id,''),coalesce(m.forward_json,''),coalesce(m.reactions_json,''),coalesce(m.views,0),coalesce(m.forwards,0),coalesce(m.replies_count,0),coalesce(m.pinned,0),coalesce(c.kind,''),coalesce(t.title,''),''
-from messages m
-left join chats c on c.id = cast(m.chat_jid as integer)
-left join topics t on t.chat_jid=m.chat_jid and t.topic_id=m.topic_id
-where 1=1`
+	query := `select ` + messageColumns + ` from messages m where 1=1`
 	args := []any{}
 	prefix := "m."
 	if search {
@@ -202,13 +212,11 @@ where 1=1`
 		if err != nil {
 			return nil, err
 		}
-		query = `select m.source_pk,m.chat_jid,coalesce(m.chat_name,''),m.msg_id,coalesce(m.sender_jid,''),coalesce(m.sender_name,''),m.ts,coalesce(m.edit_ts,0),m.from_me,coalesce(m.text,''),m.raw_type,coalesce(m.message_type,''),coalesce(m.media_type,''),coalesce(m.media_title,''),coalesce(m.media_path,''),coalesce(m.media_url,''),coalesce(m.media_size,0),coalesce(m.metadata_type,''),coalesce(m.metadata_title,''),coalesce(m.metadata_url,''),coalesce(m.metadata_json,''),m.starred,coalesce(m.topic_id,''),coalesce(m.reply_to_msg_id,''),coalesce(m.reply_to_chat_jid,''),coalesce(m.thread_id,''),coalesce(m.forward_json,''),coalesce(m.reactions_json,''),coalesce(m.views,0),coalesce(m.forwards,0),coalesce(m.replies_count,0),coalesce(m.pinned,0),coalesce(c.kind,''),coalesce(t.title,''),
+		query = `select ` + messageColumns + `,
 ` + ckstore.FTS5MarkedSearchResultSnippetSQLExpression("messages_fts", 0) + `,
 ` + ckstore.FTS5MarkedSearchResultSnippetSQLExpression("messages_fts", 3) + `
 from messages_fts f
 join messages m on m.rowid=f.rowid
-left join chats c on c.id = cast(m.chat_jid as integer)
-left join topics t on t.chat_jid=m.chat_jid and t.topic_id=m.topic_id
 where messages_fts match ?`
 		args = append(args, ftsQuery)
 	}
@@ -258,35 +266,15 @@ where account_scoped_conversation_identifier_for_conversation_across_telegram_mi
 	defer func() { _ = rows.Close() }()
 	out := make([]Message, 0)
 	for rows.Next() {
-		var m Message
-		var ts, editTS int64
-		var fromMe, starred, pinned int
 		var messageTextMatch, mediaMatch string
-		scanDestinations := []any{
-			&m.SourcePK, &m.ChatJID, &m.ChatName, &m.MessageID, &m.SenderJID, &m.SenderName,
-			&ts, &editTS, &fromMe, &m.Text, &m.RawType, &m.MessageType, &m.MediaType,
-			&m.MediaTitle, &m.MediaPath, &m.MediaURL, &m.MediaSize, &m.MetadataType,
-			&m.MetadataTitle, &m.MetadataURL, &m.MetadataJSON, &starred, &m.TopicID,
-			&m.ReplyToID, &m.ReplyToChat, &m.ThreadID, &m.ForwardJSON, &m.ReactionsJSON,
-			&m.Views, &m.Forwards, &m.RepliesCount, &pinned, &m.ChatKind, &m.TopicTitle,
-		}
+		var searchColumns []any
 		if search {
-			scanDestinations = append(
-				scanDestinations,
-				&messageTextMatch,
-				&mediaMatch,
-			)
-		} else {
-			scanDestinations = append(scanDestinations, &m.Snippet)
+			searchColumns = []any{&messageTextMatch, &mediaMatch}
 		}
-		if err := rows.Scan(scanDestinations...); err != nil {
+		m, err := scanMessage(rows, searchColumns...)
+		if err != nil {
 			return nil, err
 		}
-		m.Timestamp = fromUnix(ts)
-		m.EditTime = fromUnix(editTS)
-		m.FromMe = fromMe != 0
-		m.Starred = starred != 0
-		m.Pinned = pinned != 0
 		if search {
 			m.SearchMatches = telegramMessageSearchMatchesFromMarkedText(
 				messageTextMatch,

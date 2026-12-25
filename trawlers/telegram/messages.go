@@ -19,7 +19,6 @@ func (c *Crawler) ListMessages(
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	query trawlkit.TrawlerMessageListQuery,
 ) (*message.MessageListResponse, error) {
-	r := c.handler(ctx, req)
 	filter, err := c.messageFilter(query)
 	if err != nil {
 		return nil, err
@@ -43,58 +42,54 @@ func (c *Crawler) ListMessages(
 	if err != nil {
 		return nil, err
 	}
-	var response *message.MessageListResponse
-	err = r.withReadOnlyStore(func(st *store.Store) error {
-		messages, err := st.Messages(r.ctx, filter)
+	st := store.Use(req.OpenedTrawlerArchiveStore)
+	messages, err := st.Messages(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	total, err := st.CountMessages(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	messageRecords := make([]*message.MessageRecord, 0, len(messages))
+	outgoingGroupRecipientDisplayNamesByConversation := map[string][]string{}
+	for _, telegramMessage := range messages {
+		peopleRelatedToMessage, err := telegramMessagePeople(
+			ctx,
+			st,
+			telegramMessage,
+			outgoingGroupRecipientDisplayNamesByConversation,
+		)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		total, err := st.CountMessages(r.ctx, filter)
-		if err != nil {
-			return err
+		messageRecord := &message.MessageRecord{
+			CanonicalRecordReference: trawlkit.NewCanonicalArchiveRecordReference(
+				store.MessageRef(telegramMessage.SourcePK),
+			),
+			PeopleRelatedToMessage:                 peopleRelatedToMessage,
+			MessageText:                            messageText(telegramMessage),
+			ConversationDisplayName:                messageWhere(telegramMessage),
+			MessageMedia:                           telegramMessageMedia(telegramMessage),
+			MessageDirectionRelativeToArchiveOwner: trawlkit.MessageDirectionFromSentByArchiveOwner(telegramMessage.FromMe),
 		}
-		messageRecords := make([]*message.MessageRecord, 0, len(messages))
-		outgoingGroupRecipientDisplayNamesByConversation := map[string][]string{}
-		for _, telegramMessage := range messages {
-			peopleRelatedToMessage, err := telegramMessagePeople(
-				r.ctx,
-				st,
-				telegramMessage,
-				outgoingGroupRecipientDisplayNamesByConversation,
-			)
-			if err != nil {
-				return err
+		if !telegramMessage.Timestamp.IsZero() {
+			messageRecord.MessageTime = &presentation.ArchiveRecordAssociatedTimeForDisplay{
+				ArchiveRecordAssociatedTime: &presentation.ArchiveRecordAssociatedTimeForDisplay_ExactTime{ExactTime: timestamppb.New(telegramMessage.Timestamp)},
 			}
-			messageRecord := &message.MessageRecord{
-				CanonicalRecordReference: trawlkit.NewCanonicalArchiveRecordReference(
-					store.MessageRef(telegramMessage.SourcePK),
-				),
-				PeopleRelatedToMessage:                 peopleRelatedToMessage,
-				MessageText:                            messageText(telegramMessage),
-				ConversationDisplayName:                telegramMessageConversationDisplayName(telegramMessage),
-				MessageMedia:                           telegramMessageMedia(telegramMessage),
-				MessageDirectionRelativeToArchiveOwner: trawlkit.MessageDirectionFromSentByArchiveOwner(telegramMessage.FromMe),
-			}
-			if !telegramMessage.Timestamp.IsZero() {
-				messageRecord.MessageTime = &presentation.ArchiveRecordAssociatedTimeForDisplay{
-					ArchiveRecordAssociatedTime: &presentation.ArchiveRecordAssociatedTimeForDisplay_ExactTime{ExactTime: timestamppb.New(telegramMessage.Timestamp)},
-				}
-			}
-			messageRecords = append(messageRecords, messageRecord)
 		}
-		conversationDisplayNameForRestrictedMessageRecords := ""
-		if filter.ChatJID != "" && len(messages) > 0 {
-			conversationDisplayNameForRestrictedMessageRecords = telegramMessageConversationDisplayName(messages[0])
-		}
-		response = &message.MessageListResponse{
-			MessageRecordsNewestFirst: messageRecords,
-			TotalMatchingMessageCount: uint64(total),
-			MoreMatchingMessagesExist: total > len(messages),
-			ConversationDisplayNameForMessageRecordsRestrictedToOneConversation: conversationDisplayNameForRestrictedMessageRecords,
-		}
-		return nil
-	})
-	return response, err
+		messageRecords = append(messageRecords, messageRecord)
+	}
+	conversationDisplayNameForRestrictedMessageRecords := ""
+	if filter.ChatJID != "" && len(messages) > 0 {
+		conversationDisplayNameForRestrictedMessageRecords = messageWhere(messages[0])
+	}
+	return &message.MessageListResponse{
+		MessageRecordsNewestFirst: messageRecords,
+		TotalMatchingMessageCount: uint64(total),
+		MoreMatchingMessagesExist: total > len(messages),
+		ConversationDisplayNameForMessageRecordsRestrictedToOneConversation: conversationDisplayNameForRestrictedMessageRecords,
+	}, nil
 }
 
 func telegramMessagePeople(
@@ -150,15 +145,6 @@ func telegramMessagePeople(
 		})
 	}
 	return people, nil
-}
-
-func telegramMessageConversationDisplayName(message store.Message) string {
-	conversationDisplayName := messageWhere(message)
-	topicDisplayName := humanTelegramName(message.TopicTitle)
-	if topicDisplayName == "" {
-		return conversationDisplayName
-	}
-	return topicDisplayName + " in " + conversationDisplayName
 }
 
 func (c *Crawler) messageFilter(query trawlkit.TrawlerMessageListQuery) (store.MessageFilter, error) {

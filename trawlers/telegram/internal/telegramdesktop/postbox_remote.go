@@ -34,12 +34,11 @@ type postboxRemoteSession struct {
 }
 
 func downloadPostboxRemoteMedia(ctx context.Context, messages []postboxpkg.MessageRecord, sources []postboxpkg.Source, mediaTempDir string, httpClient *http.Client, progress ProgressReporter) postboxRemoteMediaStats {
-	sharePostboxDuplicateMedia(messages)
 	sharePostboxResourceMedia(messages)
 	candidates := postboxRemoteMediaCandidateIndexes(messages)
 	stats := postboxRemoteMediaStats{
 		Candidates: len(candidates),
-		Missing:    postboxRemoteMediaMissingCount(postboxRemoteMediaCandidates(messages)),
+		Missing:    len(candidates),
 	}
 	if len(candidates) == 0 || strings.TrimSpace(mediaTempDir) == "" {
 		return stats
@@ -48,7 +47,7 @@ func downloadPostboxRemoteMedia(ctx context.Context, messages []postboxpkg.Messa
 	if len(sessions) == 0 {
 		clearPostboxPlaceholderMedia(messages)
 		stats.Unavailable = len(candidates)
-		stats.Missing = postboxRemoteMediaMissingCount(postboxRemoteMediaCandidates(messages))
+		stats.Missing = len(postboxRemoteMediaCandidateIndexes(messages))
 		return stats
 	}
 	byAccount := make(map[string][]int)
@@ -71,11 +70,10 @@ func downloadPostboxRemoteMedia(ctx context.Context, messages []postboxpkg.Messa
 		if !handled {
 			stats.Unavailable += len(indexes)
 		}
-		sharePostboxDuplicateMedia(messages)
 		sharePostboxResourceMedia(messages)
 	}
 	clearPostboxPlaceholderMedia(messages)
-	stats.Missing = postboxRemoteMediaMissingCount(postboxRemoteMediaCandidates(messages))
+	stats.Missing = len(postboxRemoteMediaCandidateIndexes(messages))
 	return stats
 }
 

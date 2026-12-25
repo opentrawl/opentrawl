@@ -20,12 +20,7 @@ func (c *Crawler) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	if req.OpenedTrawlerArchiveStore == nil {
 		return response, nil
 	}
-	archiveStore, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = archiveStore.Close() }()
-	archiveStatus, err := archiveStore.Status(ctx)
+	archiveStatus, err := store.Use(req.OpenedTrawlerArchiveStore).Status(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -36,9 +31,6 @@ func (c *Crawler) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	trawlerArchiveStatus.ArchiveContentCountsAfterLastSuccessfullyCompletedUpdate = []*status.ArchiveContentCountAfterLastSuccessfullyCompletedUpdate{
 		{ArchiveContentKindName: "messages", ArchiveContentKindDisplayName: "messages", ArchiveContentCount: uint64(archiveStatus.ArchiveMessageCountAfterLastSuccessfullyCompletedUpdate)},
 		{ArchiveContentKindName: "conversations", ArchiveContentKindDisplayName: "conversations", ArchiveContentCount: uint64(archiveStatus.ArchiveConversationCountAfterLastSuccessfullyCompletedUpdate)},
-	}
-	if archiveStatus.ArchiveFolderCountAfterLastSuccessfullyCompletedUpdate > 0 {
-		trawlerArchiveStatus.ArchiveContentCountsAfterLastSuccessfullyCompletedUpdate = append(trawlerArchiveStatus.ArchiveContentCountsAfterLastSuccessfullyCompletedUpdate, &status.ArchiveContentCountAfterLastSuccessfullyCompletedUpdate{ArchiveContentKindName: "folders", ArchiveContentKindDisplayName: "folders", ArchiveContentCount: uint64(archiveStatus.ArchiveFolderCountAfterLastSuccessfullyCompletedUpdate)})
 	}
 	if !archiveStatus.LastSuccessfullyCompletedArchiveUpdateTime.IsZero() {
 		trawlerArchiveStatus.LastSuccessfullyCompletedArchiveUpdateTime = timestamppb.New(archiveStatus.LastSuccessfullyCompletedArchiveUpdateTime)

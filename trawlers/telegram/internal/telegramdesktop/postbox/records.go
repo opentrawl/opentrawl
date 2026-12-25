@@ -29,18 +29,13 @@ type ReadOptions struct {
 }
 
 type Contact struct {
-	ID           string
-	PeerType     string
-	Phone        string
-	FullName     string
-	FirstName    string
-	LastName     string
-	BusinessName string
-	Username     string
-	LID          string
-	AboutText    string
-	AvatarPath   string
-	UpdatedAt    string
+	ID        string
+	PeerType  string
+	Phone     string
+	FullName  string
+	FirstName string
+	LastName  string
+	Username  string
 }
 
 type MessageRecord struct {
@@ -78,7 +73,6 @@ type PeerRecord struct {
 	Title      string
 	Username   string
 	Phone      string
-	AvatarPath string
 }
 
 func ReadSourceRecordsWithOptions(ctx context.Context, source Source, keyAndSalt []byte, multiAccount bool, opts ReadOptions) (Records, error) {
@@ -155,7 +149,7 @@ func disableSQLiteWALHeader(data []byte) {
 func readSourceRecordsDB(ctx context.Context, source Source, db *sql.DB, multiAccount bool, opts ReadOptions) (Records, error) {
 	mediaRoot := filepath.Join(filepath.Dir(filepath.Dir(source.DBPath)), "media")
 	mediaCache := NewMediaCacheIndex(mediaRoot)
-	rawPeerRecords, err := LoadPeerRecords(ctx, db, mediaCache)
+	rawPeerRecords, err := LoadPeerRecords(ctx, db)
 	if err != nil {
 		return Records{}, err
 	}
@@ -396,7 +390,7 @@ func messageKeyMatchesChat(source Source, multiAccount bool, key messageKey, cha
 		chatID == strconv.FormatInt(key.peerID, 10)
 }
 
-func LoadPeerRecords(ctx context.Context, db *sql.DB, mediaCache *MediaCacheIndex) (map[int64]PeerRecord, error) {
+func LoadPeerRecords(ctx context.Context, db *sql.DB) (map[int64]PeerRecord, error) {
 	rows, err := db.QueryContext(ctx, "SELECT key, value FROM t2")
 	if err != nil {
 		return nil, err
@@ -421,9 +415,8 @@ func LoadPeerRecords(ctx context.Context, db *sql.DB, mediaCache *MediaCacheInde
 			Title:      cleanText(peer["t"]),
 			Username:   cleanText(peer["un"]),
 			Phone:      cleanText(peer["p"]),
-			AvatarPath: CachedPeerAvatarPath(peer, mediaCache),
 		}
-		if record.Display != "" || record.AccessHash != 0 || record.FirstName != "" || record.LastName != "" || record.Title != "" || record.Username != "" || record.Phone != "" || record.AvatarPath != "" {
+		if record.Display != "" || record.AccessHash != 0 || record.FirstName != "" || record.LastName != "" || record.Title != "" || record.Username != "" || record.Phone != "" {
 			peers[key] = record
 		}
 	}
@@ -433,18 +426,17 @@ func LoadPeerRecords(ctx context.Context, db *sql.DB, mediaCache *MediaCacheInde
 func contactForPeer(accountID string, peerID int64, peer PeerRecord, multiAccount bool) (Contact, bool) {
 	peerType := PeerTypeForID(peerID)
 	fullName := cleanText(firstNonEmpty(peer.Display, peer.Title))
-	if fullName == "" && peer.FirstName == "" && peer.LastName == "" && peer.Username == "" && peer.Phone == "" && peer.AvatarPath == "" && peerType == "unknown" {
+	if fullName == "" && peer.FirstName == "" && peer.LastName == "" && peer.Username == "" && peer.Phone == "" && peerType == "unknown" {
 		return Contact{}, false
 	}
 	return Contact{
-		ID:         PeerStoreID(accountID, peerID, multiAccount),
-		PeerType:   peerType,
-		Phone:      peer.Phone,
-		FullName:   fullName,
-		FirstName:  peer.FirstName,
-		LastName:   peer.LastName,
-		Username:   peer.Username,
-		AvatarPath: peer.AvatarPath,
+		ID:        PeerStoreID(accountID, peerID, multiAccount),
+		PeerType:  peerType,
+		Phone:     peer.Phone,
+		FullName:  fullName,
+		FirstName: peer.FirstName,
+		LastName:  peer.LastName,
+		Username:  peer.Username,
 	}, true
 }
 

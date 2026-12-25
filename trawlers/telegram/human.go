@@ -72,7 +72,6 @@ func projectTelegramMessageMediaForHumanPresentation(telegramMessage store.Messa
 		if providerMediaType == "" &&
 			messageMediaHumanProjection.messageMediaTitle == "" &&
 			strings.TrimSpace(telegramMessage.MediaPath) == "" &&
-			strings.TrimSpace(telegramMessage.MediaURL) == "" &&
 			telegramMessage.MediaSize <= 0 {
 			messageMediaHumanProjection.messageMediaContentKind = message.MessageMediaContentKind_MESSAGE_MEDIA_CONTENT_KIND_UNSPECIFIED
 		}

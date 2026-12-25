@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -41,11 +40,7 @@ func (c *Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	if err != nil {
 		return nil, err
 	}
-	st, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
-	defer func() { _ = st.Close() }()
+	st := store.Use(req.OpenedTrawlerArchiveStore)
 	_, err = r.resolveSearchWhoFilter(st, &filter)
 	if err != nil {
 		return nil, err
@@ -138,25 +133,21 @@ func telegramMessageSearchMatch(
 }
 
 func telegramMessageSearchDigitalContainerNames(message store.Message) []string {
-	containerNames := []string{}
-	if topicName := humanTelegramName(message.TopicTitle); topicName != "" {
-		containerNames = append(containerNames, topicName)
-	}
 	conversationName := telegramMessageSearchConversationName(message)
 	if conversationName == "" {
-		return containerNames
+		return nil
 	}
 	if message.ChatKind != "user" {
-		return append(containerNames, conversationName)
+		return []string{conversationName}
 	}
 	otherPerson := telegramMessageSearchSenderDisplayName(message)
 	if message.FromMe {
 		otherPerson = conversationName
 	}
-	if !strings.EqualFold(conversationName, otherPerson) {
-		containerNames = append(containerNames, conversationName)
+	if strings.EqualFold(conversationName, otherPerson) {
+		return nil
 	}
-	return containerNames
+	return []string{conversationName}
 }
 
 func telegramMessageSearchSenderDisplayName(message store.Message) string {

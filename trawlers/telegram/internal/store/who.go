@@ -18,7 +18,7 @@ const (
 
 const participantRowsSQL = `
 select p.jid, p.stored_name,
-       coalesce(c.jid,''),coalesce(c.peer_type,''),coalesce(c.phone,''),coalesce(c.full_name,''),coalesce(c.first_name,''),coalesce(c.last_name,''),coalesce(c.business_name,''),coalesce(c.username,''),coalesce(c.lid,''),coalesce(c.about_text,''),coalesce(c.avatar_path,''),coalesce(c.updated_at,0)
+       coalesce(c.jid,''),coalesce(c.peer_type,''),coalesce(c.phone,''),coalesce(c.full_name,''),coalesce(c.first_name,''),coalesce(c.last_name,''),coalesce(c.username,'')
 from (
 	select coalesce(cx.jid,'') as jid, '' as stored_name
 	from contacts cx
@@ -35,9 +35,7 @@ from (
 		or coalesce(cx.full_name,'') <> ''
 		or coalesce(cx.first_name,'') <> ''
 		or coalesce(cx.last_name,'') <> ''
-		or coalesce(cx.business_name,'') <> ''
 		or coalesce(cx.username,'') <> ''
-		or coalesce(cx.lid,'') <> ''
 	  )
 	union
 	select coalesce(sender_jid,'') as jid, coalesce(sender_name,'') as stored_name
@@ -158,15 +156,14 @@ where coalesce(c.peer_type, '') not in ('group', 'channel')
   and not exists (select 1 from chats ch where ch.id = cast(c.jid as integer) and ch.kind in ('group', 'channel'))
   and (lower(trim(c.jid)) in (` + placeholders + `)
     or lower(trim(c.phone)) in (` + placeholders + `)
-    or lower('@' || trim(c.username)) in (` + placeholders + `)
-    or lower(trim(c.lid)) in (` + placeholders + `))
+    or lower('@' || trim(c.username)) in (` + placeholders + `))
 union
 select sender_jid from messages where sender_jid in (` + placeholders + `)
   and not exists (select 1 from chats c where c.id = cast(messages.sender_jid as integer) and c.kind in ('group', 'channel'))
 union
 select cast(id as text) from chats where kind = 'user' and cast(id as text) in (` + placeholders + `)`
 		args := []any{}
-		for range 6 {
+		for range 5 {
 			args = appendStringArgs(args, identifierTexts)
 		}
 		rows, err := s.db.QueryContext(ctx, query, args...)
@@ -209,11 +206,9 @@ func (s *Store) allWhoCandidates(ctx context.Context) ([]WhoCandidate, error) {
 	for rows.Next() {
 		var jid, storedName string
 		var contact Contact
-		var updatedAt int64
-		if err := rows.Scan(&jid, &storedName, &contact.JID, &contact.PeerType, &contact.Phone, &contact.FullName, &contact.FirstName, &contact.LastName, &contact.BusinessName, &contact.Username, &contact.LID, &contact.AboutText, &contact.AvatarPath, &updatedAt); err != nil {
+		if err := rows.Scan(&jid, &storedName, &contact.JID, &contact.PeerType, &contact.Phone, &contact.FullName, &contact.FirstName, &contact.LastName, &contact.Username); err != nil {
 			return nil, err
 		}
-		contact.UpdatedAt = fromUnix(updatedAt)
 		names := participantDisplayNames(storedName, contact, jid)
 		identifiers := participantIdentifiers(jid, contact)
 		who := firstNonEmptyString(names...)
@@ -445,7 +440,6 @@ func participantIdentifiers(jid string, contact Contact) []string {
 		identifiers = appendIdentifier(identifiers, "@"+username)
 	}
 	identifiers = appendIdentifier(identifiers, jid)
-	identifiers = appendIdentifier(identifiers, contact.LID)
 	return identifiers
 }
 
@@ -458,10 +452,9 @@ func appendIdentifier(identifiers []string, value string) []string {
 }
 
 func participantDisplayNames(storedName string, contact Contact, jid string) []string {
-	refs := []string{jid, contact.JID, contact.Phone, contact.Username, contact.LID}
+	refs := []string{jid, contact.JID, contact.Phone, contact.Username}
 	var out []string
 	addDisplayName(&out, ContactDisplayName(contact))
-	addDisplayName(&out, cleanPeerName(contact.BusinessName, refs...))
 	addDisplayName(&out, cleanPeerName(storedName, refs...))
 	addDisplayName(&out, cleanPeerUsername(contact.Username))
 	addDisplayName(&out, cleanPeerFirstName(contact.FirstName, contact))

@@ -42,10 +42,6 @@ func projectOpenedMessageRecordWithConversationContext(
 	st *store.Store,
 	value store.MessageWindow,
 ) (*message.OpenedMessageRecordWithConversationContext, error) {
-	title := strings.TrimSpace(telegramMessageConversationDisplayName(value.Target))
-	if title == "" || title == "Telegram conversation" {
-		title = "Telegram conversation"
-	}
 	contextMessageRecords := make([]*message.MessageRecord, 0, len(value.Messages))
 	outgoingGroupRecipientDisplayNamesByConversation := map[string][]string{}
 	for _, telegramMessage := range value.Messages {
@@ -56,7 +52,7 @@ func projectOpenedMessageRecordWithConversationContext(
 		contextMessageRecords = append(contextMessageRecords, telegramOpenedMessageRecord(telegramMessage, peopleRelatedToMessage))
 	}
 	openedMessageRecord := &message.OpenedMessageRecordWithConversationContext{
-		ConversationDisplayName:                      title,
+		ConversationDisplayName:                      messageWhere(value.Target),
 		ConversationParticipantDisplayNames:          presentationParticipants(value.Participants),
 		ConversationContextMessageRecordsNewestFirst: contextMessageRecords,
 		OpenedMessageRecordReference: trawlkit.NewCanonicalArchiveRecordReference(
@@ -81,7 +77,7 @@ func telegramOpenedMessageRecord(
 			store.MessageRef(telegramMessage.SourcePK),
 		),
 		MessageText:                            messageText(telegramMessage),
-		ConversationDisplayName:                telegramMessageConversationDisplayName(telegramMessage),
+		ConversationDisplayName:                messageWhere(telegramMessage),
 		MessageMedia:                           telegramMessageMedia(telegramMessage),
 		PeopleRelatedToMessage:                 peopleRelatedToMessage,
 		MessageDirectionRelativeToArchiveOwner: trawlkit.MessageDirectionFromSentByArchiveOwner(telegramMessage.FromMe),
@@ -104,16 +100,12 @@ func telegramMessageMedia(telegramMessage store.Message) *message.MessageMedia {
 		messageMediaByteCount := uint64(telegramMessage.MediaSize)
 		messageMedia.MessageMediaByteCount = &messageMediaByteCount
 	}
-	if messageMediaHTTPSURL := strings.TrimSpace(telegramMessage.MediaURL); openrecord.ValidHTTPSURL(messageMediaHTTPSURL) {
-		messageMedia.MessageMediaHttpsUrl = messageMediaHTTPSURL
-	}
 	if messageMediaMetadataHTTPSURL := strings.TrimSpace(telegramMessage.MetadataURL); messageMedia.MessageMediaContentKind != message.MessageMediaContentKind_MESSAGE_MEDIA_CONTENT_KIND_LINK && openrecord.ValidHTTPSURL(messageMediaMetadataHTTPSURL) {
 		messageMedia.MessageMediaMetadataHttpsUrl = messageMediaMetadataHTTPSURL
 	}
 	if messageMedia.MessageMediaContentKind == message.MessageMediaContentKind_MESSAGE_MEDIA_CONTENT_KIND_UNSPECIFIED &&
 		messageMedia.MessageMediaTitle == "" &&
 		messageMedia.MessageMediaByteCount == nil &&
-		messageMedia.MessageMediaHttpsUrl == "" &&
 		messageMedia.MessageMediaMetadataHttpsUrl == "" {
 		return nil
 	}
