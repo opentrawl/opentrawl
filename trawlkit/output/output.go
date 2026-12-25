@@ -58,6 +58,11 @@ func ErrorDescriptionFor(err error) ErrorDescription {
 	var descriptionProvider ErrorDescriptionProvider
 	if errors.As(err, &descriptionProvider) {
 		description = descriptionProvider.ErrorDescription()
+		// A trawler's own code, such as "source_store", names the step that
+		// failed. That macOS refused access is what the reader must know.
+		if errors.Is(err, os.ErrPermission) {
+			description.Code = "permission"
+		}
 	} else {
 		description.Message = err.Error()
 		switch {

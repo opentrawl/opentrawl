@@ -42,6 +42,8 @@ func (output TrawlCommandOutput) WriteArchiveUpdate(operation *federation.Federa
 			reason = photosStepsNotBuiltSentence(failure.GetPhotosStepsNotBuilt())
 		} else if failure.GetFailureCode() == federation.FailureCode_FAILURE_CODE_LIBRARY_WORDED_OPERATION_FAILURE {
 			reason = failure.GetFailureMessage()
+		} else if failure.GetFailureCode() == federation.FailureCode_FAILURE_CODE_PERMISSION {
+			reason = "macOS does not let this program read " + strings.TrimSpace(failure.GetRegisteredTrawlerDisplayName()) + " data."
 		}
 		rows = append(rows, archiveUpdateHumanRow{
 			trawler: strings.TrimSpace(failure.GetRegisteredTrawlerDisplayName()),

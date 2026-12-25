@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -607,12 +608,19 @@ const (
 // SourceUnavailableError means Telegram for macOS has no usable local store.
 // It intentionally does not include a local filesystem path.
 type SourceUnavailableError struct {
-	Product string
-	State   string
+	Product       string
+	State         string
+	AccessRefused bool
 }
 
 func (e *SourceUnavailableError) Error() string {
 	return "Telegram for macOS local data store is " + e.State
+}
+
+// Is reports a refusal by macOS as fs.ErrPermission, so that the output
+// library can say so.
+func (e *SourceUnavailableError) Is(target error) bool {
+	return target == fs.ErrPermission && e.AccessRefused
 }
 
 func resolveImportSource(ctx context.Context, path string) importSource {
@@ -640,10 +648,10 @@ func nativeSourceUnavailable(report Report) error {
 		return nil
 	}
 	state := "unreadable"
-	if !report.Exists || report.Store == "empty" {
+	if !report.accessRefused && (!report.Exists || report.Store == "empty") {
 		state = "missing"
 	}
-	return &SourceUnavailableError{Product: string(sourceProductNative), State: state}
+	return &SourceUnavailableError{Product: string(sourceProductNative), State: state, AccessRefused: report.accessRefused}
 }
 
 func sameImportSourcePath(left, right string) bool {
