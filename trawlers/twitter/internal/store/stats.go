@@ -20,29 +20,35 @@ type StatsFilter struct {
 
 // TweetStatsRankingMetric is one of the counts a ranking can sort by.
 type TweetStatsRankingMetric struct {
-	name   string
-	column string
+	Name    string
+	column  string
+	CountOf func(Tweet) int64
 }
 
-var tweetStatsRankingMetrics = []TweetStatsRankingMetric{
-	{name: "likes", column: "t.like_count"},
-	{name: "views", column: "t.view_count"},
-	{name: "retweets", column: "t.retweet_count"},
-	{name: "replies", column: "t.reply_count"},
-	{name: "bookmarks", column: "t.bookmark_count"},
-}
+var (
+	TweetLikesRankingMetric = TweetStatsRankingMetric{"likes", "t.like_count", func(t Tweet) int64 { return t.LikeCount }}
+	TweetViewsRankingMetric = TweetStatsRankingMetric{"views", "t.view_count", func(t Tweet) int64 { return t.ViewCount }}
+
+	tweetStatsRankingMetrics = []TweetStatsRankingMetric{
+		TweetLikesRankingMetric,
+		TweetViewsRankingMetric,
+		{"retweets", "t.retweet_count", func(t Tweet) int64 { return t.RetweetCount }},
+		{"replies", "t.reply_count", func(t Tweet) int64 { return t.ReplyCount }},
+		{"bookmarks", "t.bookmark_count", func(t Tweet) int64 { return t.BookmarkCount }},
+	}
+)
 
 func TweetStatsRankingMetricNames() []string {
 	names := make([]string, 0, len(tweetStatsRankingMetrics))
 	for _, metric := range tweetStatsRankingMetrics {
-		names = append(names, metric.name)
+		names = append(names, metric.Name)
 	}
 	return names
 }
 
 func ParseTweetStatsRankingMetric(value string) (TweetStatsRankingMetric, error) {
 	for _, metric := range tweetStatsRankingMetrics {
-		if strings.TrimSpace(value) == metric.name {
+		if strings.TrimSpace(value) == metric.Name {
 			return metric, nil
 		}
 	}

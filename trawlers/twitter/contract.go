@@ -86,22 +86,20 @@ type importEnvelope struct {
 }
 
 type statsEnvelope struct {
-	Population         int
-	PostsWithoutCounts int
-	Results            []statsRow
+	RankingMetricName    string
+	ComparisonMetricName string
+	Population           int
+	PostsWithoutCounts   int
+	Results              []statsRow
 }
 
+// statsRow has no counts until X has been read for them.
 type statsRow struct {
-	Ref       string
-	Text      string
-	timeValue time.Time
-	counts    tweetCounts
-}
-
-// tweetCounts are nil until X has been read for a tweet's counts.
-type tweetCounts struct {
-	Views, Likes, Retweets, Replies, Bookmarks *int64
-	AsOf                                       time.Time
+	Ref             string
+	Text            string
+	timeValue       time.Time
+	rankingCount    *int64
+	comparisonCount *int64
 }
 
 func (r *runtime) statusEnvelope() statusEnvelope {
