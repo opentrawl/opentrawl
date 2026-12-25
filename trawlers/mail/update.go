@@ -132,7 +132,7 @@ func loadAppleMailEmlxFilesByAccount(
 	emlxFilesByAccount := map[applemailsource.AppleMailAccountIdentifier]map[applemailsource.AppleMailMessageRowIdentifier]applemailsource.AppleMailEmlxFile{}
 	for accountIdentifier := range includedAccounts {
 		files, err := applemailsource.FindAppleMailEmlxFiles(filepath.Join(versionDir, string(accountIdentifier)))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
 			return nil, err
 		}
 		emlxFilesByAccount[accountIdentifier] = files

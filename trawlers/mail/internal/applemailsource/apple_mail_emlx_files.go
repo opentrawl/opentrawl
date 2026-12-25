@@ -2,6 +2,7 @@ package applemailsource
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -26,10 +27,14 @@ type AppleMailEmlxFile struct {
 }
 
 // FindAppleMailEmlxFiles walks one account folder. Message files are named
-// by their Envelope Index row identifier.
+// by their Envelope Index row identifier. Apple Mail moves and deletes files
+// while it runs, so one that is gone by the time it is read is passed over.
 func FindAppleMailEmlxFiles(accountDirectoryPath string) (map[AppleMailMessageRowIdentifier]AppleMailEmlxFile, error) {
 	files := map[AppleMailMessageRowIdentifier]AppleMailEmlxFile{}
 	err := filepath.WalkDir(accountDirectoryPath, func(path string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -50,6 +55,9 @@ func FindAppleMailEmlxFiles(accountDirectoryPath string) (map[AppleMailMessageRo
 			return nil
 		}
 		info, err := entry.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
