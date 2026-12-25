@@ -211,12 +211,11 @@ func archiveAttendees(items []calendarstore.Participant) []archive.Attendee {
 }
 
 func participantsText(attendees []archive.Attendee) string {
-	parts := make([]string, 0, len(attendees)*4)
+	parts := make([]string, 0, len(attendees)*3)
 	for _, attendee := range attendees {
 		parts = appendIfNotEmpty(parts, attendee.DisplayName)
 		parts = appendIfNotEmpty(parts, attendee.Email)
 		parts = appendIfNotEmpty(parts, attendee.PhoneNumber)
-		parts = appendIfNotEmpty(parts, attendee.RSVPStatus)
 	}
 	return strings.Join(parts, " ")
 }

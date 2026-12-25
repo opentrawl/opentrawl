@@ -2,6 +2,7 @@ package archive
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -45,7 +46,7 @@ func (s *Store) ExportArchiveIndexChanges(
 	rows, err := s.store.DB().QueryContext(ctx, `
 		select event_uid, calendar_id, calendar_title, start_time, start_unix, end_unix, all_day,
 		       summary, description, organizer_name, organizer_email,
-		       location_title, location_address, participants_text, url, status
+		       location_title, location_address, attendees_json, url, status
 		from events
 		order by event_uid
 	`)
@@ -80,15 +81,19 @@ func (s *Store) ExportArchiveIndexChanges(
 	}
 
 	for rows.Next() {
-		var uid, calID, calTitle, startTime, summary, desc, orgName, orgEmail, locTitle, locAddr, participants, rawURL, status string
+		var uid, calID, calTitle, startTime, summary, desc, orgName, orgEmail, locTitle, locAddr, attendeesJSON, rawURL, status string
 		var startUnix, endUnix int64
 		var allDay int
 		if err := rows.Scan(
 			&uid, &calID, &calTitle, &startTime, &startUnix, &endUnix, &allDay,
 			&summary, &desc, &orgName, &orgEmail,
-			&locTitle, &locAddr, &participants, &rawURL, &status,
+			&locTitle, &locAddr, &attendeesJSON, &rawURL, &status,
 		); err != nil {
 			return fmt.Errorf("scan calendar event for unified index: %w", err)
+		}
+		var attendees []Attendee
+		if err := json.Unmarshal([]byte(attendeesJSON), &attendees); err != nil {
+			return fmt.Errorf("decode event attendees for unified index: %w", err)
 		}
 		canonical := trawlkit.NewCanonicalArchiveRecordReference(RefForUID(uid))
 		upsert := &indexcontract.IndexedArchiveRecordUpsert{
@@ -106,7 +111,7 @@ func (s *Store) ExportArchiveIndexChanges(
 			Title:                          strings.TrimSpace(summary),
 			BodyText:                       strings.TrimSpace(desc),
 			MetadataText:                   strings.TrimSpace(strings.Join([]string{locTitle, locAddr}, " ")),
-			Participants:                   buildCalendarParticipants(orgName, orgEmail, participants),
+			Participants:                   buildCalendarParticipants(orgName, orgEmail, attendees),
 			ObservedSourceLabels:           nonEmptySlice(strings.TrimSpace(calTitle)),
 			MechanicalJoinAnchors:          buildCalendarAnchors(rawURL, desc),
 		}
@@ -158,7 +163,7 @@ func (s *Store) loadCalendarShortReferenceOnlyEntries(ctx context.Context) ([]*i
 	return entries, rows.Err()
 }
 
-func buildCalendarParticipants(orgName, orgEmail, participantsText string) []*indexcontract.ArchiveRecordParticipant {
+func buildCalendarParticipants(orgName, orgEmail string, attendees []Attendee) []*indexcontract.ArchiveRecordParticipant {
 	var out []*indexcontract.ArchiveRecordParticipant
 	if strings.TrimSpace(orgName) != "" || strings.TrimSpace(orgEmail) != "" {
 		out = append(out, &indexcontract.ArchiveRecordParticipant{
@@ -167,9 +172,10 @@ func buildCalendarParticipants(orgName, orgEmail, participantsText string) []*in
 			ParticipantRole: "organizer",
 		})
 	}
-	if trimmed := strings.TrimSpace(participantsText); trimmed != "" {
+	for _, attendee := range attendees {
 		out = append(out, &indexcontract.ArchiveRecordParticipant{
-			DisplayName:     trimmed,
+			DisplayName:     attendee.DisplayName,
+			AddressOrHandle: strings.TrimSpace(attendee.Email + " " + attendee.PhoneNumber),
 			ParticipantRole: "attendee",
 		})
 	}
