@@ -175,9 +175,20 @@ func (s *Store) whoCandidates(ctx context.Context) ([]WhoCandidate, error) {
 		return nil, err
 	}
 	byParticipant := map[string]int{}
+	firstHandleRowIDByAddress := map[string]int64{}
 	out := []WhoCandidate{}
 	for _, handle := range handles {
-		key, name := searchWhoParticipantKey(handle, mappings)
+		// Messages keeps one handle per service, so one phone number has an
+		// SMS handle and an iMessage handle. Both are the same participant.
+		participantHandle := handle
+		if address := normalizedSearchHandleKey(handle.handle); address != "" {
+			if firstHandleRowID, seen := firstHandleRowIDByAddress[address]; seen {
+				participantHandle.rowID = firstHandleRowID
+			} else {
+				firstHandleRowIDByAddress[address] = handle.rowID
+			}
+		}
+		key, name := searchWhoParticipantKey(participantHandle, mappings)
 		if key == "" || name == "" {
 			continue
 		}
