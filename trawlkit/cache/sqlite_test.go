@@ -63,6 +63,74 @@ func TestSnapshotSQLiteHonorsContextDeadline(t *testing.T) {
 	}
 }
 
+func TestSnapshotOfADatabaseThatIsBeingWrittenIsWhole(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "source.sqlite")
+	db, err := sql.Open("sqlite3", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	// Every transaction moves one between the two halves, so their sum is
+	// constant in any state that was ever committed.
+	if _, err := db.Exec(`pragma journal_mode=WAL; pragma wal_autocheckpoint=20;
+create table halves(half integer primary key, amount integer not null, padding blob not null);
+with recursive numbers(n) as (select 1 union all select n+1 from numbers where n < 2000)
+insert into halves select n, 100, randomblob(20000) from numbers`); err != nil {
+		t.Fatal(err)
+	}
+	stopWriting := make(chan struct{})
+	writerStopped := make(chan error, 1)
+	go func() {
+		for n := 0; ; n++ {
+			select {
+			case <-stopWriting:
+				writerStopped <- nil
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			if _, err := db.Exec(`update halves set amount = amount + case when half <= 1000 then 1 else -1 end, padding = randomblob(20000) where half in (?, ?)`, n%1000+1, n%1000+1001); err != nil {
+				writerStopped <- err
+				return
+			}
+		}
+	}()
+
+	for range 5 {
+		snapshot, err := SnapshotSQLite(context.Background(), SQLiteSnapshotOptions{SourcePath: source, DestinationDir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		copied, err := sql.Open("sqlite3", snapshot.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var total int
+		err = copied.QueryRow(`select sum(amount) from halves`).Scan(&total)
+		_ = copied.Close()
+		if err != nil || total != 200_000 {
+			t.Fatalf("total = %d, err = %v, want 200000", total, err)
+		}
+	}
+	close(stopWriting)
+	if err := <-writerStopped; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCancelledSnapshotLeavesNothingBehind(t *testing.T) {
+	source := quiescentWALSource(t)
+	destination := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := SnapshotSQLite(ctx, SQLiteSnapshotOptions{SourcePath: source, DestinationDir: destination}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context canceled", err)
+	}
+	if left, err := os.ReadDir(destination); err != nil || len(left) != 0 {
+		t.Fatalf("left behind = %v, err = %v", left, err)
+	}
+}
+
 func quiescentWALSource(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "source.sqlite")

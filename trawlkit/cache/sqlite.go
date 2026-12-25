@@ -194,6 +194,9 @@ func (f sqliteFamilyFingerprint) Equal(other sqliteFamilyFingerprint) bool {
 }
 
 func copySQLiteFile(ctx context.Context, source, target string) error {
+	if err := cloneFile(source, target); err == nil {
+		return os.Chmod(target, 0o600)
+	}
 	in, err := os.Open(source) // #nosec G304 -- caller explicitly selects the local SQLite source.
 	if err != nil {
 		return fmt.Errorf("open sqlite snapshot source: %w", err)
