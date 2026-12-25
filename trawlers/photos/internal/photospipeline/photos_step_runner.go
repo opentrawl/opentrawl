@@ -19,6 +19,7 @@ import (
 	photo "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/photo"
 	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/photos/knownplaces"
 	photosstep "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/photos/step"
+	"github.com/opentrawl/opentrawl/trawlkit/render"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -124,6 +125,12 @@ func (photosPipeline *PhotosPipeline) RunPhotosUpdateChain(ctx context.Context, 
 		return nil
 	}
 	_, err := photosPipeline.RunPhotosStep(ctx, photosstep.PhotosStepName_PHOTOS_STEP_NAME_LOOK_UP_PLACES_NEAR_SPOT, runOptions)
+	// The photos are stored. When the Photon server does not answer, the log
+	// says so and the spots wait for the next update.
+	var photonDidNotAnswer render.CommandFailure
+	if errors.As(err, &photonDidNotAnswer) && ctx.Err() == nil {
+		return nil
+	}
 	return err
 }
 
