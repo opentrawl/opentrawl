@@ -49,14 +49,10 @@ struct OpenedPhotoPresentation: Equatable {
   let recognisedText: String?
   let visibleTextGroups: [OpenedPhotoVisibleTextGroup]
   let technicalDetails: [OpenedPhotoDetailField]
-  let footerText: String?
   let localCachedPictureFilePath: String?
   let pictureStatusFieldText: String?
 
   private static let failedFetchPrefix = "Fetching the picture failed:"
-  private static let remoteEndpointPlaceholder = "Available via remote photo endpoint."
-  private static let notFetchedYetText = "Not fetched yet."
-  private static let evictedFromCacheText = "Fetched; no longer in the picture cache."
   private static let placeNotRecordedText = "Place not recorded"
   private static let placeHierarchySeparator = " › "
 
@@ -79,21 +75,14 @@ struct OpenedPhotoPresentation: Equatable {
     recognisedText != nil || !visibleTextGroups.isEmpty
   }
 
-  init(
-    detailPresentation: TrawlerSpecificCommandDetailPresentation,
-    locale: Locale = .autoupdatingCurrent
-  ) {
+  init(detailPresentation: TrawlerSpecificCommandDetailPresentation) {
     let trimmedKind = detailPresentation.detailDisplayName.trimmingCharacters(
       in: .whitespacesAndNewlines
     )
     let resolvedKind = trimmedKind.isEmpty ? "Photo" : trimmedKind
     self.mediaKind = resolvedKind
 
-    let parsed = Self.parseFields(
-      detailPresentation.fieldsInDisplayOrder,
-      body: detailPresentation.body,
-      subtitle: detailPresentation.detailSubtitle
-    )
+    let parsed = Self.parseFields(detailPresentation.fieldsInDisplayOrder)
 
     self.summary = parsed.summary
     self.title = parsed.title
@@ -102,7 +91,6 @@ struct OpenedPhotoPresentation: Equatable {
     self.isFavourite = parsed.favourite?.caseInsensitiveCompare("Yes") == .orderedSame
     self.recognisedText = parsed.recognisedText
     self.visibleTextGroups = parsed.visibleTextGroups
-    self.footerText = detailPresentation.detailFooterText
     self.pictureStatusFieldText = parsed.pictureFieldText
     if let pictureText = parsed.pictureFieldText, pictureText.hasPrefix("/") {
       self.localCachedPictureFilePath = pictureText
@@ -110,9 +98,7 @@ struct OpenedPhotoPresentation: Equatable {
       self.localCachedPictureFilePath = nil
     }
 
-    let formattedDate = parsed.capturedRaw.map {
-      Self.formatCapturedDate($0, locale: locale)
-    }
+    let formattedDate = parsed.capturedRaw.map(Self.formatCapturedDate)
     self.headerDateText = formattedDate
 
     let concisePlace = Self.concisePlaceName(
@@ -131,47 +117,12 @@ struct OpenedPhotoPresentation: Equatable {
     )
   }
 
-  static func localCachedPictureFilePath(
-    from fields: [TrawlerSpecificCommandDetailPresentationField]
-  ) -> String? {
-    guard let text = pictureFieldText(from: fields), text.hasPrefix("/") else {
-      return nil
-    }
-    return text
-  }
-
-  static func pictureFieldText(
-    from fields: [TrawlerSpecificCommandDetailPresentationField]
-  ) -> String? {
-    for field in fields where field.fieldDisplayName == "Picture" {
-      if let text = Self.trimmedTextValue(of: field) {
-        return text
-      }
-    }
-    return nil
-  }
-
-  static func unavailableReason(
-    fromPictureFieldText rawText: String?,
-    isRemoteArchive: Bool = false
-  ) -> String? {
-    guard let trimmed = rawText?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty
-    else {
-      return nil
-    }
-    if trimmed.hasPrefix("/") || trimmed == remoteEndpointPlaceholder {
-      return nil
-    }
-    if isRemoteArchive, trimmed == notFetchedYetText || trimmed == evictedFromCacheText {
-      return nil
-    }
-    if trimmed.hasPrefix(failedFetchPrefix) {
-      let detail = trimmed.dropFirst(failedFetchPrefix.count).trimmingCharacters(
-        in: .whitespacesAndNewlines
-      )
-      return detail.isEmpty ? "Fetching the picture failed." : detail
-    }
-    return trimmed
+  static func unavailableReason(fromPictureFieldText text: String) -> String {
+    guard text.hasPrefix(failedFetchPrefix) else { return text }
+    let detail = text.dropFirst(failedFetchPrefix.count).trimmingCharacters(
+      in: .whitespacesAndNewlines
+    )
+    return detail.isEmpty ? "Fetching the picture failed." : detail
   }
 
   static func cleanFieldLabel(_ rawLabel: String) -> String {
@@ -187,10 +138,7 @@ struct OpenedPhotoPresentation: Equatable {
   /// Formats `trawlkit/render`'s opened-record timestamp (such as
   /// `"2016-11-09 14:46 +00:00 (2016-11-09 14:46 UTC)"` or `"2026-11-25 00:06 UTC"`)
   /// into a concise human date/time preserving the photo's local capture wall clock.
-  static func formatCapturedDate(
-    _ rawCapturedText: String,
-    locale: Locale = .autoupdatingCurrent
-  ) -> String {
+  static func formatCapturedDate(_ rawCapturedText: String) -> String {
     let trimmed = rawCapturedText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed.count >= 16 else { return trimmed }
 
@@ -227,7 +175,7 @@ struct OpenedPhotoPresentation: Equatable {
     }
 
     let dateStyle = Date.FormatStyle(
-      locale: locale,
+      locale: .autoupdatingCurrent,
       calendar: calendar,
       timeZone: gmtTimeZone
     )
@@ -303,9 +251,7 @@ struct OpenedPhotoPresentation: Equatable {
   }
 
   private static func parseFields(
-    _ fields: [TrawlerSpecificCommandDetailPresentationField],
-    body: TrawlerSpecificCommandDetailPresentationBody?,
-    subtitle: String?
+    _ fields: [TrawlerSpecificCommandDetailPresentationField]
   ) -> ParsedFields {
     var parsed = ParsedFields()
     var pendingVisibleTextIndex: Int?
@@ -404,19 +350,6 @@ struct OpenedPhotoPresentation: Equatable {
             value: text
           )
         )
-      }
-    }
-
-    if parsed.description == nil, case .text(let bodyText) = body {
-      let trimmedBody = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !trimmedBody.isEmpty {
-        parsed.description = trimmedBody
-      }
-    }
-    if parsed.summary == nil, let subtitle {
-      let trimmedSubtitle = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !trimmedSubtitle.isEmpty {
-        parsed.summary = trimmedSubtitle
       }
     }
 
@@ -570,24 +503,7 @@ struct OpenedPhotoPresentation: Equatable {
   private static func trimmedTextValue(
     of field: TrawlerSpecificCommandDetailPresentationField
   ) -> String? {
-    let raw: String
-    switch field.fieldValue {
-    case .text(let value):
-      raw = value
-    case .unsignedCount(let count):
-      raw = count.formatted()
-    case .archiveRecordAssociatedTime(let associatedTime):
-      switch associatedTime {
-      case .exactTime(let date):
-        raw = date.formatted(date: .abbreviated, time: .shortened)
-      case .calendarDate(let date):
-        raw = date.formatted(date: .abbreviated, time: .omitted)
-      }
-    case .globallyRoutableTrawlLink(let link):
-      raw = link.globallyRoutableTrawlLink
-    case .exactMonetaryAmount(let amount):
-      raw = amount.formattedDisplayString
-    }
+    guard case .text(let raw) = field.fieldValue else { return nil }
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? nil : trimmed
   }

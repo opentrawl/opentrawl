@@ -178,7 +178,7 @@ struct OpenedPhotoRecordView: View {
     if !isRemoteArchive {
       guard let localPath = localCachedPictureFilePath else {
         let reason =
-          OpenedPhotoPresentation.unavailableReason(fromPictureFieldText: pictureStatusFieldText)
+          pictureStatusFieldText.map(OpenedPhotoPresentation.unavailableReason)
           ?? "The photo is not available in the local picture cache."
         loadState = .unavailable(reason: reason)
         return
@@ -194,16 +194,6 @@ struct OpenedPhotoRecordView: View {
       } else {
         loadState = .unavailable(reason: "The cached photo file could not be opened.")
       }
-      return
-    }
-
-    if retryAttempt == 0,
-      let alreadyFailedReason = OpenedPhotoPresentation.unavailableReason(
-        fromPictureFieldText: pictureStatusFieldText,
-        isRemoteArchive: true
-      )
-    {
-      loadState = .unavailable(reason: alreadyFailedReason)
       return
     }
 
@@ -456,12 +446,7 @@ private struct OpenedPhotoInspectorContent: View {
           description: presentation.description,
           caption: presentation.caption
         )
-        if !presentation.keyFacts.isEmpty
-          || presentation.hasRecognisedTextSection
-          || !presentation.technicalDetails.isEmpty
-        {
-          Divider()
-        }
+        Divider()
       }
 
       if !presentation.keyFacts.isEmpty {
@@ -479,19 +464,10 @@ private struct OpenedPhotoInspectorContent: View {
         )
       }
 
-      if !presentation.technicalDetails.isEmpty {
-        if !presentation.keyFacts.isEmpty || presentation.hasRecognisedTextSection {
-          Divider()
-        }
-        OpenedPhotoTechnicalDetailsSection(details: presentation.technicalDetails)
+      if !presentation.keyFacts.isEmpty || presentation.hasRecognisedTextSection {
+        Divider()
       }
-
-      if let footerText = presentation.footerText {
-        Text(footerText)
-          .font(TrawlDesign.Typography.smallLabel)
-          .foregroundStyle(.secondary)
-          .textSelection(.enabled)
-      }
+      OpenedPhotoTechnicalDetailsSection(details: presentation.technicalDetails)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
