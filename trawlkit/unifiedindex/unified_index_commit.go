@@ -19,6 +19,10 @@ import (
 
 var indexWriteMutex sync.Mutex
 
+// maximumIndexedBodyRuneCount is well above the longest real email. Text past
+// it cannot be found, and nothing tells the reader so.
+const maximumIndexedBodyRuneCount = 1_000_000
+
 // OpenUnifiedIndexReadWrite opens <stateRoot>/index.db creating its schema if needed.
 func OpenUnifiedIndexReadWrite(ctx context.Context, stateRoot string) (*store.Store, error) {
 	indexPath := ResolveIndexDatabasePath(stateRoot)
@@ -591,7 +595,7 @@ func applySingleUpsert(
 	}
 	peopleText := formatParticipantDisplayNamesForIndex(upsert.GetParticipants())
 	title := ExpandEastAsianBigrams(CleanIndexedPlainText(upsert.GetTitle(), 500))
-	body := ExpandEastAsianBigrams(CleanIndexedPlainText(upsert.GetBodyText(), 6000))
+	body := ExpandEastAsianBigrams(CleanIndexedPlainText(upsert.GetBodyText(), maximumIndexedBodyRuneCount))
 	meta := TruncateRunes(strings.TrimSpace(strings.Join(nonEmptyStrings(
 		upsert.GetDisplayContextTitle(),
 		upsert.GetMetadataText(),

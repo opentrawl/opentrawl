@@ -12,7 +12,10 @@ import (
 )
 
 var (
-	htmlTagPattern        = regexp.MustCompile(`<[^>]+>`)
+	htmlTagPattern = regexp.MustCompile(`<[^>]+>`)
+	// A line drawn across an email, never the mask of a card number such as
+	// ****1234.
+	drawnLinePattern      = regexp.MustCompile(`(?:(?:^|\s)[*_=~─━-]{10,})+(?:\s|$)`)
 	urlPattern            = regexp.MustCompile(`https?://[^\s<>"')]+`)
 	emailDomainPattern    = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@([A-Za-z0-9.\-]+\.[A-Za-z]{2,})`)
 	currencyAmountPattern = regexp.MustCompile(`(?i)(?:€|\$|£|¥|EUR|USD|GBP|CNY|CHF|CAD|AUD)\s*([0-9]{1,6}(?:[.,][0-9]{3})*[.,][0-9]{2})\b|\b([0-9]{1,6}(?:[.,][0-9]{3})*[.,][0-9]{2})\s*(?:€|\$|£|EUR|USD|GBP)\b`)
@@ -32,8 +35,9 @@ var (
 	}
 )
 
-// CleanIndexedPlainText strips residual HTML tags, collapses whitespace, and
-// caps length by rune count so FTS5 and snippets stay clean and bounded.
+// CleanIndexedPlainText strips residual HTML tags, collapses whitespace and
+// drawn lines, and caps length by rune count so FTS5 and snippets stay clean
+// and bounded.
 func CleanIndexedPlainText(raw string, maxRunes int) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -42,6 +46,7 @@ func CleanIndexedPlainText(raw string, maxRunes int) string {
 	if strings.Contains(trimmed, "<") && strings.Contains(trimmed, ">") {
 		trimmed = htmlTagPattern.ReplaceAllString(trimmed, " ")
 	}
+	trimmed = drawnLinePattern.ReplaceAllString(trimmed, " ")
 	var b strings.Builder
 	b.Grow(min(len(trimmed), maxRunes*2))
 	lastSpace := true
