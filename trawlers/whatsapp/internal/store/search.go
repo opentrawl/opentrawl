@@ -240,7 +240,7 @@ func participantKeysFromMessageFilterWhoResolution(identity string, resolution W
 		}
 	}
 	if exactDisplayNameCandidate != nil {
-		return exactDisplayNameCandidate.ParticipantKeys
+		return []string{exactDisplayNameCandidate.ParticipantKey}
 	}
 	if len(resolution.Candidates) != 1 || resolution.OnlyCloseSpellingMatch() {
 		return []string{}

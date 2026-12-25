@@ -8,12 +8,11 @@ import (
 )
 
 type whoCandidateBuilder struct {
-	key             string
-	names           map[string]*whoNameEvidence
-	identifiers     map[string]string
-	participantKeys map[string]string
-	lastSeen        time.Time
-	messages        int
+	key         string
+	names       map[string]*whoNameEvidence
+	identifiers map[string]string
+	lastSeen    time.Time
+	messages    int
 }
 
 type whoNameEvidence struct {
@@ -23,10 +22,6 @@ type whoNameEvidence struct {
 }
 
 func (s *Store) whoCandidateRecords(ctx context.Context) ([]whoCandidateRecord, error) {
-	return s.readWhoCandidateRecords(ctx)
-}
-
-func (s *Store) readWhoCandidateRecords(ctx context.Context) ([]whoCandidateRecord, error) {
 	builders, err := s.readWhoCandidateAliases(ctx)
 	if err != nil {
 		return nil, err
@@ -40,19 +35,18 @@ func (s *Store) readWhoCandidateRecords(ctx context.Context) ([]whoCandidateReco
 			continue
 		}
 		identifiers := sortedValues(builder.identifiers)
-		participantKeys := sortedValues(builder.participantKeys)
 		names := builder.nameValues()
 		who := chooseWhoName(builder.names, identifiers)
-		if who == "" || len(participantKeys) == 0 {
+		if who == "" {
 			continue
 		}
 		records = append(records, whoCandidateRecord{
 			WhoCandidate: WhoCandidate{
-				Who:             who,
-				Identifiers:     identifiers,
-				LastSeen:        builder.lastSeen,
-				Messages:        builder.messages,
-				ParticipantKeys: participantKeys,
+				Who:            who,
+				Identifiers:    identifiers,
+				LastSeen:       builder.lastSeen,
+				Messages:       builder.messages,
+				ParticipantKey: builder.key,
 			},
 			aliases: uniqueStrings(names),
 		})
@@ -91,18 +85,15 @@ func (s *Store) readWhoCandidateAliases(ctx context.Context) (map[string]*whoCan
 	defer func() { _ = rows.Close() }()
 	builders := map[string]*whoCandidateBuilder{}
 	for rows.Next() {
-		var key, participantKey, displayName, identifier, nameKind string
-		if err := rows.Scan(&key, &participantKey, &displayName, &identifier, &nameKind); err != nil {
+		var key, displayName, identifier, nameKind string
+		if err := rows.Scan(&key, &displayName, &identifier, &nameKind); err != nil {
 			return nil, err
 		}
 		builder := whoBuilder(builders, key)
-		if value := normalizeWhoIdentity(participantKey); value != "" {
-			builder.participantKeys[strings.ToLower(value)] = value
-		}
 		if value := normalizeWhoIdentity(displayName); value != "" {
 			builder.addName(value, nameKind)
 		}
-		if value := normalizeWhoIdentifier(identifier); value != "" {
+		if value := normalizeWhoIdentity(identifier); value != "" {
 			builder.identifiers[strings.ToLower(value)] = value
 		}
 	}
@@ -141,10 +132,9 @@ func whoBuilder(builders map[string]*whoCandidateBuilder, key string) *whoCandid
 		return builder
 	}
 	builder := &whoCandidateBuilder{
-		key:             key,
-		names:           map[string]*whoNameEvidence{},
-		identifiers:     map[string]string{},
-		participantKeys: map[string]string{},
+		key:         key,
+		names:       map[string]*whoNameEvidence{},
+		identifiers: map[string]string{},
 	}
 	builders[key] = builder
 	return builder

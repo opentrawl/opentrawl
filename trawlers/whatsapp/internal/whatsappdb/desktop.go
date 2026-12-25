@@ -245,12 +245,15 @@ func readContacts(ctx context.Context, path string) ([]store.Contact, map[string
 		if c.JID == "" {
 			continue
 		}
+		if c.LID != "" {
+			// Messages and group members name the same person with the suffix.
+			c.LID = strings.TrimSuffix(c.LID, "@lid") + "@lid"
+		}
 		contacts = append(contacts, c)
 		name := bestName(c.FullName, c.BusinessName, c.Username, c.FirstName, c.Phone, c.JID)
 		names[c.JID] = name
 		if c.LID != "" {
 			names[c.LID] = name
-			names[c.LID+"@lid"] = name
 		}
 	}
 	sort.Slice(contacts, func(i, j int) bool { return contacts[i].JID < contacts[j].JID })

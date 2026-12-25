@@ -10,7 +10,7 @@ import (
 func (s *Store) resolveExactPersonFilterParticipantKeys(ctx context.Context, identifiers []*person.ExactPersonFilterIdentifier) ([]string, error) {
 	participantKeys := []string{}
 	for _, identifier := range identifiers {
-		identifierText := normalizeWhoIdentifier(identifier.GetExactPersonFilterIdentifier())
+		identifierText := normalizeWhoIdentity(identifier.GetExactPersonFilterIdentifier())
 		if identifierText == "" {
 			continue
 		}
@@ -20,8 +20,8 @@ func (s *Store) resolveExactPersonFilterParticipantKeys(ctx context.Context, ide
 		}
 		rows, err := s.db.QueryContext(ctx, `select 'jid:' || jid from contacts
 where jid = ? collate nocase or phone = ? collate nocase or username = ? collate nocase
-or '@' || username = ? collate nocase or lid = ? collate nocase or lid || '@lid' = ? collate nocase`,
-			identifierText, identifierText, identifierText, identifierText, identifierText, identifierText)
+or '@' || username = ? collate nocase or lid = ? collate nocase`,
+			identifierText, identifierText, identifierText, identifierText, identifierText)
 		if err != nil {
 			return nil, err
 		}

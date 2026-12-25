@@ -48,9 +48,10 @@ create table if not exists messages (
 );
 
 create index if not exists idx_messages_chat_ts on messages(chat_jid, ts);
-create index if not exists idx_messages_chat_msg on messages(chat_jid, msg_id);
+create index if not exists idx_messages_msg on messages(msg_id);
 create index if not exists idx_messages_ts on messages(ts);
 create index if not exists idx_messages_sender on messages(sender_jid);
+create index if not exists idx_contacts_lid on contacts(lid);
 
 create virtual table if not exists messages_fts using fts5(text, chat, sender, media);
 `

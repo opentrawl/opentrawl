@@ -143,11 +143,11 @@ type WhoResolution struct {
 }
 
 type WhoCandidate struct {
-	Who             string
-	Identifiers     []string
-	LastSeen        time.Time
-	Messages        int
-	ParticipantKeys []string
+	Who            string
+	Identifiers    []string
+	LastSeen       time.Time
+	Messages       int
+	ParticipantKey string
 }
 
 func Use(st *ckstore.Store) *Store {

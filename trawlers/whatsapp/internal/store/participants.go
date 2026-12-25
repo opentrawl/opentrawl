@@ -7,7 +7,7 @@ func whoCandidateAliasesQuery() string {
 	chatContact := contactJIDPredicate("c", "ch.jid")
 	groupContact := contactJIDPredicate("c", "gp.user_jid")
 	return `
-select participant_key as identity_key, participant_key, display_name, '' as identifier, name_kind
+select participant_key, display_name, '' as identifier, name_kind
 from (
 select '` + ownerWhoKey + `' as participant_key, 'me' as display_name, 'owner' as name_kind
 where exists (select 1 from messages where from_me = 1)
@@ -38,25 +38,10 @@ select 'jid:' || coalesce(c.jid, gp.user_jid), gp.contact_name, 'other'
 from group_participants gp
 left join contacts c on ` + groupContact + `
 where trim(gp.user_jid) <> '' and trim(gp.contact_name) <> ''
-union all
-select 'jid:' || c.jid, c.full_name, 'contact_full'
-from group_participants gp
-join contacts c on ` + groupContact + `
-where trim(c.jid) <> '' and trim(c.full_name) <> ''
-union all
-select 'jid:' || c.jid, c.business_name, 'other'
-from group_participants gp
-join contacts c on ` + groupContact + `
-where trim(c.jid) <> '' and trim(c.business_name) <> ''
-union all
-select 'jid:' || c.jid, trim(c.first_name || ' ' || c.last_name), 'other'
-from group_participants gp
-join contacts c on ` + groupContact + `
-where trim(c.jid) <> '' and trim(c.first_name || ' ' || c.last_name) <> ''
 )
 where trim(participant_key) <> '' and trim(display_name) <> ''
 union all
-select participant_key as identity_key, participant_key, '' as display_name, identifier, '' as name_kind
+select participant_key, '' as display_name, identifier, '' as name_kind
 from (
 select '` + ownerWhoKey + `' as participant_key, 'me' as identifier
 where exists (select 1 from messages where from_me = 1)
@@ -70,8 +55,6 @@ union all
 select 'jid:' || jid, case when substr(username, 1, 1) = '@' then username else '@' || username end from contacts where trim(jid) <> '' and trim(username) <> ''
 union all
 select 'jid:' || jid, lid from contacts where trim(jid) <> '' and trim(lid) <> ''
-union all
-select 'jid:' || jid, lid || '@lid' from contacts where trim(jid) <> '' and trim(lid) <> ''
 union all
 select case when trim(m.sender_jid) <> '' then 'jid:' || coalesce(c.jid, m.sender_jid) else 'sender:' || trim(m.sender_name) end, m.sender_jid
 from messages m
@@ -106,10 +89,6 @@ participant_jids(participant_key, jid) as (
   from selected_participant_keys where participant_key like 'jid:%'
   union
   select p.participant_key, c.lid
-  from selected_participant_keys p join contacts c on p.participant_key = 'jid:' || c.jid
-  where trim(c.lid) <> ''
-  union
-  select p.participant_key, c.lid || '@lid'
   from selected_participant_keys p join contacts c on p.participant_key = 'jid:' || c.jid
   where trim(c.lid) <> ''
 ), messages_involving_person(participant_key, source_pk, ts) as (
@@ -148,5 +127,5 @@ where ` + prefix + `from_me = 1`
 }
 
 func contactJIDPredicate(contactAlias, jidExpr string) string {
-	return contactAlias + ".jid = " + jidExpr + " or " + contactAlias + ".lid = " + jidExpr + " or " + contactAlias + ".lid || '@lid' = " + jidExpr
+	return contactAlias + ".jid = " + jidExpr + " or " + contactAlias + ".lid = " + jidExpr
 }

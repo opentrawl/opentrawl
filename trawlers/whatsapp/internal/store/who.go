@@ -43,7 +43,7 @@ func resolveWhoFromCandidateRecords(records []whoCandidateRecord, identity strin
 	}
 	for _, match := range matches {
 		candidate := match.Item.WhoCandidate
-		resolution.ParticipantKeys = append(resolution.ParticipantKeys, candidate.ParticipantKeys...)
+		resolution.ParticipantKeys = append(resolution.ParticipantKeys, candidate.ParticipantKey)
 		resolution.Candidates = append(resolution.Candidates, candidate)
 	}
 	return resolution
@@ -51,12 +51,12 @@ func resolveWhoFromCandidateRecords(records []whoCandidateRecord, identity strin
 
 func ownerWhoResolution(records []whoCandidateRecord) WhoResolution {
 	for _, record := range records {
-		if !record.hasParticipantKey(ownerWhoKey) {
+		if record.ParticipantKey != ownerWhoKey {
 			continue
 		}
 		candidate := record.WhoCandidate
 		return WhoResolution{
-			ParticipantKeys: append([]string(nil), candidate.ParticipantKeys...),
+			ParticipantKeys: []string{candidate.ParticipantKey},
 			Candidates:      []WhoCandidate{candidate},
 			matchRank:       whomatch.RankExact,
 		}
@@ -67,15 +67,6 @@ func ownerWhoResolution(records []whoCandidateRecord) WhoResolution {
 type whoCandidateRecord struct {
 	WhoCandidate
 	aliases []string
-}
-
-func (r whoCandidateRecord) hasParticipantKey(value string) bool {
-	for _, key := range r.ParticipantKeys {
-		if key == value {
-			return true
-		}
-	}
-	return false
 }
 
 func (r whoCandidateRecord) matchCandidate() whomatch.Candidate {

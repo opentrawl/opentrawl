@@ -169,19 +169,11 @@ func looksLikeIdentifierPhone(value string) bool {
 }
 
 func sortedWhoNameValues(names map[string]*whoNameEvidence) []string {
-	out := make([]string, 0, len(names))
-	for _, name := range names {
-		out = append(out, name.value)
+	values := make(map[string]string, len(names))
+	for key, name := range names {
+		values[key] = name.value
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		left := strings.ToLower(out[i])
-		right := strings.ToLower(out[j])
-		if left != right {
-			return left < right
-		}
-		return out[i] < out[j]
-	})
-	return out
+	return sortedValues(values)
 }
 
 func sortedValues(values map[string]string) []string {
@@ -189,7 +181,7 @@ func sortedValues(values map[string]string) []string {
 	for _, value := range values {
 		out = append(out, value)
 	}
-	sort.SliceStable(out, func(i, j int) bool {
+	sort.Slice(out, func(i, j int) bool {
 		left := strings.ToLower(out[i])
 		right := strings.ToLower(out[j])
 		if left != right {
@@ -229,15 +221,4 @@ func normalizeWhoIdentity(value string) string {
 		return character
 	}, value)
 	return strings.Join(strings.Fields(value), " ")
-}
-
-func normalizeWhoIdentifier(value string) string {
-	value = normalizeWhoIdentity(value)
-	for {
-		lower := strings.ToLower(value)
-		if !strings.HasSuffix(lower, "@lid@lid") {
-			return value
-		}
-		value = value[:len(value)-len("@lid")]
-	}
 }

@@ -26,9 +26,9 @@ func exportPeopleWithMessageActivity(
 ) []*person.TrawlerPersonIdentity {
 	identities := make([]*person.TrawlerPersonIdentity, 0, len(peopleWithMessageActivity))
 	for _, personWithMessageActivity := range peopleWithMessageActivity {
-		trawlerOwnedPersonIdentifier := stableWhatsAppPersonIdentifier(personWithMessageActivity.ParticipantKeys)
+		trawlerOwnedPersonIdentifier := personWithMessageActivity.ParticipantKey
 		personDisplayName := humanParticipantLabel(outputField(personWithMessageActivity.Who))
-		if trawlerOwnedPersonIdentifier == "" || personDisplayName == "" || personDisplayName == "me" {
+		if !strings.HasPrefix(trawlerOwnedPersonIdentifier, "jid:") || personDisplayName == "" || personDisplayName == "me" {
 			continue
 		}
 		personIdentity := &person.TrawlerPersonIdentity{
@@ -70,16 +70,6 @@ func exportPeopleWithMessageActivity(
 		identities = append(identities, personIdentity)
 	}
 	return identities
-}
-
-func stableWhatsAppPersonIdentifier(participantKeys []string) string {
-	for _, participantKey := range participantKeys {
-		participantKey = strings.TrimSpace(participantKey)
-		if strings.HasPrefix(participantKey, "jid:") {
-			return participantKey
-		}
-	}
-	return ""
 }
 
 func whatsappPhoneNumberFromPersonIdentifier(personIdentifierWithinWhatsAppArchive string) string {

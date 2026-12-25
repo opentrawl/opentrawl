@@ -73,9 +73,7 @@ func canonicalWhatsAppMessageDisplayNamesFromWhoCandidateRecords(records []whoCa
 		if name == "" {
 			continue
 		}
-		for _, key := range record.ParticipantKeys {
-			names.canonicalSenderNamesByIdentityKey.addParticipantKey(key, name)
-		}
+		names.canonicalSenderNamesByIdentityKey.addParticipantKey(record.ParticipantKey, name)
 		for _, identifier := range record.Identifiers {
 			names.canonicalSenderNamesByIdentityKey.addIdentifier(identifier, name)
 			names.addNumericMentionHumanName(identifier, name)
@@ -197,7 +195,7 @@ func appendWhatsAppDisplayTextRun(runs []ckstore.FTS5TextRun, text string, match
 }
 
 func canonicalWhatsAppNumericIdentifier(value string) string {
-	value = strings.TrimPrefix(normalizeWhoIdentifier(value), "@")
+	value = strings.TrimPrefix(normalizeWhoIdentity(value), "@")
 	if separatorIndex := strings.IndexByte(value, '@'); separatorIndex >= 0 {
 		value = value[:separatorIndex]
 	}
@@ -214,7 +212,7 @@ func canonicalWhatsAppNumericIdentifier(value string) string {
 
 func canonicalSenderLookupKeys(message Message) []string {
 	var keys []string
-	if senderJID := normalizeWhoIdentifier(message.SenderJID); senderJID != "" {
+	if senderJID := normalizeWhoIdentity(message.SenderJID); senderJID != "" {
 		keys = append(keys, canonicalSenderIdentifierKey(senderJID))
 		keys = append(keys, canonicalSenderParticipantKey("jid:"+senderJID))
 	}
@@ -233,7 +231,7 @@ func canonicalSenderParticipantKey(value string) string {
 }
 
 func canonicalSenderIdentifierKey(value string) string {
-	value = normalizeWhoIdentifier(value)
+	value = normalizeWhoIdentity(value)
 	if value == "" {
 		return ""
 	}
