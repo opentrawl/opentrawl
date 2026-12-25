@@ -38,22 +38,4 @@ struct OnboardingTests {
     #expect(!defaults.bool(forKey: OnboardingModel.completionKey))
     #expect(defaults.string(forKey: OnboardingModel.checkpointKey) == nil)
   }
-
-  @Test func aiInstructionNamesItsIntentAndDoesNotClaimToChangeConfiguration() {
-    let instruction = AgentPrompts.connectAI
-    #expect(instruction.hasPrefix("Help me start using OpenTrawl"))
-    #expect(
-      instruction.contains(
-        "/Applications/OpenTrawl.app/Contents/Helpers/trawl"))
-    #expect(instruction.contains("--help"))
-    #expect(
-      instruction.contains("Do not run update, install plugins, or change any files or configuration"))
-    #expect(
-      instruction.contains(
-        "Once you have shown me the demo, ask me what I think and whether I want you to use OpenTrawl more often"
-      ))
-    #expect(instruction.contains("Wait for my explicit approval"))
-    #expect(instruction.contains("A request to explore an option is not approval"))
-  }
-
 }

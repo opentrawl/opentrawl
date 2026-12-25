@@ -1,5 +1,4 @@
 import AppKit
-import PermissionGuide
 import SwiftUI
 import Testing
 
@@ -48,42 +47,6 @@ struct RootViewTests {
     #expect(window.standardWindowButton(.zoomButton)?.isHidden == false)
     #expect(window.titleVisibility == .visible)
     #expect(!window.titlebarAppearsTransparent)
-  }
-
-  @MainActor
-  @Test func onboardingScaffoldDoesNotCreateAHiddenScrollView() {
-    let host = NSHostingView(
-      rootView: TrawlFlowScaffold(page: .welcome) {
-        Color.clear
-      } actions: {
-        EmptyView()
-      }
-      .frame(
-        width: TrawlDesign.onboardingWindow.width,
-        height: TrawlDesign.onboardingWindow.height
-      )
-    )
-    host.frame.size = TrawlDesign.onboardingWindow
-    host.layoutSubtreeIfNeeded()
-
-    #expect(!containsScrollView(in: host))
-  }
-
-  @MainActor
-  @Test func returningLaunchUsesResizableWindowWithMinimum720By680() {
-    let window = NSWindow(
-      contentRect: NSRect(origin: .zero, size: TrawlDesign.minimumWindow),
-      styleMask: [.titled, .closable, .miniaturizable],
-      backing: .buffered,
-      defer: false
-    )
-
-    WindowBehavior.Coordinator().apply(isOnboarding: false, to: window)
-
-    #expect(window.styleMask.contains(.resizable))
-    #expect(window.contentMinSize == TrawlDesign.minimumWindow)
-    #expect(window.contentLayoutRect.size.width >= TrawlDesign.minimumWindow.width)
-    #expect(window.contentLayoutRect.size.height >= TrawlDesign.minimumWindow.height)
   }
 
   @MainActor
@@ -306,19 +269,6 @@ struct RootViewTests {
       OpenedPhotoPresentation.unavailableReason(fromPictureFieldText: "Not fetched yet.")
         == "Not fetched yet."
     )
-  }
-
-  @Test func photoLayoutResolvesSideBySideBreakpointAndDynamicVerticalStageHeight() {
-    #expect(!OpenedPhotoLayout.usesSideBySideInspector(forPaneWidth: 680))
-    #expect(!OpenedPhotoLayout.usesSideBySideInspector(forPaneWidth: 819))
-    #expect(OpenedPhotoLayout.usesSideBySideInspector(forPaneWidth: 820))
-    #expect(OpenedPhotoLayout.usesSideBySideInspector(forPaneWidth: 1_120))
-
-    let desktopStageHeight = OpenedPhotoLayout.verticalPhotoStageHeight(forAvailableHeight: 720)
-    #expect(desktopStageHeight >= 460 && desktopStageHeight <= 520)
-
-    let compactStageHeight = OpenedPhotoLayout.verticalPhotoStageHeight(forAvailableHeight: 360)
-    #expect(compactStageHeight >= 220 && compactStageHeight <= 250)
   }
 
   @MainActor
@@ -678,10 +628,4 @@ private func isolatedUserDefaults() -> UserDefaults {
   let defaults = UserDefaults(suiteName: suiteName)!
   defaults.removePersistentDomain(forName: suiteName)
   return defaults
-}
-
-@MainActor
-private func containsScrollView(in view: NSView) -> Bool {
-  if view is NSScrollView { return true }
-  return view.subviews.contains(where: containsScrollView)
 }

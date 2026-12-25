@@ -66,7 +66,6 @@ let package = Package(
         .testTarget(
             name: "TrawlTests",
             dependencies: [
-                "PermissionGuide",
                 .product(name: "Sparkle", package: "Sparkle"),
                 "TrawlClient",
                 "TrawlCore",
