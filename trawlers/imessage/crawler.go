@@ -69,19 +69,16 @@ func (c *Crawler) ExportArchiveIndexChanges(
 	sinceOpaqueCursor string,
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	st := archive.Use(req.OpenedTrawlerArchiveStore)
 	conversations, err := st.Chats(ctx, archive.ChatListOptions{})
 	if err != nil {
-		return archiveErr(fmt.Errorf("read conversations for index: %w", err))
+		return fmt.Errorf("read conversations for index: %w", err)
 	}
 	conversationDisplayNameByChatRowID := make(map[int64]string, len(conversations))
 	for _, conversation := range conversations {
 		chatRowID, err := strconv.ParseInt(conversation.ChatID, 10, 64)
 		if err != nil {
-			return archiveErr(fmt.Errorf("read conversation id %q for index: %w", conversation.ChatID, err))
+			return fmt.Errorf("read conversation id %q for index: %w", conversation.ChatID, err)
 		}
 		conversationDisplayNameByChatRowID[chatRowID] = messageRecordConversationDisplayName(conversation)
 	}
@@ -108,11 +105,7 @@ func (c *Crawler) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	if req.OpenedTrawlerArchiveStore == nil {
 		return response, nil
 	}
-	archiveStore, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return response, nil
-	}
-	archiveStatus, err := archiveStore.Status(ctx)
+	archiveStatus, err := archive.Use(req.OpenedTrawlerArchiveStore).Status(ctx)
 	if err != nil {
 		return response, nil
 	}
@@ -120,8 +113,8 @@ func (c *Crawler) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 		{ArchiveContentKindName: "messages", ArchiveContentKindDisplayName: "messages", ArchiveContentCount: uint64(archiveStatus.Messages)},
 		{ArchiveContentKindName: "conversations", ArchiveContentKindDisplayName: "conversations", ArchiveContentCount: uint64(archiveStatus.Chats)},
 	}
-	if completedAt := parseArchiveTime(archiveStatus.LastUpdateAt); !completedAt.IsZero() {
-		trawlerArchiveStatus.LastSuccessfullyCompletedArchiveUpdateTime = timestamppb.New(completedAt)
+	if !archiveStatus.LastUpdateAt.IsZero() {
+		trawlerArchiveStatus.LastSuccessfullyCompletedArchiveUpdateTime = timestamppb.New(archiveStatus.LastUpdateAt)
 	}
 	if archiveStatus.LatestMessageDate > 0 {
 		trawlerArchiveStatus.NewestArchivedRecordTime = timestamppb.New(archive.AppleDateTime(archiveStatus.LatestMessageDate))
@@ -132,10 +125,7 @@ func (c *Crawler) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 }
 
 func (c *Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, query trawlkit.Query) (*search.TrawlerSearchResponse, error) {
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	st := archive.Use(req.OpenedTrawlerArchiveStore)
 	options := archive.SearchOptions{
 		Limit:     query.Limit,
 		After:     appleDateOrZero(query.After),
@@ -155,12 +145,6 @@ func (c *Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 			return &search.TrawlerSearchResponse{}, nil
 		}
 		options.Who = &candidate
-	} else if unresolvedPersonFilterText := query.PersonFilter.UnresolvedPersonFilterText(); unresolvedPersonFilterText != "" {
-		candidate, err := resolveArchiveWho(ctx, st, unresolvedPersonFilterText)
-		if err != nil {
-			return nil, err
-		}
-		options.Who = &candidate
 	}
 	page, err := st.SearchPage(ctx, query.Text, options)
 	if err != nil {
@@ -168,11 +152,7 @@ func (c *Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	}
 	searchMatches := make([]*search.TrawlerSearchMatch, 0, len(page.Items))
 	for _, item := range page.Items {
-		searchMatch, err := searchMatch(item)
-		if err != nil {
-			return nil, err
-		}
-		searchMatches = append(searchMatches, searchMatch)
+		searchMatches = append(searchMatches, searchMatch(item))
 	}
 	return &search.TrawlerSearchResponse{
 		TrawlerSearchMatchesInDisplayOrder: searchMatches,
@@ -182,43 +162,25 @@ func (c *Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 }
 
 func (c *Crawler) Who(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, personQuery string) (*person.TrawlerPersonMatchResponse, error) {
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
-	resolution, err := st.ResolveWho(ctx, personQuery)
+	st := archive.Use(req.OpenedTrawlerArchiveStore)
+	candidates, err := st.ResolveWho(ctx, personQuery)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*person.TrawlerPersonMatchCandidate, 0, len(resolution.Candidates))
-	for _, candidate := range resolution.Candidates {
+	out := make([]*person.TrawlerPersonMatchCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
 		out = append(out, whoCandidate(candidate))
 	}
 	return &person.TrawlerPersonMatchResponse{PersonMatchCandidates: out}, nil
 }
 
 func (c *Crawler) PeopleSnapshot(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*person.TrawlerPeopleSnapshot, error) {
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	st := archive.Use(req.OpenedTrawlerArchiveStore)
 	contacts, err := st.ExportContacts(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return &person.TrawlerPeopleSnapshot{TrawlerPersonIdentities: contacts}, nil
-}
-
-func resolveArchiveWho(ctx context.Context, st *archive.Store, who string) (archive.WhoCandidate, error) {
-	resolution, err := st.ResolveWho(ctx, who)
-	if err != nil {
-		return archive.WhoCandidate{}, err
-	}
-	candidate, ok := resolution.FilterCandidate()
-	if !ok {
-		return archive.WhoCandidate{}, fmt.Errorf("resolved who %q was not unique", who)
-	}
-	return candidate, nil
 }
 
 func whoCandidate(candidate archive.WhoCandidate) *person.TrawlerPersonMatchCandidate {
@@ -230,8 +192,8 @@ func whoCandidate(candidate archive.WhoCandidate) *person.TrawlerPersonMatchCand
 			PersonDisplayNamesObservedByTrawlerArchive:           []string{candidate.Who},
 		}},
 	}
-	if latestMatchingArchiveRecordTime := parseArchiveTime(candidate.LastSeen); !latestMatchingArchiveRecordTime.IsZero() {
-		personMatchCandidate.LatestMatchingArchiveRecordTime = timestamppb.New(latestMatchingArchiveRecordTime)
+	if !candidate.LastSeen.IsZero() {
+		personMatchCandidate.LatestMatchingArchiveRecordTime = timestamppb.New(candidate.LastSeen)
 	}
 	if candidate.Messages > 0 {
 		personMatchCandidate.MessageCountInvolvingPerson = uint64(candidate.Messages)
@@ -239,17 +201,13 @@ func whoCandidate(candidate archive.WhoCandidate) *person.TrawlerPersonMatchCand
 	return personMatchCandidate
 }
 
-func searchMatch(item archive.SearchResult) (*search.TrawlerSearchMatch, error) {
-	messageTime := parseArchiveTime(item.Time)
-	if messageTime.IsZero() && strings.TrimSpace(item.Time) != "" {
-		return nil, fmt.Errorf("parse message time %q", item.Time)
-	}
+func searchMatch(item archive.SearchResult) *search.TrawlerSearchMatch {
 	searchMatchPresentation := &search.SearchMatchPresentation{
 		MatchingRecordKindDisplayName: "message",
 	}
-	if !messageTime.IsZero() {
+	if !item.Time.IsZero() {
 		searchMatchPresentation.MatchingRecordAssociatedTime = &presentation.ArchiveRecordAssociatedTimeForDisplay{
-			ArchiveRecordAssociatedTime: &presentation.ArchiveRecordAssociatedTimeForDisplay_ExactTime{ExactTime: timestamppb.New(messageTime)},
+			ArchiveRecordAssociatedTime: &presentation.ArchiveRecordAssociatedTimeForDisplay_ExactTime{ExactTime: timestamppb.New(item.Time)},
 		}
 	}
 	if senderDisplayName := messageSearchSenderDisplayIdentity(item.FromMe, item.SenderLabel); senderDisplayName != "" {
@@ -283,25 +241,12 @@ func searchMatch(item archive.SearchResult) (*search.TrawlerSearchMatch, error) 
 	if conversationName := messageSearchConversationName(item); conversationName != "" {
 		searchMatchPresentation.DigitalContainerNamesNearestToBroadest = []string{conversationName}
 	}
-	for _, searchMatch := range item.Matches {
-		matchingMessageText := trawlkit.NewSearchMatchTextFieldFromFTS5TextRuns(
-			"Message",
-			searchMatch.Runs,
-		)
-		if matchingMessageText != nil {
-			searchMatchPresentation.SearchMatchTextFieldsInDisplayOrder = append(
-				searchMatchPresentation.SearchMatchTextFieldsInDisplayOrder,
-				matchingMessageText,
-			)
-		}
+	matchingMessageText := trawlkit.NewSearchMatchTextFieldFromFTS5TextRuns("Message", item.MatchingTextRuns)
+	if matchingMessageText == nil {
+		matchingMessageText = trawlkit.NewSearchMatchTextFieldWithoutSearchQueryMatch("Message", outputField(searchSnippet(item)))
 	}
-	if len(searchMatchPresentation.SearchMatchTextFieldsInDisplayOrder) == 0 {
-		if matchingMessageText := trawlkit.NewSearchMatchTextFieldWithoutSearchQueryMatch(
-			"Message",
-			outputField(searchSnippet(item)),
-		); matchingMessageText != nil {
-			searchMatchPresentation.SearchMatchTextFieldsInDisplayOrder = []*search.SearchMatchTextField{matchingMessageText}
-		}
+	if matchingMessageText != nil {
+		searchMatchPresentation.SearchMatchTextFieldsInDisplayOrder = []*search.SearchMatchTextField{matchingMessageText}
 	}
 	return &search.TrawlerSearchMatch{
 		CanonicalRecordReference: trawlkit.NewCanonicalArchiveRecordReference(
@@ -309,7 +254,7 @@ func searchMatch(item archive.SearchResult) (*search.TrawlerSearchMatch, error) 
 		),
 		RecordAnchor:            trawlkit.NewRecordAnchorIdentifier(trawlkit.MatchAnchorID),
 		SearchMatchPresentation: searchMatchPresentation,
-	}, nil
+	}
 }
 
 func messageSearchSenderDisplayIdentity(messageIsFromMe bool, senderLabel string) string {
@@ -359,10 +304,7 @@ func appleDateOrZero(t time.Time) int64 {
 }
 
 func (c *Crawler) CountPersonMessages(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, request *person.ExactPersonMessageCountRequest) (*person.ExactPersonMessageCountResponse, error) {
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, err
-	}
+	st := archive.Use(req.OpenedTrawlerArchiveStore)
 	messageCount, err := st.CountPersonMessages(ctx, request.GetExactPersonFilterIdentifiers())
 	if err != nil {
 		return nil, err

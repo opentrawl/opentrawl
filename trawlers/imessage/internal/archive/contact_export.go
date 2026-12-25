@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/messages"
+	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/addressbook"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -41,7 +41,7 @@ func (s *Store) ExportContacts(ctx context.Context) ([]*person.TrawlerPersonIden
 			identifier = strings.TrimSpace(identifier)
 			switch {
 			case identifier == "":
-			case messages.LooksPhoneLike(identifier):
+			case addressbook.LooksPhoneLike(identifier):
 				personIdentity.PersonPhoneNumbers = append(personIdentity.PersonPhoneNumbers, identifier)
 			case strings.Contains(identifier, "@"):
 				personIdentity.PersonEmailAddresses = append(
@@ -59,9 +59,9 @@ func (s *Store) ExportContacts(ctx context.Context) ([]*person.TrawlerPersonIden
 					PersonAccountIdentifiersWithinService: trawlkit.NewPersonAccountIdentifiersWithinService(iMessagePersonAccountIdentifiers),
 				}}
 		}
-		if personWithMessageActivity.lastSeenRaw > 0 {
+		if !personWithMessageActivity.LastSeen.IsZero() {
 			personIdentity.LatestArchiveRecordTimeInvolvingPersonInTrawlerArchive =
-				timestamppb.New(AppleDateTime(personWithMessageActivity.lastSeenRaw).UTC())
+				timestamppb.New(personWithMessageActivity.LastSeen)
 		}
 		personIdentities = append(personIdentities, personIdentity)
 	}
@@ -79,7 +79,7 @@ func humanIMessagePersonDisplayName(personDisplayName string, personIdentifiers 
 		}
 	}
 	nameIsAddress := strings.Contains(personDisplayName, "@") && !strings.Contains(personDisplayName, " ")
-	if messages.LooksPhoneLike(personDisplayName) || nameIsAddress {
+	if addressbook.LooksPhoneLike(personDisplayName) || nameIsAddress {
 		return ""
 	}
 	return personDisplayName

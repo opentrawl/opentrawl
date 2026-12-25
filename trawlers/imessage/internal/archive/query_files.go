@@ -49,9 +49,6 @@ var messagesInvolvingWhoCandidatesSQL string
 //go:embed queries/status/latest_message_date.sql
 var latestMessageDateSQL string
 
-//go:embed queries/status/earliest_message_date.sql
-var earliestMessageDateSQL string
-
 //go:embed queries/status/message_available_through_conversation_commands.sql
 var messageAvailableThroughConversationCommandsSQL string
 

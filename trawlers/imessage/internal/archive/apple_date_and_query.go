@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -43,15 +42,11 @@ func boolInt(value bool) int {
 	return 0
 }
 
-func fileSize(path string) int64 {
-	info, err := os.Stat(path)
-	if err != nil {
-		return 0
-	}
-	return info.Size()
-}
-
+// AppleDateTime returns the zero time for a message without a date.
 func AppleDateTime(value int64) time.Time {
+	if value <= 0 {
+		return time.Time{}
+	}
 	epoch := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
 	return epoch.Add(time.Duration(value)).Local()
 }
@@ -59,11 +54,4 @@ func AppleDateTime(value int64) time.Time {
 func AppleDateFromTime(value time.Time) int64 {
 	epoch := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
 	return int64(value.UTC().Sub(epoch))
-}
-
-func FormatAppleDateTime(value int64) string {
-	if value <= 0 {
-		return ""
-	}
-	return AppleDateTime(value).Format(time.RFC3339)
 }

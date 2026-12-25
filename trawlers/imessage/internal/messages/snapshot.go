@@ -8,15 +8,11 @@ import (
 )
 
 type Snapshot struct {
-	SourcePath string
-	Path       string
-	root       string
+	Path string
+	root string
 }
 
 func SnapshotPath(ctx context.Context, path string) (Snapshot, error) {
-	if path == "" {
-		path = DefaultChatDBPath()
-	}
 	root, err := os.MkdirTemp("", "imessage-snapshot-*")
 	if err != nil {
 		return Snapshot{}, err
@@ -26,7 +22,7 @@ func SnapshotPath(ctx context.Context, path string) (Snapshot, error) {
 		_ = os.RemoveAll(root)
 		return Snapshot{}, err
 	}
-	return Snapshot{SourcePath: path, Path: result.Path, root: root}, nil
+	return Snapshot{Path: result.Path, root: root}, nil
 }
 
 func (s Snapshot) Close() error {

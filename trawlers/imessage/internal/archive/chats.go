@@ -77,7 +77,7 @@ func scanChatSummaries(rows *sql.Rows) ([]ChatSummary, error) {
 		var c ChatSummary
 		var chatID int64
 		var unread sql.NullInt64
-		if err := rows.Scan(&chatID, &c.GUID, &c.Title, &c.Kind, &c.ChatIdentifier, &c.RoomName, &c.Service, &c.ParticipantCount, &c.MessageCount, &c.LatestMessageDate, &unread); err != nil {
+		if err := rows.Scan(&chatID, &c.Title, &c.Kind, &c.ParticipantCount, &c.LatestMessageDate, &unread); err != nil {
 			return nil, err
 		}
 		c.ChatID = strconv.FormatInt(chatID, 10)

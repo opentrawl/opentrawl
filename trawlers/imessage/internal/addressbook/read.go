@@ -41,10 +41,6 @@ func Extract(ctx context.Context, paths []string) ([]ContactName, error) {
 	return sortedNames(byHandle), nil
 }
 
-func ExtractDefault(ctx context.Context) ([]ContactName, error) {
-	return Extract(ctx, DefaultStorePaths())
-}
-
 func NewLookup(names []ContactName) Lookup {
 	out := make(Lookup, len(names))
 	for _, name := range names {
@@ -163,9 +159,6 @@ func extractStore(ctx context.Context, path string, sourceIndex int) ([]ContactN
 		return nil, err
 	}
 	defer func() { _ = st.Close() }()
-	if err := requireSchema(ctx, st.DB()); err != nil {
-		return nil, err
-	}
 	names, err := phoneNames(ctx, st.DB(), sourceIndex)
 	if err != nil {
 		return nil, err
@@ -176,55 +169,6 @@ func extractStore(ctx context.Context, path string, sourceIndex int) ([]ContactN
 	}
 	names = append(names, emailNames...)
 	return names, nil
-}
-
-func requireSchema(ctx context.Context, db *sql.DB) error {
-	required := map[string][]string{
-		"ZABCDRECORD":       {"Z_PK", "ZFIRSTNAME", "ZLASTNAME", "ZORGANIZATION"},
-		"ZABCDPHONENUMBER":  {"ZFULLNUMBER", "ZCOUNTRYCODE", "ZAREACODE", "ZLOCALNUMBER", "ZOWNER"},
-		"ZABCDEMAILADDRESS": {"ZADDRESS", "ZOWNER"},
-	}
-	for table, columns := range required {
-		if err := requireColumns(ctx, db, table, columns); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func requireColumns(ctx context.Context, db *sql.DB, table string, columns []string) error {
-	var name string
-	if err := db.QueryRowContext(ctx, tableExistsSQL, table).Scan(&name); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("contacts database is missing table %s", table)
-		}
-		return err
-	}
-	rows, err := db.QueryContext(ctx, `pragma table_info(`+table+`)`)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	found := map[string]struct{}{}
-	for rows.Next() {
-		var cid int
-		var columnName, columnType string
-		var notNull, pk int
-		var defaultValue any
-		if err := rows.Scan(&cid, &columnName, &columnType, &notNull, &defaultValue, &pk); err != nil {
-			return err
-		}
-		found[columnName] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, column := range columns {
-		if _, ok := found[column]; !ok {
-			return fmt.Errorf("contacts table %s is missing column %s", table, column)
-		}
-	}
-	return nil
 }
 
 func phoneNames(ctx context.Context, db *sql.DB, sourceIndex int) ([]ContactName, error) {

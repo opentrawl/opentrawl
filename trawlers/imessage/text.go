@@ -3,9 +3,9 @@ package imessage
 import (
 	"net/mail"
 	"strings"
-	"time"
 	"unicode"
 
+	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/addressbook"
 	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/archive"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
 )
@@ -159,7 +159,7 @@ func isHandleLikeTitle(title string) bool {
 	if _, isEmailAddress := humanParticipantEmailContactPoint(title); isEmailAddress {
 		return true
 	}
-	return strings.HasPrefix(strings.ToLower(title), "tel:") || looksPhoneLikeTitle(title)
+	return strings.HasPrefix(strings.ToLower(title), "tel:") || addressbook.LooksPhoneLike(title)
 }
 
 func humanParticipantPhoneContactPoint(value string) (string, bool) {
@@ -167,7 +167,7 @@ func humanParticipantPhoneContactPoint(value string) (string, bool) {
 	if strings.HasPrefix(strings.ToLower(phoneNumber), "tel:") {
 		phoneNumber = strings.TrimSpace(phoneNumber[len("tel:"):])
 	}
-	if !looksPhoneLikeTitle(phoneNumber) {
+	if !addressbook.LooksPhoneLike(phoneNumber) {
 		return "", false
 	}
 	digitCount := 0
@@ -194,21 +194,6 @@ func humanParticipantEmailContactPoint(value string) (string, bool) {
 	return emailAddress, true
 }
 
-func looksPhoneLikeTitle(value string) bool {
-	hasDigit := false
-	for _, r := range strings.TrimSpace(value) {
-		switch {
-		case r >= '0' && r <= '9':
-			hasDigit = true
-		case r == '+', r == ' ', r == '\t', r == '(', r == ')', r == '-', r == '.':
-			continue
-		default:
-			return false
-		}
-	}
-	return hasDigit
-}
-
 func conversationParticipantDisplayIdentityPreview(conversation archive.ChatSummary) string {
 	conversationParticipantDisplayNames := conversationParticipantDisplayIdentities(conversation)
 	if len(conversationParticipantDisplayNames) == 0 {
@@ -222,12 +207,4 @@ func conversationParticipantDisplayIdentityPreview(conversation archive.ChatSumm
 		conversationParticipantDisplayNames,
 		knownConversationParticipantCount,
 	)
-}
-
-func parseArchiveTime(value string) time.Time {
-	t, err := time.Parse(time.RFC3339, strings.TrimSpace(value))
-	if err != nil {
-		return time.Time{}
-	}
-	return t
 }

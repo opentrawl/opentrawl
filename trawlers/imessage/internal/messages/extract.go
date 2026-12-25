@@ -3,21 +3,16 @@ package messages
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"os"
-	"time"
+
+	"github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
 type ArchiveData struct {
-	SourcePath       string
-	SourceBytes      int64
-	SourceModifiedAt time.Time
-	ExtractedAt      time.Time
-	Handles          []MessagesHandle
-	Chats            []Chat
-	Participants     []Participant
-	ChatMessages     []ChatMessage
-	Messages         []Message
+	Handles      []MessagesHandle
+	Chats        []Chat
+	Participants []Participant
+	ChatMessages []ChatMessage
+	Messages     []Message
 }
 
 type MessagesHandle struct {
@@ -74,24 +69,12 @@ func ExtractArchive(ctx context.Context, path string) (ArchiveData, error) {
 		return ArchiveData{}, err
 	}
 	defer func() { _ = snap.Close() }()
-	st, err := openSnapshot(ctx, snap.Path)
+	st, err := store.OpenReadOnly(ctx, snap.Path)
 	if err != nil {
 		return ArchiveData{}, err
 	}
 	defer func() { _ = st.Close() }()
-	if err := requireArchiveTables(ctx, st.DB()); err != nil {
-		return ArchiveData{}, err
-	}
-	info, err := os.Stat(snap.SourcePath)
-	if err != nil {
-		return ArchiveData{}, err
-	}
-	data := ArchiveData{
-		SourcePath:       snap.SourcePath,
-		SourceBytes:      info.Size(),
-		SourceModifiedAt: info.ModTime().UTC(),
-		ExtractedAt:      time.Now().UTC(),
-	}
+	var data ArchiveData
 	if data.Handles, err = extractHandles(ctx, st.DB()); err != nil {
 		return ArchiveData{}, err
 	}
@@ -108,20 +91,6 @@ func ExtractArchive(ctx context.Context, path string) (ArchiveData, error) {
 		return ArchiveData{}, err
 	}
 	return data, nil
-}
-
-func requireArchiveTables(ctx context.Context, db *sql.DB) error {
-	for _, table := range []string{"chat_message_join", "message_attachment_join"} {
-		var name string
-		err := db.QueryRowContext(ctx, tableExistsSQL, table).Scan(&name)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return errors.New("messages database is missing table " + table)
-			}
-			return err
-		}
-	}
-	return nil
 }
 
 func extractHandles(ctx context.Context, db *sql.DB) ([]MessagesHandle, error) {
@@ -195,11 +164,7 @@ func extractChatMessages(ctx context.Context, db *sql.DB) ([]ChatMessage, error)
 }
 
 func extractMessages(ctx context.Context, db *sql.DB) ([]Message, error) {
-	query, err := extractMessagesQuery(ctx, db)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.QueryContext(ctx, query)
+	rows, err := db.QueryContext(ctx, extractMessagesSQL)
 	if err != nil {
 		return nil, err
 	}

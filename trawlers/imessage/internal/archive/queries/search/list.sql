@@ -1,7 +1,6 @@
 {{WITH}}
 select
   m.source_rowid,
-  m.guid,
   coalesce(cm.chat_rowid, 0),
   coalesce(nullif(trim(c.display_name), ''), nullif(trim(c.room_name), ''), nullif(trim(c.chat_identifier), ''), c.guid, ''),
   case
@@ -10,16 +9,13 @@ select
     else 'direct'
   end,
   coalesce(pc.participants, 0),
-  m.handle_rowid,
   coalesce(h.handle, ''),
   coalesce(h.display_name, ''),
   m.date,
-  coalesce(m.service, ''),
   m.is_from_me,
   m.has_attachments,
   coalesce(m.text, ''),
   coalesce(c.display_name, ''),
-  coalesce(pc.participants, 0),
   {{MATCHED_TEXT}}
 from messages m
 {{FTS_JOIN}}

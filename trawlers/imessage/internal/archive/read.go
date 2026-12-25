@@ -18,34 +18,18 @@ var (
 )
 
 func (s *Store) Status(ctx context.Context) (Status, error) {
-	status := Status{
-		ArchivePath:  s.path,
-		ArchiveBytes: fileSize(s.path),
-	}
-	marker, err := s.updateMarkers(ctx)
+	db := s.store.DB()
+	var status Status
+	lastUpdate, updated, err := state.New(db).Get(ctx, updateSource, updateEntityType, stateLastUpdateAt)
 	if err != nil {
 		return Status{}, err
 	}
-	status.LastUpdateAt = marker[stateLastUpdateAt]
-	status.SourcePath = marker[stateSourcePath]
-	status.SourceModifiedAt = marker[stateSourceModifiedAt]
-	if sourceBytes := marker[stateSourceBytes]; sourceBytes != "" {
-		status.SourceBytes, _ = strconv.ParseInt(sourceBytes, 10, 64)
-	}
-	db := s.store.DB()
-	if status.Handles, err = countTable(ctx, db, "handles"); err != nil {
-		return Status{}, err
-	}
-	if status.NamedContacts, err = countTable(ctx, db, "contact_mappings"); err != nil {
-		return Status{}, err
+	if updated {
+		if status.LastUpdateAt, err = time.Parse(time.RFC3339, lastUpdate.Value); err != nil {
+			return Status{}, err
+		}
 	}
 	if status.Chats, err = countTable(ctx, db, "chats"); err != nil {
-		return Status{}, err
-	}
-	if status.Participants, err = countTable(ctx, db, "chat_participants"); err != nil {
-		return Status{}, err
-	}
-	if status.ChatMessages, err = countTable(ctx, db, "chat_messages"); err != nil {
 		return Status{}, err
 	}
 	if status.Messages, err = countTable(ctx, db, "messages"); err != nil {
@@ -58,8 +42,9 @@ func (s *Store) Status(ctx context.Context) (Status, error) {
 			return Status{}, err
 		}
 	}
-	_ = db.QueryRowContext(ctx, earliestMessageDateSQL).Scan(&status.EarliestMessageDate)
-	_ = db.QueryRowContext(ctx, latestMessageDateSQL).Scan(&status.LatestMessageDate)
+	if err := db.QueryRowContext(ctx, latestMessageDateSQL).Scan(&status.LatestMessageDate); err != nil {
+		return Status{}, err
+	}
 	return status, nil
 }
 
@@ -209,30 +194,23 @@ func (s *Store) searchResults(ctx context.Context, query string, options SearchO
 	defer func() { _ = rows.Close() }()
 	out := []SearchResult{}
 	for rows.Next() {
-		var messageID, chatIDValue, handleID int64
-		var participantCount int64
+		var messageID, chatIDValue int64
 		var fromMe, hasAttachments int
 		var senderHandle, senderDisplayName, chatDisplayName string
 		var result SearchResult
 		var rawDate int64
-		if err := rows.Scan(&messageID, &result.GUID, &chatIDValue, &result.ChatTitle, &result.ChatKind, &result.ChatParticipantCount, &handleID, &senderHandle, &senderDisplayName, &rawDate, &result.Service, &fromMe, &hasAttachments, &result.Text, &chatDisplayName, &participantCount, &result.Snippet); err != nil {
+		if err := rows.Scan(&messageID, &chatIDValue, &result.ChatTitle, &result.ChatKind, &result.ChatParticipantCount, &senderHandle, &senderDisplayName, &rawDate, &fromMe, &hasAttachments, &result.Text, &chatDisplayName, &result.Snippet); err != nil {
 			return nil, err
 		}
 		result.MessageID = strconv.FormatInt(messageID, 10)
 		if chatIDValue != 0 {
 			result.ChatID = strconv.FormatInt(chatIDValue, 10)
 		}
-		if handleID != 0 {
-			result.HandleID = strconv.FormatInt(handleID, 10)
-		}
-		result.SenderHandle = senderHandle
-		result.Time = FormatAppleDateTime(rawDate)
+		result.Time = AppleDateTime(rawDate)
 		result.FromMe = fromMe != 0
 		result.HasAttachments = hasAttachments != 0
-		result.SenderLabel = senderLabel(result.FromMe, senderDisplayName, senderHandle, chatDisplayName, participantCount)
-		if matchingTextRuns := ckstore.ParseFTS5MarkedText(result.Snippet); len(matchingTextRuns) > 0 {
-			result.Matches = []SearchMatch{{Field: "message", Runs: matchingTextRuns}}
-		}
+		result.SenderLabel = senderLabel(result.FromMe, senderDisplayName, senderHandle, chatDisplayName, result.ChatParticipantCount)
+		result.MatchingTextRuns = ckstore.ParseFTS5MarkedText(result.Snippet)
 		result.Snippet = ckstore.FTS5Snippet(result.Text, query)
 		out = append(out, result)
 	}
@@ -319,26 +297,21 @@ func scanMessageRows(rows *sql.Rows) ([]messageScanRow, error) {
 	out := []messageScanRow{}
 	for rows.Next() {
 		var row messageScanRow
-		var messageID, chatID, handleID int64
+		var messageID, chatID int64
 		var participantCount int64
 		var fromMe, hasAttachments int
-		var senderDisplayName, chatDisplayName string
-		var rawDate int64
-		if err := rows.Scan(&messageID, &row.GUID, &chatID, &handleID, &row.SenderHandle, &senderDisplayName, &rawDate, &row.Service, &fromMe, &row.Text, &hasAttachments, &chatDisplayName, &participantCount); err != nil {
+		var senderHandle, senderDisplayName, chatDisplayName string
+		if err := rows.Scan(&messageID, &chatID, &senderHandle, &senderDisplayName, &row.rawDate, &fromMe, &row.Text, &hasAttachments, &chatDisplayName, &participantCount); err != nil {
 			return nil, err
 		}
 		row.MessageID = strconv.FormatInt(messageID, 10)
 		if chatID != 0 {
 			row.ChatID = strconv.FormatInt(chatID, 10)
 		}
-		if handleID != 0 {
-			row.HandleID = strconv.FormatInt(handleID, 10)
-		}
-		row.rawDate = rawDate
-		row.Time = FormatAppleDateTime(row.rawDate)
+		row.Time = AppleDateTime(row.rawDate)
 		row.FromMe = fromMe != 0
 		row.HasAttachments = hasAttachments != 0
-		row.SenderLabel = senderLabel(row.FromMe, senderDisplayName, row.SenderHandle, chatDisplayName, participantCount)
+		row.SenderLabel = senderLabel(row.FromMe, senderDisplayName, senderHandle, chatDisplayName, participantCount)
 		out = append(out, row)
 	}
 	return out, rows.Err()
@@ -360,20 +333,4 @@ func senderLabel(fromMe bool, displayName, handle, chatDisplayName string, parti
 		return handle
 	}
 	return "them"
-}
-
-// updateMarkers reads the scalar update markers from the one trawlkit state.Store.
-func (s *Store) updateMarkers(ctx context.Context) (map[string]string, error) {
-	updateState := state.New(s.store.DB())
-	out := map[string]string{}
-	for _, id := range []string{stateLastUpdateAt, stateSourcePath, stateSourceBytes, stateSourceModifiedAt} {
-		rec, ok, err := updateState.Get(ctx, updateSource, updateEntityType, id)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			out[id] = rec.Value
-		}
-	}
-	return out, nil
 }

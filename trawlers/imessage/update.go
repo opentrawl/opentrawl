@@ -2,13 +2,11 @@ package imessage
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/archive"
-	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/messages"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	update "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 )
@@ -16,17 +14,10 @@ import (
 func (c *Crawler) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*update.TrawlerArchiveUpdateReport, error) {
 	req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: "messages", Message: "update started"})
 	stopProgressEveryThirtySeconds := reportProgressEveryThirtySeconds(req)
-	result, err := archive.UpdateInto(ctx, req.OpenedTrawlerArchiveStore, archive.UpdateOptions{
-		ArchivePath:           req.TrawlerArchivePaths.TrawlerArchivePath,
-		SourcePath:            messages.DefaultChatDBPath(),
-		UseDefaultAddressBook: true,
-	})
+	result, err := archive.UpdateInto(ctx, req.OpenedTrawlerArchiveStore)
 	stopProgressEveryThirtySeconds()
 	if err != nil {
-		if errors.Is(err, archive.ErrArchiveUpdate) {
-			return nil, archiveErr(err)
-		}
-		return nil, sourceErr(err)
+		return nil, err
 	}
 	logUpdateTimings(req, result)
 	req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: "messages", Done: int64(result.Messages), Total: int64(result.Messages), Message: "update complete"})
@@ -58,9 +49,6 @@ func reportProgressEveryThirtySeconds(req *trawlkit.TrawlerCommandExecutionReque
 }
 
 func logUpdateTimings(req *trawlkit.TrawlerCommandExecutionRequest, result archive.UpdateResult) {
-	if req == nil || req.TrawlerCommandLog == nil {
-		return
-	}
 	_ = req.TrawlerCommandLog.Info("update_done", strings.Join([]string{
 		"messages=" + strconv.Itoa(result.Messages),
 		"chats=" + strconv.Itoa(result.Chats),
@@ -68,23 +56,12 @@ func logUpdateTimings(req *trawlkit.TrawlerCommandExecutionRequest, result archi
 		"elapsed_ms=" + elapsedMS(result.TotalElapsed),
 	}, " "))
 	_ = req.TrawlerCommandLog.Debug("update_phase", strings.Join([]string{
-		"source=" + logQuote("messages"),
+		"source=messages",
 		"extract_ms=" + elapsedMS(result.ExtractElapsed),
 		"contacts_ms=" + elapsedMS(result.ContactsElapsed),
 		"map_ms=" + elapsedMS(result.MapElapsed),
 		"write_ms=" + elapsedMS(result.WriteElapsed),
 	}, " "))
-}
-
-func logQuote(value string) string {
-	value = strings.Join(strings.Fields(value), " ")
-	if value == "" {
-		return strconv.Quote("")
-	}
-	if strings.ContainsAny(value, " \t\r\n\"") {
-		return strconv.Quote(value)
-	}
-	return value
 }
 
 func elapsedMS(value time.Duration) string {

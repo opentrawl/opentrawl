@@ -3,11 +3,8 @@ package archive
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"sort"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/addressbook"
@@ -16,125 +13,54 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
-// Update-state lives in the one trawlkit state.Store. Scalar update
-// markers are keyed under the "update" entity type; derived-state bookkeeping
-// under "derived".
 const (
-	updateSource          = "imessage"
-	updateEntityType      = "update"
-	stateLastUpdateAt     = "last_update_at"
-	stateSourcePath       = "source_path"
-	stateSourceBytes      = "source_bytes"
-	stateSourceModifiedAt = "source_modified_at"
+	updateSource      = "imessage"
+	updateEntityType  = "update"
+	stateLastUpdateAt = "last_update_at"
 )
 
 type Store struct {
 	store *store.Store
-	path  string
 }
 
-type UpdateOptions struct {
-	ArchivePath           string
-	SourcePath            string
-	AddressBookPaths      []string
-	UseDefaultAddressBook bool
+func Use(st *store.Store) *Store {
+	return &Store{store: st}
 }
 
-// ErrArchiveUpdate marks failures after source extraction and contact reads,
-// when update is opening or writing the archive.
-var ErrArchiveUpdate = errors.New("archive update failed")
-
-type archiveUpdateError struct {
-	err error
-}
-
-func (e archiveUpdateError) Error() string {
-	return e.err.Error()
-}
-
-func (e archiveUpdateError) Unwrap() error {
-	return e.err
-}
-
-func (e archiveUpdateError) Is(target error) bool {
-	return target == ErrArchiveUpdate
-}
-
-func archiveUpdateErr(err error) error {
-	if err == nil {
-		return nil
-	}
-	return archiveUpdateError{err: err}
-}
-
-func Use(ctx context.Context, st *store.Store, path string) (*Store, error) {
-	if st == nil {
-		return nil, errors.New("archive store is not open")
-	}
-	if strings.TrimSpace(path) == "" {
-		path = st.Path()
-	}
-	if _, err := st.DB().ExecContext(ctx, schema+state.Schema); err != nil {
-		return nil, fmt.Errorf("apply current iMessage archive schema: %w", err)
-	}
-	return &Store{store: st, path: path}, nil
-}
-
-func UseExisting(ctx context.Context, st *store.Store, path string) (*Store, error) {
-	if st == nil {
-		return nil, errors.New("archive store is not open")
-	}
-	if strings.TrimSpace(path) == "" {
-		path = st.Path()
-	}
-	return &Store{store: st, path: path}, nil
-}
-
-func UpdateInto(ctx context.Context, opened *store.Store, options UpdateOptions) (UpdateResult, error) {
+// UpdateInto replaces the archive with what Messages and Contacts hold now.
+func UpdateInto(ctx context.Context, opened *store.Store) (UpdateResult, error) {
 	totalStarted := time.Now()
-	extractStarted := time.Now()
-	data, err := messages.ExtractArchive(ctx, options.SourcePath)
-	extractElapsed := time.Since(extractStarted)
+	data, err := messages.ExtractArchive(ctx, messages.DefaultChatDBPath())
 	if err != nil {
 		return UpdateResult{}, err
 	}
+	extractElapsed := time.Since(totalStarted)
 	contactsStarted := time.Now()
-	contactNames, err := updateContactNames(ctx, options)
-	contactsElapsed := time.Since(contactsStarted)
+	contactNames, err := addressbook.Extract(ctx, addressbook.DefaultStorePaths())
 	if err != nil {
 		return UpdateResult{}, err
 	}
+	contactsElapsed := time.Since(contactsStarted)
 	mapStarted := time.Now()
 	contactMappings := applyContactNames(&data, contactNames)
 	ownerHandles := applyOwnerHandles(&data, contactNames, contactMappings)
 	mapElapsed := time.Since(mapStarted)
-	st, err := Use(ctx, opened, options.ArchivePath)
-	if err != nil {
-		return UpdateResult{}, archiveUpdateErr(err)
+	if _, err := opened.DB().ExecContext(ctx, schema+state.Schema); err != nil {
+		return UpdateResult{}, fmt.Errorf("apply current iMessage archive schema: %w", err)
 	}
-	now := time.Now().UTC()
 	writeStarted := time.Now()
-	if err := st.ReplaceAll(ctx, data, contactMappings, ownerHandles, now); err != nil {
-		return UpdateResult{}, archiveUpdateErr(err)
+	if err := Use(opened).ReplaceAll(ctx, data, contactMappings, ownerHandles, writeStarted.UTC()); err != nil {
+		return UpdateResult{}, err
 	}
-	writeElapsed := time.Since(writeStarted)
 	return UpdateResult{
-		ArchivePath:      st.path,
-		SourcePath:       data.SourcePath,
-		SourceBytes:      data.SourceBytes,
-		SourceModifiedAt: data.SourceModifiedAt.Format(time.RFC3339),
-		UpdatedAt:        now.Format(time.RFC3339),
-		Handles:          len(data.Handles),
-		NamedContacts:    len(contactMappings),
-		Chats:            len(data.Chats),
-		Participants:     len(data.Participants),
-		ChatMessages:     len(data.ChatMessages),
-		Messages:         len(data.Messages),
-		ExtractElapsed:   extractElapsed,
-		ContactsElapsed:  contactsElapsed,
-		MapElapsed:       mapElapsed,
-		WriteElapsed:     writeElapsed,
-		TotalElapsed:     time.Since(totalStarted),
+		Chats:           len(data.Chats),
+		Participants:    len(data.Participants),
+		Messages:        len(data.Messages),
+		ExtractElapsed:  extractElapsed,
+		ContactsElapsed: contactsElapsed,
+		MapElapsed:      mapElapsed,
+		WriteElapsed:    time.Since(writeStarted),
+		TotalElapsed:    time.Since(totalStarted),
 	}, nil
 }
 
@@ -202,18 +128,8 @@ func (s *Store) ReplaceAll(ctx context.Context, data messages.ArchiveData, conta
 				return err
 			}
 		}
-		return replaceUpdateState(ctx, tx, data, updatedAt)
+		return state.New(tx).Set(ctx, updateSource, updateEntityType, stateLastUpdateAt, updatedAt.UTC().Format(time.RFC3339))
 	})
-}
-
-func updateContactNames(ctx context.Context, options UpdateOptions) ([]addressbook.ContactName, error) {
-	if options.AddressBookPaths != nil {
-		return addressbook.Extract(ctx, options.AddressBookPaths)
-	}
-	if options.UseDefaultAddressBook {
-		return addressbook.ExtractDefault(ctx)
-	}
-	return nil, nil
 }
 
 func applyContactNames(data *messages.ArchiveData, names []addressbook.ContactName) []ContactMapping {
@@ -250,20 +166,4 @@ func applyContactNames(data *messages.ArchiveData, names []addressbook.ContactNa
 		return out[i].NormalizedHandle < out[j].NormalizedHandle
 	})
 	return out
-}
-
-func replaceUpdateState(ctx context.Context, tx *sql.Tx, data messages.ArchiveData, updatedAt time.Time) error {
-	updateState := state.New(tx)
-	entries := []struct{ id, value string }{
-		{stateLastUpdateAt, updatedAt.UTC().Format(time.RFC3339)},
-		{stateSourcePath, data.SourcePath},
-		{stateSourceBytes, strconv.FormatInt(data.SourceBytes, 10)},
-		{stateSourceModifiedAt, data.SourceModifiedAt.UTC().Format(time.RFC3339)},
-	}
-	for _, entry := range entries {
-		if err := updateState.Set(ctx, updateSource, updateEntityType, entry.id, entry.value); err != nil {
-			return err
-		}
-	}
-	return nil
 }

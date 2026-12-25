@@ -29,45 +29,21 @@ type searchWhoMapping struct {
 	displayName string
 }
 
-func (s *Store) ResolveWho(ctx context.Context, query string) (WhoResolution, error) {
+func (s *Store) ResolveWho(ctx context.Context, query string) ([]WhoCandidate, error) {
 	query = whomatch.Normalize(query)
 	if query == "" {
-		return WhoResolution{Query: query, Candidates: []WhoCandidate{}}, nil
+		return nil, nil
 	}
 	candidates, err := s.whoCandidates(ctx)
 	if err != nil {
-		return WhoResolution{}, err
+		return nil, err
 	}
 	matched := matchWhoCandidates(query, candidates)
 	if err := s.populateWhoStats(ctx, matched); err != nil {
-		return WhoResolution{}, err
+		return nil, err
 	}
 	sortWhoCandidates(matched)
-	totalMatches := len(matched)
-	if totalMatches > whoCandidateLimit {
-		matched = matched[:whoCandidateLimit]
-	}
-	if matched == nil {
-		matched = []WhoCandidate{}
-	}
-	return WhoResolution{
-		Query:        query,
-		Candidates:   matched,
-		Returned:     len(matched),
-		TotalMatches: totalMatches,
-		Truncated:    totalMatches > len(matched),
-	}, nil
-}
-
-func (resolution WhoResolution) FilterCandidate() (WhoCandidate, bool) {
-	if resolution.TotalMatches != 1 || len(resolution.Candidates) != 1 {
-		return WhoCandidate{}, false
-	}
-	candidate := resolution.Candidates[0]
-	if candidate.matchRank == whomatch.RankCloseSpelling {
-		return WhoCandidate{}, false
-	}
-	return candidate, true
+	return matched[:min(len(matched), whoCandidateLimit)], nil
 }
 
 func (s *Store) ResolveExactPersonFilterIdentifiers(
@@ -144,13 +120,6 @@ func matchWhoCandidates(query string, candidates []WhoCandidate) []WhoCandidate 
 		out = append(out, candidate)
 	}
 	return out
-}
-
-func (candidate WhoCandidate) MatchRank(query string) (whomatch.Rank, bool) {
-	return whomatch.Candidate{
-		Who:         candidate.Who,
-		Identifiers: candidate.Identifiers,
-	}.MatchRank(query)
 }
 
 func (s *Store) whoCandidates(ctx context.Context) ([]WhoCandidate, error) {
@@ -298,19 +267,9 @@ func (s *Store) populateWhoStats(ctx context.Context, candidates []WhoCandidate)
 			continue
 		}
 		candidates[index].Messages = messages
-		candidates[index].lastSeenRaw = lastSeen
-		candidates[index].LastSeen = FormatAppleDateTime(lastSeen)
+		candidates[index].LastSeen = AppleDateTime(lastSeen)
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for index := range candidates {
-		if candidates[index].Messages == 0 {
-			candidates[index].LastSeen = ""
-			candidates[index].lastSeenRaw = 0
-		}
-	}
-	return nil
+	return rows.Err()
 }
 
 func candidateSearchWho(candidate *WhoCandidate) searchWhoMatch {
@@ -414,8 +373,8 @@ func sortWhoCandidates(candidates []WhoCandidate) {
 		if left.matchRank != right.matchRank {
 			return left.matchRank.BetterThan(right.matchRank)
 		}
-		if left.lastSeenRaw != right.lastSeenRaw {
-			return left.lastSeenRaw > right.lastSeenRaw
+		if !left.LastSeen.Equal(right.LastSeen) {
+			return left.LastSeen.After(right.LastSeen)
 		}
 		if left.Messages != right.Messages {
 			return left.Messages > right.Messages

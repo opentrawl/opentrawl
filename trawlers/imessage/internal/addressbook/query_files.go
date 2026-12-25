@@ -15,9 +15,6 @@ var emailAddressesSQL string
 //go:embed queries/phone_numbers.sql
 var phoneNumbersSQL string
 
-//go:embed queries/table_exists.sql
-var tableExistsSQL string
-
 var meCardColumns = []string{"ZISME", "ZISMYCARD", "ZISMECARD", "ZME"}
 
 func contactHandleQuery(ctx context.Context, db *sql.DB, query string) (string, error) {

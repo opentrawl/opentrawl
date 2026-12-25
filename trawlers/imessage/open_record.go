@@ -2,6 +2,7 @@ package imessage
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/archive"
@@ -10,15 +11,22 @@ import (
 	message "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/message"
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
 	presentationcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/presentation"
+	"github.com/opentrawl/opentrawl/trawlkit/render"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+const conversationContextMessagesOnEachSide = 10
 
 func (c *Crawler) OpenCanonicalRecord(
 	ctx context.Context,
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	canonicalRecordReference *trawlkit.CanonicalArchiveRecordReference,
 ) (*open.OpenRecord, error) {
-	value, err := c.loadOpenMessage(ctx, req, canonicalRecordReference)
+	messageID := strings.TrimPrefix(trawlkit.CanonicalArchiveRecordReferenceText(canonicalRecordReference), archive.MessageRefPrefix)
+	value, err := archive.Use(req.OpenedTrawlerArchiveStore).OpenMessage(ctx, messageID, conversationContextMessagesOnEachSide)
+	if errors.Is(err, archive.ErrMessageNotFound) {
+		return nil, render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounMessage)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -83,9 +91,9 @@ func projectMessageRecord(archiveMessage archive.MessageRow, chat archive.ChatSu
 			MessageMediaContentKind: message.MessageMediaContentKind_MESSAGE_MEDIA_CONTENT_KIND_ATTACHMENT,
 		}
 	}
-	if messageTime := parseArchiveTime(archiveMessage.Time); !messageTime.IsZero() {
+	if !archiveMessage.Time.IsZero() {
 		messageRecord.MessageTime = &presentationcontract.ArchiveRecordAssociatedTimeForDisplay{
-			ArchiveRecordAssociatedTime: &presentationcontract.ArchiveRecordAssociatedTimeForDisplay_ExactTime{ExactTime: timestamppb.New(messageTime)},
+			ArchiveRecordAssociatedTime: &presentationcontract.ArchiveRecordAssociatedTimeForDisplay_ExactTime{ExactTime: timestamppb.New(archiveMessage.Time)},
 		}
 	}
 	return messageRecord

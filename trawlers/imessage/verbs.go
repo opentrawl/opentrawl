@@ -3,12 +3,11 @@ package imessage
 import (
 	"context"
 	"errors"
-	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/archive"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	"github.com/opentrawl/opentrawl/trawlkit/output"
 	conversation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/conversation"
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	message "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/message"
@@ -43,10 +42,7 @@ func (c *Crawler) Conversations(ctx context.Context, req *trawlkit.TrawlerComman
 	} else if limit > 0 {
 		limit++
 	}
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	st := archive.Use(req.OpenedTrawlerArchiveStore)
 	summaries, err := st.Chats(ctx, archive.ChatListOptions{Limit: limit, UnreadOnly: q.Unread})
 	if err != nil {
 		return nil, err
@@ -130,27 +126,18 @@ func (c *Crawler) ListMessages(
 		archive.ChatRefPrefix,
 	)
 	if errors.Is(err, trawlkit.ErrLocalConversationShortReferenceDoesNotIdentifyConversation) {
-		return nil, usageErr(render.LinkIsNotForArchiveRecordKind(render.ArchiveRecordKindNounConversation))
+		return nil, output.UsageError{Err: render.LinkIsNotForArchiveRecordKind(render.ArchiveRecordKindNounConversation)}
 	}
 	if errors.Is(err, trawlkit.ErrUnknownShortRef) {
-		return nil, commandErr(1, "not_found", render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounConversation))
+		return nil, render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounConversation)
 	}
 	if errors.Is(err, trawlkit.ErrAmbiguousShortRef) {
-		return nil, usageErr(render.SeveralArchiveRecordsHaveLink(render.ArchiveRecordKindNounConversation))
+		return nil, output.UsageError{Err: render.SeveralArchiveRecordsHaveLink(render.ArchiveRecordKindNounConversation)}
 	}
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(query.OptionalLocalConversationShortReferenceForRestrictingMessagesToOneConversation) != "" {
-		resolvedConversationID, parseErr := strconv.ParseInt(providerNativeConversationIdentifier, 10, 64)
-		if parseErr != nil || resolvedConversationID <= 0 {
-			return nil, usageErr(render.LinkIsNotValid())
-		}
-	}
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	st := archive.Use(req.OpenedTrawlerArchiveStore)
 	messages, err := st.MessagesInTimeRange(ctx, providerNativeConversationIdentifier, query.After, query.Before, query.MaximumReturnedMessageCount, false)
 	if err != nil {
 		return nil, err
@@ -164,7 +151,7 @@ func (c *Crawler) ListMessages(
 	if providerNativeConversationIdentifier != "" {
 		chat, err := st.Chat(ctx, providerNativeConversationIdentifier)
 		if errors.Is(err, archive.ErrChatNotFound) {
-			return nil, commandErr(1, "not_found", render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounConversation))
+			return nil, render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounConversation)
 		}
 		if err != nil {
 			return nil, err
