@@ -329,6 +329,8 @@ func buildBeeperMessageWhereClause(filter BeeperMessageQueryFilter) (string, []a
 	return strings.Join(parts, " and "), args, useFTS, nil
 }
 
+// buildBeeperPersonFilterClause matches what a person wrote and everything in
+// their one-to-one conversations, but not what others wrote in a group.
 func buildBeeperPersonFilterClause(personFilter trawlkit.SearchPersonFilter) (string, []any) {
 	var exactIDs []string
 	if resolved := personFilter.ResolvedPersonFilter(); resolved != nil {
@@ -344,7 +346,7 @@ func buildBeeperPersonFilterClause(personFilter trawlkit.SearchPersonFilter) (st
 	for _, id := range uniqueLowerStrings(exactIDs) {
 		clauses = append(clauses, `(
 			lower(m.sender_id) = lower(?) or
-			exists (
+			c.chat_type = 'single' and exists (
 				select 1 from beeper_chat_participants p
 				where p.chat_id = m.chat_id
 				  and (lower(p.user_id) = lower(?) or lower(p.username) = lower(?) or lower(p.phone_number) = lower(?) or lower(p.email) = lower(?))

@@ -60,6 +60,9 @@ func (s *BeeperArchiveStore) PeopleSnapshotCandidates(ctx context.Context) ([]Be
 	return allPeople, nil
 }
 
+// loadAllObservedPeople counts for each person what they wrote and what was
+// written to them in one-to-one conversations. For a group member who wrote
+// nothing that is zero.
 func (s *BeeperArchiveStore) loadAllObservedPeople(ctx context.Context) ([]BeeperWhoCandidate, error) {
 	byUser := make(map[string]*rawBeeperPersonAggregate)
 
@@ -71,8 +74,8 @@ select
 	p.phone_number,
 	p.email,
 	coalesce(c.network, ''),
-	coalesce((select count(*) from beeper_messages m where m.chat_id = p.chat_id), 0),
-	coalesce((select max(m.timestamp_unix) from beeper_messages m where m.chat_id = p.chat_id), c.last_activity_unix)
+	(select count(*) from beeper_messages m where c.chat_type = 'single' and m.chat_id = p.chat_id and lower(m.sender_id) <> lower(p.user_id)),
+	coalesce((select max(m.timestamp_unix) from beeper_messages m where c.chat_type = 'single' and m.chat_id = p.chat_id), 0)
 from beeper_chat_participants p
 left join beeper_chats c on c.chat_id = p.chat_id
 where p.is_self = 0 and trim(p.user_id) <> ''
@@ -122,7 +125,7 @@ where p.is_self = 0 and trim(p.user_id) <> ''
 		return nil, err
 	}
 
-	// Include senders observed on messages who were not present in participant lists.
+	// What each person wrote. Some senders are in no participant list.
 	senderRows, err := s.db.QueryContext(ctx, `
 select
 	m.sender_id,
@@ -149,24 +152,16 @@ group by m.sender_id
 		key := strings.ToLower(strings.TrimSpace(senderID))
 		agg := byUser[key]
 		if agg == nil {
-			agg = &rawBeeperPersonAggregate{
-				userID:       strings.TrimSpace(senderID),
-				displayName:  strings.TrimSpace(senderName),
-				messageCount: msgCount,
-				lastSeen:     timeFromUnix(lastSeenUnix),
-			}
+			agg = &rawBeeperPersonAggregate{userID: strings.TrimSpace(senderID)}
 			if trimmed := strings.TrimSpace(network); trimmed != "" {
 				agg.networks = append(agg.networks, trimmed)
 			}
 			byUser[key] = agg
-			continue
 		}
 		if agg.displayName == "" && strings.TrimSpace(senderName) != "" {
 			agg.displayName = strings.TrimSpace(senderName)
 		}
-		if msgCount > agg.messageCount {
-			agg.messageCount = msgCount
-		}
+		agg.messageCount += msgCount
 		if ts := timeFromUnix(lastSeenUnix); ts.After(agg.lastSeen) {
 			agg.lastSeen = ts
 		}
