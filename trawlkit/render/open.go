@@ -160,6 +160,9 @@ func writeOpenedNoteRecord(
 		}
 	case *note.OpenedNoteBody_UnavailableNoteBody:
 		body = "Note text is unavailable."
+		if openedNoteBody.UnavailableNoteBody.GetNoteIsLockedInAppleNotes() {
+			body = "This note is locked in Apple Notes, so OpenTrawl cannot read its text."
+		}
 	}
 	return writeCard(writer, card{title: noteDisplayName, fields: fields, body: body, nextCommands: nextCommands})
 }

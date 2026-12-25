@@ -428,9 +428,10 @@ func (x *AvailableNoteBody) GetNoteBodyText() string {
 }
 
 type UnavailableNoteBody struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                    protoimpl.MessageState `protogen:"open.v1"`
+	NoteIsLockedInAppleNotes bool                   `protobuf:"varint,1,opt,name=note_is_locked_in_apple_notes,json=noteIsLockedInAppleNotes,proto3" json:"note_is_locked_in_apple_notes,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *UnavailableNoteBody) Reset() {
@@ -461,6 +462,13 @@ func (x *UnavailableNoteBody) ProtoReflect() protoreflect.Message {
 // Deprecated: Use UnavailableNoteBody.ProtoReflect.Descriptor instead.
 func (*UnavailableNoteBody) Descriptor() ([]byte, []int) {
 	return file_trawl_note_note_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *UnavailableNoteBody) GetNoteIsLockedInAppleNotes() bool {
+	if x != nil {
+		return x.NoteIsLockedInAppleNotes
+	}
+	return false
 }
 
 type OpenedNoteBody struct {
@@ -710,8 +718,9 @@ const file_trawl_note_note_proto_rawDesc = "" +
 	"\"more_recovered_note_versions_exist\x18\x03 \x01(\bR\x1emoreRecoveredNoteVersionsExist\x12p\n" +
 	"(requested_note_version_at_or_before_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\"requestedNoteVersionAtOrBeforeTime\"9\n" +
 	"\x11AvailableNoteBody\x12$\n" +
-	"\x0enote_body_text\x18\x01 \x01(\tR\fnoteBodyText\"\x15\n" +
-	"\x13UnavailableNoteBody\"\xcd\x01\n" +
+	"\x0enote_body_text\x18\x01 \x01(\tR\fnoteBodyText\"V\n" +
+	"\x13UnavailableNoteBody\x12?\n" +
+	"\x1dnote_is_locked_in_apple_notes\x18\x01 \x01(\bR\x18noteIsLockedInAppleNotes\"\xcd\x01\n" +
 	"\x0eOpenedNoteBody\x12O\n" +
 	"\x13available_note_body\x18\x01 \x01(\v2\x1d.trawl.note.AvailableNoteBodyH\x00R\x11availableNoteBody\x12U\n" +
 	"\x15unavailable_note_body\x18\x02 \x01(\v2\x1f.trawl.note.UnavailableNoteBodyH\x00R\x13unavailableNoteBodyB\x13\n" +

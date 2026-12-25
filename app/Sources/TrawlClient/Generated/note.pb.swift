@@ -185,6 +185,8 @@ public nonisolated struct Trawl_Note_UnavailableNoteBody: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  public var noteIsLockedInAppleNotes: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -615,18 +617,29 @@ nonisolated extension Trawl_Note_AvailableNoteBody: SwiftProtobuf.Message, Swift
 
 nonisolated extension Trawl_Note_UnavailableNoteBody: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".UnavailableNoteBody"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}note_is_locked_in_apple_notes\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    // Load everything into unknown fields
-    while try decoder.nextFieldNumber() != nil {}
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self.noteIsLockedInAppleNotes) }()
+      default: break
+      }
+    }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.noteIsLockedInAppleNotes != false {
+      try visitor.visitSingularBoolField(value: self.noteIsLockedInAppleNotes, fieldNumber: 1)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Trawl_Note_UnavailableNoteBody, rhs: Trawl_Note_UnavailableNoteBody) -> Bool {
+    if lhs.noteIsLockedInAppleNotes != rhs.noteIsLockedInAppleNotes {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -47,7 +47,9 @@ message AvailableNoteBody {
   string note_body_text = 1;
 }
 
-message UnavailableNoteBody {}
+message UnavailableNoteBody {
+  bool note_is_locked_in_apple_notes = 1;
+}
 
 message OpenedNoteBody {
   oneof body_availability {
