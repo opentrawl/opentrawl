@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	contract "github.com/opentrawl/opentrawl/trawlers/money/proto/trawl/money"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/control"
 	command "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/command"
@@ -18,6 +19,7 @@ import (
 	plugincontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/plugin"
 	presentation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/presentation"
 	status "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/status"
+	"github.com/opentrawl/opentrawl/trawlkit/render"
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -119,17 +121,14 @@ func runMoneyTransactionsCommand(
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	opts moneyTransactionsCommandOptions,
 ) (*command.TrawlerCommandResponse, error) {
-	if opts.limit < 1 {
-		return nil, fmt.Errorf("limit must be positive")
-	}
-	if opts.basis != "booked" && opts.basis != "charged" {
-		return nil, fmt.Errorf("date basis must be booked or charged")
-	}
-	selectedAccountRef, err := resolveOptionalMoneyAccountLink(ctx, req, opts.account)
-	if err != nil {
+	if err := validateMoneyTransactionsCommandOptions(opts); err != nil {
 		return nil, err
 	}
 	accounts, err := readAccounts(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	selectedAccountRef, err := resolveOptionalMoneyAccountLink(ctx, req, opts.account, accounts)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +152,30 @@ func runMoneyTransactionsCommand(
 	return buildMoneyTransactionsPresentation(accounts, matching, totalMatching, opts.limit, opts.basis, opts.pending), nil
 }
 
-func resolveOptionalMoneyAccountLink(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, account string) (string, error) {
+func validateMoneyTransactionsCommandOptions(opts moneyTransactionsCommandOptions) error {
+	if opts.limit < 1 {
+		return render.LimitMustBeAtLeastOne()
+	}
+	if opts.basis != "booked" && opts.basis != "charged" {
+		return render.OptionValueMustBeOneOf("date-basis", []string{"booked", "charged"})
+	}
+	for _, dateOption := range []struct{ name, text string }{{"after", opts.after}, {"before", opts.before}} {
+		if dateOption.text != "" && bankingDate(dateOption.text) == nil {
+			return render.CalendarDateOptionNeedsDate(dateOption.name)
+		}
+	}
+	if opts.after != "" && opts.before != "" && opts.after > opts.before {
+		return render.AfterMustNotBeLaterThanBefore()
+	}
+	return nil
+}
+
+func resolveOptionalMoneyAccountLink(
+	ctx context.Context,
+	req *trawlkit.TrawlerCommandExecutionRequest,
+	account string,
+	accounts []*contract.MoneyAccount,
+) (string, error) {
 	if account == "" {
 		return "", nil
 	}
@@ -162,13 +184,19 @@ func resolveOptionalMoneyAccountLink(ctx context.Context, req *trawlkit.TrawlerC
 		return "", err
 	}
 	if !ok {
-		return "", fmt.Errorf("use an account link from trawl money accounts")
+		return "", render.LinkIsNotForArchiveRecordKind(render.ArchiveRecordKindNounAccount)
 	}
 	refs, err := req.ResolveShortReference(ctx, trawlkit.NewLocalTrawlerShortReference(local))
 	if err != nil {
 		return "", err
 	}
-	return trawlkit.CanonicalArchiveRecordReferenceText(refs[0]), nil
+	reference := trawlkit.CanonicalArchiveRecordReferenceText(refs[0])
+	for _, candidate := range accounts {
+		if trawlkit.CanonicalArchiveRecordReferenceText(candidate.CanonicalRecordReference) == reference {
+			return reference, nil
+		}
+	}
+	return "", render.LinkIsNotForArchiveRecordKind(render.ArchiveRecordKindNounAccount)
 }
 
 func filterMoneyMovements(

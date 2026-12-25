@@ -20,6 +20,7 @@ const (
 	ArchiveRecordKindNounNoteFolder   ArchiveRecordKindNoun = "folder"
 	ArchiveRecordKindNounPerson       ArchiveRecordKindNoun = "person"
 	ArchiveRecordKindNounPhoto        ArchiveRecordKindNoun = "photo"
+	ArchiveRecordKindNounAccount      ArchiveRecordKindNoun = "account"
 )
 
 // The command line is wrong.
