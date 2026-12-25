@@ -111,7 +111,11 @@ func EnsureDefaultModelDownloaded(ctx context.Context, modelDir string) (uint64,
 	if err := os.MkdirAll(modelDir, 0o700); err != nil {
 		return 0, fmt.Errorf("create semantic model cache directory: %w", err)
 	}
-	client := &http.Client{Timeout: 10 * time.Minute}
+	// A slow connection may need longer than any limit on the whole download,
+	// so only the wait for the server's answer is limited.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 30 * time.Second
+	client := &http.Client{Transport: transport}
 	var totalBytes uint64
 	for _, spec := range defaultQwen3EmbeddingArtifacts {
 		destPath := filepath.Join(modelDir, spec.Filename)
