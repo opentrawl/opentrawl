@@ -19,6 +19,7 @@ struct AppSidebarRailView: View {
   let isSearching: Bool
   let trawlers: [RestingTrawler]
   let operabilityByID: [RegisteredTrawlerIdentity: AppOperabilityState]
+  let allItemsCount: UInt64
   let searchMatchCountByID: [RegisteredTrawlerIdentity: AppSearchMatchCount]
   let allAppsSearchMatchCountText: String?
   let hasActiveDateRange: Bool
@@ -28,10 +29,6 @@ struct AppSidebarRailView: View {
 
   private var isFilteredSearch: Bool {
     isSearching && !isEmptyBrowse
-  }
-
-  private var totalArchivedItemCount: UInt64 {
-    trawlers.reduce(UInt64(0)) { $0 + (operabilityByID[$1.id]?.archivedItemCount ?? 0) }
   }
 
   var body: some View {
@@ -71,7 +68,7 @@ struct AppSidebarRailView: View {
       if isFilteredSearch {
         return allAppsSearchMatchCountText
       }
-      return totalArchivedItemCount > 0 ? totalArchivedItemCount.formatted() : nil
+      return allItemsCount > 0 ? allItemsCount.formatted() : nil
     }()
     if let badgeText {
       Label("All items", systemImage: "tray.full")

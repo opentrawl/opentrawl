@@ -37,6 +37,7 @@ struct ArchiveOverviewView: View {
   let trawlers: [RestingTrawler]
   let statusesByID: [RegisteredTrawlerIdentity: TrawlerStatus]
   let operabilityByID: [RegisteredTrawlerIdentity: AppOperabilityState]
+  let allItemsCount: UInt64
   let hostDisplayName: String
   let freshnessLine: String
   let isRemoteArchive: Bool
@@ -373,10 +374,6 @@ struct ArchiveOverviewView: View {
     .accessibilityLabel(trawler.registeredTrawlerDisplayName)
   }
 
-  private var archivedItemCountOfAllApps: UInt64 {
-    trawlers.reduce(UInt64(0)) { $0 + (operabilityByID[$1.id]?.archivedItemCount ?? 0) }
-  }
-
   private var archiveHubNode: some View {
     Button(action: onOpenHostSwitcher) {
       VStack(spacing: 5) {
@@ -391,8 +388,8 @@ struct ArchiveOverviewView: View {
             .font(TrawlDesign.Typography.smallLabel)
             .foregroundStyle(.secondary)
         }
-        if archivedItemCountOfAllApps > 0 {
-          Text("\(archivedItemCountOfAllApps.formatted()) items")
+        if allItemsCount > 0 {
+          Text("\(allItemsCount.formatted()) items")
             .font(TrawlDesign.Typography.monoSmall.weight(.medium))
             .foregroundStyle(.primary)
         }

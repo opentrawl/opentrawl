@@ -32,6 +32,21 @@ public enum FullDiskAccessChoice: String, Sendable, Equatable {
   }
 }
 
+extension TrawlerStatus {
+  /// Dated and undated records, or before the first weekly history the counts
+  /// the app itself reports. Those also count conversations and folders.
+  public var searchableArchivedRecordCount: UInt64 {
+    if let archiveWeeklyHistory {
+      let datedRecordCount = archiveWeeklyHistory.weeklyRecordCountsInChronologicalOrder
+        .reduce(UInt64(0)) { $0 + $1.recordCount }
+      let recordCount = datedRecordCount + archiveWeeklyHistory.undatedRecordCount
+      if recordCount > 0 { return recordCount }
+    }
+    return archiveContentCountsAfterLastSuccessfullyCompletedUpdate
+      .reduce(UInt64(0)) { $0 + $1.archiveContentCount }
+  }
+}
+
 /// Single canonical per-app status model used across Overview, Search, Settings,
 /// and Onboarding. Archived item counts stay separate from attention state so an
 /// expired sign-in or closed app never hides how many items are already searchable.
@@ -82,18 +97,7 @@ public struct AppOperabilityState: Sendable, Equatable {
     isInstalledOnThisMac: Bool,
     fullDiskAccessChoice: FullDiskAccessChoice
   ) -> Self {
-    let contentCount =
-      status?.archiveContentCountsAfterLastSuccessfullyCompletedUpdate.reduce(UInt64(0)) {
-        $0 + $1.archiveContentCount
-      } ?? 0
-    let historyCount: UInt64 = {
-      guard let history = status?.archiveWeeklyHistory else { return 0 }
-      let dated = history.weeklyRecordCountsInChronologicalOrder.reduce(UInt64(0)) {
-        $0 + $1.recordCount
-      }
-      return dated + history.undatedRecordCount
-    }()
-    let count = historyCount > 0 ? historyCount : contentCount
+    let count = status?.searchableArchivedRecordCount ?? 0
     let id = trawler.id.registeredTrawlerIdentity
     let name = trawler.registeredTrawlerDisplayName
 

@@ -156,15 +156,16 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
     return merged
   }
 
-  private var allAppsChipCountText: String? {
-    if isEmptyBrowse {
-      let total = trawlers.reduce(UInt64(0)) { partial, trawler in
-        guard trawler.id.registeredTrawlerIdentity != "contacts" else { return partial }
-        return partial + (effectiveOperabilityByID[trawler.id]?.archivedItemCount ?? 0)
-      }
-      return total > 0 ? total.formatted() : allAppsSearchMatchCountText
+  /// What "All items" lists. Contacts have no dates, so the list leaves them out.
+  private var allItemsCount: UInt64 {
+    trawlers.reduce(UInt64(0)) { partial, trawler in
+      guard trawler.id.registeredTrawlerIdentity != "contacts" else { return partial }
+      return partial + (effectiveOperabilityByID[trawler.id]?.archivedItemCount ?? 0)
     }
-    return allAppsSearchMatchCountText
+  }
+
+  private var allAppsChipCountText: String? {
+    isEmptyBrowse && allItemsCount > 0 ? allItemsCount.formatted() : allAppsSearchMatchCountText
   }
 
   private var searchAppFilterChips: [SearchAppFilterChip] {
@@ -226,6 +227,7 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
         isSearching: destination == .search,
         trawlers: trawlers,
         operabilityByID: effectiveOperabilityByID,
+        allItemsCount: allItemsCount,
         searchMatchCountByID: searchMatchCountByID,
         allAppsSearchMatchCountText: allAppsSearchMatchCountText,
         hasActiveDateRange: hasActiveDateRange,
@@ -244,6 +246,7 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
                 trawlers: trawlers,
                 statusesByID: statusesByID,
                 operabilityByID: effectiveOperabilityByID,
+                allItemsCount: allItemsCount,
                 hostDisplayName: hostDisplayName,
                 freshnessLine: freshnessLine,
                 isRemoteArchive: isRemoteArchive,
@@ -345,7 +348,8 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
             && committedInput.earliestMatchingArchiveRecordTimeInclusive == nil
             && committedInput.latestMatchingArchiveRecordTimeInclusive == nil
           if committedIsEmptyBrowse {
-            for trawlerSearchResult in model.trawlerSearchResults {
+            for trawlerSearchResult in model.trawlerSearchResults
+            where !trawlerSearchResult.totalSearchMatchesIsLowerBound {
               // All-items browse stops at today so future Calendar events don't bury today's inbox.
               if committedInput.registeredTrawler == nil,
                 trawlerSearchResult.registeredTrawler.registeredTrawlerIdentity == "calendar"

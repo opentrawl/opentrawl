@@ -445,11 +445,10 @@ private struct OpenTrawlMenuBarContent: View {
     if delegate.model.isUpdating {
       return "Updating your archive…"
     }
-    let total = delegate.model.trawlerStatuses.reduce(UInt64(0)) { sum, status in
-      sum + status.archiveContentCountsAfterLastSuccessfullyCompletedUpdate.reduce(UInt64(0)) {
-        $0 + $1.archiveContentCount
-      }
-    }
+    // Overview leaves out Contacts as well.
+    let total = delegate.model.trawlerStatuses
+      .filter { $0.id.registeredTrawlerIdentity != "contacts" }
+      .reduce(UInt64(0)) { $0 + $1.searchableArchivedRecordCount }
     if total > 0 {
       return "\(total.formatted()) items searchable"
     }
