@@ -17,7 +17,7 @@ func (c *Crawler) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	}
 	archiveStatus, err := store.Use(req.OpenedTrawlerArchiveStore).Status(ctx)
 	if err != nil {
-		return response, nil
+		return nil, err
 	}
 	trawlerArchiveStatus.ArchiveContentCountsAfterLastSuccessfullyCompletedUpdate = []*status.ArchiveContentCountAfterLastSuccessfullyCompletedUpdate{
 		{ArchiveContentKindName: "messages", ArchiveContentKindDisplayName: "messages", ArchiveContentCount: uint64(archiveStatus.Messages)},

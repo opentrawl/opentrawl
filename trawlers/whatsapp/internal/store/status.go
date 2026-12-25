@@ -15,9 +15,13 @@ func (s *Store) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	out.NewestMessage = fromUnix(newestMessageUnix)
-	if rec, ok, err := state.New(s.db).Get(ctx, updateSource, updateEntityType, stateLastImportAt); err == nil && ok {
-		if t, terr := time.Parse(time.RFC3339Nano, rec.Value); terr == nil {
-			out.LastImportAt = t
+	lastImport, imported, err := state.New(s.db).Get(ctx, updateSource, updateEntityType, stateLastImportAt)
+	if err != nil {
+		return Status{}, err
+	}
+	if imported {
+		if out.LastImportAt, err = time.Parse(time.RFC3339Nano, lastImport.Value); err != nil {
+			return Status{}, err
 		}
 	}
 	return out, nil

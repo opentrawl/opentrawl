@@ -107,6 +107,9 @@ func (c *Crawler) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	}
 	archiveStatus, err := archive.Use(req.OpenedTrawlerArchiveStore).Status(ctx)
 	if err != nil {
+		// A first update that fails leaves an archive without tables. That is
+		// an archive that does not work, not a failure of status.
+		_ = req.TrawlerCommandLog.Error("archive_status_unreadable", err)
 		return response, nil
 	}
 	trawlerArchiveStatus.ArchiveContentCountsAfterLastSuccessfullyCompletedUpdate = []*status.ArchiveContentCountAfterLastSuccessfullyCompletedUpdate{
