@@ -104,33 +104,4 @@ extension TrawlClient {
   public func photoImageData(for link: GloballyRoutableTrawlLink) async throws -> Data? {
     nil
   }
-  public func update() async throws -> FederatedTrawlerArchiveUpdateOperation {
-    try await update(registeredTrawlers: []) { _ in }
-  }
-
-  public func update(
-    progress: @escaping @Sendable (TrawlerArchiveUpdateProgress) -> Void
-  ) async throws -> FederatedTrawlerArchiveUpdateOperation {
-    try await update(registeredTrawlers: [], progress: progress)
-  }
-
-  public func update(
-    registeredTrawlers: [RegisteredTrawlerIdentity]
-  ) async throws -> FederatedTrawlerArchiveUpdateOperation {
-    try await update(
-      registeredTrawlers: registeredTrawlers
-    ) { _ in }
-  }
-
-  public func search(
-    _ query: String,
-    registeredTrawler: RegisteredTrawlerIdentity?
-  ) async throws -> FederatedTrawlerSearchOperation {
-    try await search(
-      TrawlArchiveSearchRequest(
-        searchQueryText: query,
-        onlySearchThisRegisteredTrawler: registeredTrawler
-      )
-    )
-  }
 }

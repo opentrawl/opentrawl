@@ -1,33 +1,5 @@
 import SwiftUI
 
-enum TrawlStatus: Sendable, Equatable {
-  case neutral
-  case working
-  case success
-  case warning
-  case failure
-
-  var symbol: String {
-    switch self {
-    case .neutral: "circle"
-    case .working: "circle"
-    case .success: "checkmark.circle.fill"
-    case .warning: "exclamationmark.triangle.fill"
-    case .failure: "xmark.circle.fill"
-    }
-  }
-
-  var colour: Color {
-    switch self {
-    case .neutral: .secondary
-    case .working: .secondary
-    case .success: .green
-    case .warning: TrawlDesign.Colors.warningAmberText
-    case .failure: .red
-    }
-  }
-}
-
 enum OnboardingPage: Int, CaseIterable {
   case welcome
   case chooseApps
@@ -236,65 +208,5 @@ struct OnboardingActionRow: View {
         .opacity(primaryDisabled ? 0.42 : 1)
         .keyboardShortcut(.defaultAction)
     }
-  }
-}
-
-struct TrawlStatusRow: View {
-  let name: String
-  let counts: String?
-  let detail: String?
-  let status: TrawlStatus
-  let statusLabel: String
-  let recoveryTitle: String?
-  let recovery: (() -> Void)?
-  var recoveryDisabled = false
-
-  var body: some View {
-    HStack(alignment: .center, spacing: 12) {
-      HStack(alignment: .center, spacing: 12) {
-        Image(systemName: status.symbol)
-          .foregroundStyle(status.colour)
-          .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(name)
-              .trawlText(.body)
-              .lineLimit(1)
-            if let counts, !counts.isEmpty {
-              Text(counts)
-                .trawlText(.meta)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
-          }
-          if let detail, !detail.isEmpty {
-            Text(detail)
-              .trawlText(.meta)
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-          }
-        }
-        Spacer(minLength: 12)
-        Text(statusLabel)
-          .trawlText(.meta)
-          .foregroundStyle(status.colour)
-      }
-      .accessibilityElement(children: .combine)
-      .accessibilityLabel(accessibilitySummary)
-      if let recoveryTitle, let recovery {
-        Button(recoveryTitle, action: recovery)
-          .controlSize(.small)
-          .disabled(recoveryDisabled)
-          .accessibilityLabel("\(recoveryTitle) \(name)")
-      }
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 6)
-    .frame(minHeight: 48)
-  }
-
-  private var accessibilitySummary: String {
-    [name, statusLabel, counts, detail].compactMap { $0 }.filter { !$0.isEmpty }
-      .joined(separator: ", ")
   }
 }

@@ -6,9 +6,6 @@ enum TrawlDesign {
   static let defaultWindow = CGSize(width: 1_360, height: 860)
   static let minimumWindow = CGSize(width: 720, height: 680)
   static let onboardingWindow = CGSize(width: 960, height: 740)
-  static let compactRailBreakpoint: CGFloat = 960
-  static let wideSidebarWidth: CGFloat = 224
-  static let compactSidebarWidth: CGFloat = 56
 
   static func clampedDefaultWindowSize(for visibleFrame: CGRect?) -> CGSize {
     guard let visibleFrame else { return defaultWindow }
@@ -22,7 +19,6 @@ enum TrawlDesign {
     static let sm: CGFloat = 8
     static let md: CGFloat = 14
     static let lg: CGFloat = 20
-    static let xl: CGFloat = 34
     static let xxl: CGFloat = 48
   }
 
@@ -94,31 +90,16 @@ enum TrawlDesign {
   static let onboardingHeroIcon: CGFloat = 96
   static let onboardingIntroSpacing: CGFloat = Space.md
   static let onboardingElementSpacing: CGFloat = 12
-  static let onboardingSectionSpacing: CGFloat = 24
   static let onboardingBlockSpacing: CGFloat = Space.xxl
-  static let onboardingSubgroupSpacing: CGFloat = 18
   static let permissionStateSlotHeight: CGFloat = 56
-  static let onboardingRowHeight: CGFloat = 36
 
   // Archive timeline band geometry
-  static let timelineRestingLaneMinimumHeight: CGFloat = 34
-  static let timelineRestingLaneMaximumHeight: CGFloat = 50
-  static let timelineLaneHeight: CGFloat = 26
-  static let timelineSlimLaneHeight: CGFloat = 14
   static let timelineLabelColumnWidth: CGFloat = 156
   static let timelineOverviewLaneHeight: CGFloat = 34
   static let searchDateScrubberLineHeight: CGFloat = 44
-  static let timelineCountColumnWidth: CGFloat = 94
-  static let timelineUndatedColumnWidth: CGFloat = 28
-  static let timelineFutureGutterWidth: CGFloat = 34
-  static let timelineAxisHeight: CGFloat = 28
-  static let timelineMinimumBottomSplitHeight: CGFloat = 400
 
   // Search split geometry
-  static let searchResultsMinimumWidth: CGFloat = 380
-  static let searchRecordMinimumWidth: CGFloat = 420
   static let searchResultsMaximumWidth: CGFloat = 490
-  static let searchWorkspaceMaximumWidth: CGFloat = 1_680
   static let recordReadingWidth: CGFloat = 760
 
   /// One type scale in macOS point sizes: 17 and 15 for titles, 13 for body,
@@ -140,10 +121,6 @@ enum TrawlDesign {
     static let commandDemoHeader = Font.subheadline.monospaced()
     static let commandDemoComment = Font.title3.monospaced()
     static let commandDemoCommand = Font.title2.monospaced().weight(.medium)
-  }
-
-  static func usesCompactSearchLayout(width: CGFloat) -> Bool {
-    width < contentInset * 2 + searchResultsMinimumWidth + searchRecordMinimumWidth
   }
 }
 

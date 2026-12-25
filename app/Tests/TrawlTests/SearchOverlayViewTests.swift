@@ -13,6 +13,5 @@ struct SearchOverlayViewTests {
     #expect(TrawlDesign.defaultWindow == defaultSize)
     #expect(TrawlDesign.minimumWindow == minimum)
     #expect(TrawlDesign.onboardingWindow == onboarding)
-    #expect(!TrawlDesign.usesCompactSearchLayout(width: defaultSize.width))
   }
 }

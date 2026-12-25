@@ -39,7 +39,6 @@ public final class AppModel {
   public private(set) var keepSourceAppsRunningForAutomaticUpdates = false
   public private(set) var statusOperationFailures: [TrawlerOperationFailure] = []
   public private(set) var trawlersSkippedFromStatus: [TrawlerSkippedFromOperation] = []
-  public private(set) var statusOperationOutcome: OperationOutcome = .complete
   public private(set) var statusRefreshFailure: String?
   public private(set) var isUpdating = false
   public private(set) var lastSuccessfullyCompletedArchiveUpdateTime: Date?
@@ -117,10 +116,6 @@ public final class AppModel {
     catalogEntry(for: registeredTrawler)?.registeredTrawlerManifest
   }
 
-  public var shouldShowFailureFallback: Bool {
-    blockingFailureMessage != nil
-  }
-
   public var needsFullDiskAccessRecovery: Bool {
     if fullDiskAccessChoice == .leftOut { return false }
     if diskAccess == .denied { return true }
@@ -190,7 +185,6 @@ public final class AppModel {
     keepSourceAppsRunningForAutomaticUpdates = false
     statusOperationFailures = []
     trawlersSkippedFromStatus = []
-    statusOperationOutcome = .complete
     statusRefreshFailure = nil
     lastSuccessfullyCompletedArchiveUpdateTime = nil
     updateMessage = nil
@@ -241,7 +235,6 @@ public final class AppModel {
     keepSourceAppsRunningForAutomaticUpdates = response.keepSourceAppsRunningForAutomaticUpdates
     statusOperationFailures = response.operationFailures
     trawlersSkippedFromStatus = response.trawlersSkippedFromOperation
-    statusOperationOutcome = response.outcome
     statusRefreshFailure = nil
     if response.outcome == .failed, !response.operationFailures.isEmpty,
       response.operationFailures.allSatisfy({ $0.failureCode == .timeout })

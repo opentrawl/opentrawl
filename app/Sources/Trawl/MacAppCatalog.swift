@@ -53,19 +53,9 @@ final class MacAppInstallations {
     unavailableTrawlers = Set(bundleIdentifiers.keys).subtracting(installedTrawlers)
   }
 
-  func isInstalled(_ registeredTrawler: RegisteredTrawlerIdentity) -> Bool {
-    installedTrawlers.contains(registeredTrawler)
-  }
-
   /// Online and other non-Mac-app integrations do not require a local bundle.
   func isAvailable(_ registeredTrawler: RegisteredTrawlerIdentity) -> Bool {
     !unavailableTrawlers.contains(registeredTrawler)
-  }
-
-  func availableRegisteredTrawlers(
-    reportedByTrawlHelper registeredTrawlers: [RegisteredTrawlerIdentity]
-  ) -> [RegisteredTrawlerIdentity] {
-    registeredTrawlers.filter(isAvailable)
   }
 
   private static func parseRegisteredTrawlers(

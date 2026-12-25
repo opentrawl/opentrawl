@@ -286,14 +286,10 @@ enum HighlightedMessageText {
   }
 
   /// Splits message text into matched and unmatched segments for highlighting
-  /// search terms inside an opened bubble, preferring longer terms first so
-  /// overlapping matches stay whole.
-  static func segments(in text: String, highlighting rawTerms: [String]) -> [Segment] {
+  /// search terms inside an opened bubble. Where terms overlap, the earliest
+  /// match wins, and the longest of those that start together.
+  static func segments(in text: String, highlighting terms: [String]) -> [Segment] {
     guard !text.isEmpty else { return [] }
-    let terms = orderedDistinctTerms(from: rawTerms)
-    guard !terms.isEmpty else {
-      return [Segment(text: text, isMatch: false)]
-    }
 
     var matches: [Range<String.Index>] = []
     var cursor = text.startIndex
@@ -339,40 +335,6 @@ enum HighlightedMessageText {
       result.append(Segment(text: String(text[position..<text.endIndex]), isMatch: false))
     }
     return result
-  }
-
-  static func styledText(
-    for text: String,
-    highlighting terms: [String],
-    highlightColor: Color = TrawlDesign.Colors.matchRed,
-    underlineMatch: Bool = false
-  ) -> Text {
-    let pieces = segments(in: text, highlighting: terms)
-    guard !pieces.isEmpty else { return Text(text) }
-    var combined = Text("")
-    for piece in pieces {
-      var pieceText = Text(piece.text)
-      if piece.isMatch {
-        pieceText = pieceText.bold().foregroundColor(highlightColor)
-        if underlineMatch {
-          pieceText = pieceText.underline()
-        }
-      }
-      combined = Text("\(combined)\(pieceText)")
-    }
-    return combined
-  }
-
-  private static func orderedDistinctTerms(from rawTerms: [String]) -> [String] {
-    var seen = Set<String>()
-    var unique: [String] = []
-    for term in rawTerms {
-      let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
-      let key = trimmed.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-      guard !trimmed.isEmpty, seen.insert(key).inserted else { continue }
-      unique.append(trimmed)
-    }
-    return unique.sorted { $0.count > $1.count }
   }
 }
 

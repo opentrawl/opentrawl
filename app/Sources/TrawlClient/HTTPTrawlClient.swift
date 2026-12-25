@@ -10,13 +10,6 @@ public struct RemoteArchiveEndpointConfiguration: Sendable, Equatable {
     self.bearerToken = bearerToken.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  public var displayHostName: String {
-    guard let host = serverBaseURL.host, !host.isEmpty else {
-      return serverBaseURL.absoluteString
-    }
-    return host
-  }
-
   /// The first DNS label of a host name, which is how a person names a Mac
   /// ("mac-mini" for "mac-mini.example.ts.net"). An IP address stays whole.
   public static func shortDisplayHostName(for serverBaseURL: URL) -> String {

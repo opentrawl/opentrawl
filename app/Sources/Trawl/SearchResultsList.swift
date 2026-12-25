@@ -3,15 +3,6 @@ import TrawlClient
 import TrawlCore
 
 enum SearchResultBounds {
-  static func copy(resultCount: Int, resultLimit: UInt32) -> String {
-    let shown = min(resultCount, Int(resultLimit))
-    return switch shown {
-    case 0: "Showing no results"
-    case 1: "Showing 1 result"
-    default: "Showing \(shown) results"
-    }
-  }
-
   static func summary(
     shownCount: Int,
     totalCount: UInt64,
@@ -54,8 +45,6 @@ struct SearchResultsList: View {
   @Binding var selectedSearchMatchIdentifier: SearchMatch.ID?
   @FocusState.Binding var focus: SearchFocus?
   let onReturn: () -> Void
-  let onEscape: () -> Void
-  let onOpen: (SearchMatch) -> Void
   let onSelectionChanged: (SearchMatch) -> Void
   let onLoadMore: () -> Void
 

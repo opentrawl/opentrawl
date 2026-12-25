@@ -3,46 +3,7 @@ import TrawlClient
 import TrawlCore
 
 enum SearchFocus: Hashable {
-  case field
   case results
-  case record
-}
-
-enum SearchEscapeAction: Equatable {
-  case closeRecord
-  case focusField
-  case dismiss
-
-  static func resolve(showsRecord: Bool, focus: SearchFocus?) -> Self {
-    if showsRecord { return .closeRecord }
-    return focus == .results ? .focusField : .dismiss
-  }
-}
-
-enum SearchWorkspaceLayout: Equatable {
-  case results
-  case compactRecord
-  case split
-
-  static func resolve(
-    isCompact: Bool,
-    showsCompactRecord: Bool,
-    openPhase: SearchOpenPhase
-  ) -> Self {
-    if isCompact {
-      return showsCompactRecord ? .compactRecord : .results
-    }
-    return openPhase != .idle ? .split : .results
-  }
-}
-
-enum SearchWorkspaceFieldContent: Equatable {
-  case none
-  case scopedPrompt
-
-  static func resolve(isScoped: Bool) -> Self {
-    isScoped ? .scopedPrompt : .none
-  }
 }
 
 /// Main archive workspace built on native macOS `NavigationSplitView`,
@@ -50,7 +11,6 @@ enum SearchWorkspaceFieldContent: Equatable {
 struct ArchiveWorkspaceView<DetailBanners: View>: View {
   let client: any TrawlClient
   let trawlers: [RestingTrawler]
-  let searchableTrawlers: [RestingTrawler]
   let trawlerStatuses: [TrawlerStatus]
   let operabilityByID: [RegisteredTrawlerIdentity: AppOperabilityState]
   let hostDisplayName: String
@@ -58,7 +18,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
   let isRemoteArchive: Bool
   let hasCopiedAIPrompt: Bool
   let hasCopiedPersonalWikiPrompt: Bool
-  let focusRequestToken: Int
   @Binding var destination: WorkspaceDestination
 
   let onCopyAIPrompt: () -> Void
@@ -77,7 +36,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
   @State private var trawlerResolver: SearchTrawlerResolver
   @State private var sidebarSelection: ArchiveSidebarSelection? = .overview
   @State private var columnVisibility: NavigationSplitViewVisibility = .all
-  @State private var isSearchPresented = false
   @State private var isShowingDatePicker = false
   @State private var draftStartDate = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
   @State private var draftEndDate = Date()
@@ -90,7 +48,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
   init(
     client: any TrawlClient,
     trawlers: [RestingTrawler],
-    searchableTrawlers: [RestingTrawler],
     trawlerStatuses: [TrawlerStatus],
     operabilityByID: [RegisteredTrawlerIdentity: AppOperabilityState],
     hostDisplayName: String,
@@ -98,7 +55,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
     isRemoteArchive: Bool,
     hasCopiedAIPrompt: Bool,
     hasCopiedPersonalWikiPrompt: Bool,
-    focusRequestToken: Int = 0,
     destination: Binding<WorkspaceDestination>,
     onCopyAIPrompt: @escaping () -> Void,
     onCopyPersonalWikiPrompt: @escaping () -> Void,
@@ -111,7 +67,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
   ) {
     self.client = client
     self.trawlers = trawlers
-    self.searchableTrawlers = searchableTrawlers
     self.trawlerStatuses = trawlerStatuses
     self.operabilityByID = operabilityByID
     self.hostDisplayName = hostDisplayName
@@ -119,7 +74,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
     self.isRemoteArchive = isRemoteArchive
     self.hasCopiedAIPrompt = hasCopiedAIPrompt
     self.hasCopiedPersonalWikiPrompt = hasCopiedPersonalWikiPrompt
-    self.focusRequestToken = focusRequestToken
     self._destination = destination
     self.onCopyAIPrompt = onCopyAIPrompt
     self.onCopyPersonalWikiPrompt = onCopyPersonalWikiPrompt
@@ -349,7 +303,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
     .navigationSplitViewStyle(.balanced)
     .searchable(
       text: $interaction.query,
-      isPresented: $isSearchPresented,
       placement: .toolbar,
       prompt: "Search your archive"
     )
@@ -437,9 +390,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
           Task { await model.open(first) }
         }
       }
-    }
-    .onChange(of: focusRequestToken) { _, _ in
-      isSearchPresented = true
     }
     .onChange(of: trawlerStatuses) { _, statuses in
       trawlerResolver.replace(with: statuses)
@@ -705,8 +655,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
       selectedSearchMatchIdentifier: $interaction.selectedSearchMatchIdentifier,
       focus: $focus,
       onReturn: openSelectedResult,
-      onEscape: handleEscape,
-      onOpen: open,
       onSelectionChanged: open,
       onLoadMore: {
         Task { await model.loadMore() }

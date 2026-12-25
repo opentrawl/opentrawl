@@ -463,7 +463,6 @@ struct XWebSignInSheet: View {
       }
 
       XLoginWebView(
-        attemptID: webAttemptID,
         onLoadFailed: {
           errorMessage = "Could not load x.com. Check your internet connection and try again."
         },
@@ -579,7 +578,6 @@ struct XWebSignInSheet: View {
 }
 
 private struct XLoginWebView: NSViewRepresentable {
-  let attemptID: UUID
   let onLoadFailed: @MainActor () -> Void
   let onCapturedSession: @MainActor (String, String) -> Void
 

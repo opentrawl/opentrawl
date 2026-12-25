@@ -35,10 +35,6 @@ enum SettingsWindowLocator {
     )
   }
 
-  static func bounds(in windows: [[String: Any]], ownerName: String = ownerName) -> CGRect? {
-    settingsWindows(in: windows, ownerName: ownerName)?.mainWindowBounds
-  }
-
   private static func allBounds(in windows: [[String: Any]], ownerName: String) -> [CGRect] {
     windows
       .filter { ($0[kCGWindowOwnerName as String] as? String) == ownerName }

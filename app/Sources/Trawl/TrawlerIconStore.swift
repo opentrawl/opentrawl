@@ -46,16 +46,6 @@ final class TrawlerIconStore {
     }
   }
 
-  #if DEBUG
-    func setImageForTesting(
-      _ image: NSImage,
-      registeredTrawler: RegisteredTrawlerIdentity
-    ) {
-      images[registeredTrawler] = image
-      derivedLaneAccents[registeredTrawler] = Self.extractLaneAccentColor(from: image)
-    }
-  #endif
-
   func load(registeredTrawler: RegisteredTrawlerIdentity) async {
     guard images[registeredTrawler] == nil,
       loading.insert(registeredTrawler).inserted

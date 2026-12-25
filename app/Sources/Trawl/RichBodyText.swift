@@ -23,8 +23,7 @@ enum RichBodyText {
 
   static func attributedString(
     for rawText: String,
-    highlighting terms: [String] = [],
-    highlightColor: Color = TrawlDesign.Colors.matchRed
+    highlighting terms: [String] = []
   ) -> AttributedString {
     guard !rawText.isEmpty else { return AttributedString() }
 
@@ -35,12 +34,11 @@ enum RichBodyText {
     for replacement in replacements {
       if cursor < replacement.replaceRange.lowerBound {
         let plainSegment = String(rawText[cursor..<replacement.replaceRange.lowerBound])
-        rendered.append(highlightedSegment(plainSegment, terms: terms, highlightColor: highlightColor))
+        rendered.append(highlightedSegment(plainSegment, terms: terms))
       }
       var linkSegment = highlightedSegment(
         replacement.displayText,
         terms: terms,
-        highlightColor: highlightColor,
         defaultColor: TrawlDesign.Colors.selectBlue
       )
       linkSegment.link = replacement.url
@@ -51,7 +49,7 @@ enum RichBodyText {
 
     if cursor < rawText.endIndex {
       let trailingSegment = String(rawText[cursor..<rawText.endIndex])
-      rendered.append(highlightedSegment(trailingSegment, terms: terms, highlightColor: highlightColor))
+      rendered.append(highlightedSegment(trailingSegment, terms: terms))
     }
 
     return rendered
@@ -233,7 +231,6 @@ enum RichBodyText {
   private static func highlightedSegment(
     _ text: String,
     terms: [String],
-    highlightColor: Color,
     defaultColor: Color? = nil
   ) -> AttributedString {
     let pieces = HighlightedMessageText.segments(in: text, highlighting: terms)
@@ -242,7 +239,7 @@ enum RichBodyText {
       var part = AttributedString(piece.text)
       if piece.isMatch {
         part.inlinePresentationIntent = .stronglyEmphasized
-        part.foregroundColor = highlightColor
+        part.foregroundColor = TrawlDesign.Colors.matchRed
       } else if let defaultColor {
         part.foregroundColor = defaultColor
       }

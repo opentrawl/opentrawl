@@ -2,41 +2,9 @@ import Foundation
 import Testing
 
 @testable import Trawl
-@testable import TrawlClient
-@testable import TrawlCore
 
 @Suite(.serialized)
 struct OnboardingTests {
-  @Test func automaticUpdateTaskIdentityChangesWithDetectedApps() {
-    let first = AutomaticUpdateTaskID(
-      onboardingStage: .building,
-      registeredTrawlers: [
-        RegisteredTrawlerIdentity(registeredTrawlerIdentity: "imessage"),
-        RegisteredTrawlerIdentity(registeredTrawlerIdentity: "whatsapp"),
-      ]
-    )
-    let removed = AutomaticUpdateTaskID(
-      onboardingStage: .building,
-      registeredTrawlers: [
-        RegisteredTrawlerIdentity(registeredTrawlerIdentity: "imessage")
-      ]
-    )
-    let completed = AutomaticUpdateTaskID(
-      onboardingStage: .complete,
-      registeredTrawlers: [
-        RegisteredTrawlerIdentity(registeredTrawlerIdentity: "imessage")
-      ]
-    )
-    #expect(first != removed)
-    #expect(removed != completed)
-    #expect(
-      !AutomaticUpdateTaskID(onboardingStage: .welcome, registeredTrawlers: []).shouldRun)
-    #expect(
-      !AutomaticUpdateTaskID(onboardingStage: .permission, registeredTrawlers: []).shouldRun)
-    #expect(!first.shouldRun)
-    #expect(completed.shouldRun)
-  }
-
   @MainActor
   @Test func onboardingCheckpointSurvivesAnAppUpdate() {
     let suite = "OnboardingTests.\(UUID().uuidString)"

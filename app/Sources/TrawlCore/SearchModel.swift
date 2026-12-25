@@ -111,7 +111,6 @@ public final class SearchModel {
   public private(set) var phase: SearchPhase = .idle
   public private(set) var searchMatches: [SearchMatch] = []
   public private(set) var operationFailures: [TrawlerOperationFailure] = []
-  public private(set) var trawlersSkippedFromOperation: [TrawlerSkippedFromOperation] = []
   public private(set) var trawlerSearchResults: [TrawlerSearchResult] = []
   public private(set) var trawlerDisplayNamesByRegisteredTrawler:
     [RegisteredTrawlerIdentity: String] = [:]
@@ -147,12 +146,6 @@ public final class SearchModel {
     self.debounce = debounce
     self.waitLimit = waitLimit
     self.observe = observe
-  }
-
-  public func reset() {
-    invalidateForInputChange()
-    clearCommittedSearch()
-    phase = .idle
   }
 
   /// Cancels work for an edited query without disturbing the page the person is reading.
@@ -308,7 +301,6 @@ public final class SearchModel {
   ) {
     searchMatches = response.searchMatchesInDisplayOrder
     operationFailures = response.operationFailures
-    trawlersSkippedFromOperation = response.trawlersSkippedFromOperation
     trawlerSearchResults = response.trawlerSearchResults
     trawlerDisplayNamesByRegisteredTrawler = Dictionary(
       uniqueKeysWithValues: response.trawlerSearchResults.map {
@@ -413,10 +405,6 @@ public final class SearchModel {
     .joined(separator: " ")
   }
 
-  public var hasTimeoutFailure: Bool {
-    operationFailures.contains(where: { $0.failureCode == .timeout })
-  }
-
   public func trawlerDisplayName(
     for registeredTrawler: RegisteredTrawlerIdentity,
     resolvedName: String?
@@ -438,7 +426,6 @@ public final class SearchModel {
   private func clearCommittedSearch() {
     searchMatches = []
     operationFailures = []
-    trawlersSkippedFromOperation = []
     trawlerSearchResults = []
     trawlerDisplayNamesByRegisteredTrawler = [:]
     resultLimit = 0
@@ -493,12 +480,6 @@ public final class SearchInteraction {
   public var hasActiveDateRange: Bool {
     earliestMatchingArchiveRecordTimeInclusive != nil
       || latestMatchingArchiveRecordTimeInclusive != nil
-  }
-
-  public var hasSearchCriteria: Bool {
-    !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || registeredTrawler != nil
-      || hasActiveDateRange
   }
 
   public init(model: SearchModel, registeredTrawler: RegisteredTrawlerIdentity?) {

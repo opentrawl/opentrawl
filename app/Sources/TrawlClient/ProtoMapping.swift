@@ -13,13 +13,6 @@ func isValidAnchorIdentifier(_ anchor: RecordAnchorIdentifier) -> Bool {
   }
 }
 
-func isValidSemanticKind(_ value: String) -> Bool {
-  guard !value.isEmpty else { return false }
-  return value.utf8.allSatisfy {
-    ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 95
-  }
-}
-
 extension Trawl_App_TrawlerArchiveUpdateProgress {
   func decodedTrawlerArchiveUpdateProgress() throws -> TrawlerArchiveUpdateProgress {
     let updatingTrawler = updatingTrawler.decodedRegisteredTrawlerIdentity

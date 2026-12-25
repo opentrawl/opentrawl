@@ -19,11 +19,6 @@ enum OperationalCopy {
     static let continueWithoutAccess = "Skip for now"
   }
 
-  enum ArchiveBuild {
-    static let copyAIInstructions = "Copy instructions for your AI"
-    static let copiedAIInstructions = "Instructions copied"
-  }
-
   enum CommandDemo {
     static let terminalTitle = "trawl"
     static let changeDirectoryComment = "Open the command-line tool folder"
@@ -45,27 +40,12 @@ enum OperationalCopy {
   }
 
   enum AppStatus {
-    static let waiting = "Waiting"
-    static let building = "Building…"
-    static let finalising = "Finalising…"
-    static let searchable = "Searchable"
-    static let searchableWithFailedUpdate = "Search works · update failed"
-    static let updateFailed = "Update failed"
-    static let notSearchable = "Not searchable"
-    static let notInstalled = "Not installed"
-    static let notAvailable = "Not available"
     static let appsUnavailable = "Apps unavailable"
     static let statusCheckFailed = "OpenTrawl could not check your apps."
     static let statusCheckRecovery = "Try again. Apps that already work remain available."
   }
 
   enum Home {
-    static let unavailableApp =
-      "Not available. Other apps still work. Update your archive and try again."
-    static let copyAIPromptAction = "Copy prompt to connect your AI"
-    static let copiedAIPromptConfirmation = "Copied. Paste it into your AI."
-    static let copyTerminalCommandAction = "Copy command to use `trawl` in your Terminal"
-    static let copiedTerminalCommandConfirmation = "Copied. Paste it into Terminal."
     static let updatingArchive = "Updating your archive…"
     static let updatedAtFormat = "Updated at %1$@"
     static let lastUpdatedAtFormat = "Last updated at %1$@"
@@ -74,7 +54,6 @@ enum OperationalCopy {
 
   enum Connection {
     static let thisMac = "This Mac"
-    static let connectRemoteArchive = "Connect to a remote archive"
     static let sheetTitle = "Archive host"
     static let readOnlyBadge = "Read-only"
     static let connectedToLabel = "Connected to remote archive"

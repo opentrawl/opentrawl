@@ -3,18 +3,9 @@ import TrawlClient
 
 /// Explicit workspace destination so switching between home overview and search
 /// never depends on whether a query or phase happens to be active.
-public enum WorkspaceDestination: String, Sendable, Equatable, CaseIterable, Identifiable {
+public enum WorkspaceDestination: Sendable, Equatable {
   case overview
   case search
-
-  public var id: String { rawValue }
-
-  public var title: String {
-    switch self {
-    case .overview: "Overview"
-    case .search: "Search"
-    }
-  }
 }
 
 /// Stored user intent for the five local macOS apps that require Full Disk Access
@@ -331,14 +322,4 @@ public struct AppOperabilityState: Sendable, Equatable {
       needsAttention: true
     )
   }
-}
-
-/// Time span zoom strictly for the Overview weekly chart. Changing zoom never
-/// mutates the active Search tab date filter.
-public enum OverviewChartSpan: String, Sendable, Equatable, CaseIterable, Identifiable {
-  case oneYear = "1Y"
-  case fiveYears = "5Y"
-  case all = "All"
-
-  public var id: String { rawValue }
 }

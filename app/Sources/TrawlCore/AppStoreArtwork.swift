@@ -92,13 +92,6 @@ public actor AppStoreArtwork {
     return data
   }
 
-  static func allowsRedirect(from initialURL: URL, to destinationURL: URL) -> Bool {
-    guard let policy = try? ArtworkRedirectPolicy(initialURL: initialURL) else {
-      return false
-    }
-    return policy.allows(destinationURL)
-  }
-
   private static var defaultCacheDirectory: URL {
     FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("org.opentrawl.trawl/AppStoreArtwork", isDirectory: true)

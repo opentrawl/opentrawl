@@ -152,8 +152,7 @@ final class RemoteArchiveServerController {
     defaults: UserDefaults = .standard,
     stateRootURL: URL? = nil,
     isTailscaleInstalledProvider: @escaping @Sendable () -> Bool = RemoteArchiveServerController
-      .defaultIsTailscaleInstalled,
-    startImmediately: Bool = false
+      .defaultIsTailscaleInstalled
   ) {
     self.runtimeConfiguration = runtimeConfiguration
     self.defaults = defaults
@@ -174,10 +173,6 @@ final class RemoteArchiveServerController {
       fromStateRootURL: self.stateRootURL)
     self.isTailscaleAvailable = isTailscaleInstalledProvider()
     self.state = isRemoteArchiveMode ? .disabledInRemoteMode : .stopped
-
-    if startImmediately {
-      reconcileServerProcess()
-    }
   }
 
   func setSharingEnabled(_ enabled: Bool) {

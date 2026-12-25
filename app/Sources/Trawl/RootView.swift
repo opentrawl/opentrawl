@@ -22,7 +22,6 @@ struct RootView: View {
   @State private var appInstallations: MacAppInstallations
   @State private var trawlerIconStore: TrawlerIconStore
   @State private var destination: WorkspaceDestination = .overview
-  @State private var searchFocusRequestToken = 0
   @State private var isShowingConnectionPopover = false
   @State private var isShowingXSignInSheet = false
   @State private var accountConnectionError: String?
@@ -348,7 +347,6 @@ struct RootView: View {
       ArchiveWorkspaceView(
         client: client,
         trawlers: model.homeTrawlers,
-        searchableTrawlers: searchableHomeTrawlers,
         trawlerStatuses: model.trawlerStatuses,
         operabilityByID: operabilityByID,
         hostDisplayName: connectionStore.activeHostShortDisplayName,
@@ -356,7 +354,6 @@ struct RootView: View {
         isRemoteArchive: connectionStore.isRemote,
         hasCopiedAIPrompt: hasCopiedAIInstructions,
         hasCopiedPersonalWikiPrompt: hasCopiedPersonalWikiPrompt,
-        focusRequestToken: searchFocusRequestToken,
         destination: $destination,
         onCopyAIPrompt: {
           NSPasteboard.general.clearContents()
@@ -429,10 +426,6 @@ struct RootView: View {
     let config = NSWorkspace.OpenConfiguration()
     config.activates = true
     NSWorkspace.shared.openApplication(at: appURL, configuration: config)
-  }
-
-  private var searchableHomeTrawlers: [RestingTrawler] {
-    model.homeTrawlers.filter { $0.state != .comingSoon }
   }
 
   private func finishOnboarding() {
@@ -509,37 +502,6 @@ struct RootView: View {
       guard !Task.isCancelled else { return }
       hasCopiedPersonalWikiPrompt = false
     }
-  }
-}
-
-enum HomeTrawlerPresentation {
-  @MainActor
-  static func detailOverrides(
-    for trawlers: [RestingTrawler],
-    appInstallations: MacAppInstallations,
-    isRemoteArchive: Bool = false
-  ) -> [RegisteredTrawlerIdentity: String] {
-    Dictionary(
-      uniqueKeysWithValues: trawlers.compactMap { trawler in
-        switch trawler.state {
-        case .comingSoon:
-          return (trawler.id, HumanCopy.AppStatus.comingSoon)
-        case .failed, .skipped:
-          return (trawler.id, OperationalCopy.Home.unavailableApp)
-        case .ok:
-          guard !isRemoteArchive, !appInstallations.isAvailable(trawler.id) else { return nil }
-          return (trawler.id, HumanCopy.AppStatus.notInstalled)
-        }
-      })
-  }
-}
-
-struct AutomaticUpdateTaskID: Hashable {
-  let onboardingStage: OnboardingStage
-  let registeredTrawlers: [RegisteredTrawlerIdentity]
-
-  var shouldRun: Bool {
-    onboardingStage == .complete
   }
 }
 
