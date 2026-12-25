@@ -15,25 +15,9 @@ owns the records that cross into the CLI, the Mac app and later API clients.
 
 ## Command surface
 
-The examples below assume that the CLI executable is in the current directory
-as `./trawl`:
-
-```text
-./trawl
-./trawl --help
-./trawl status [TRAWLER] [FLAGS]
-./trawl update [TRAWLER ...] [FLAGS]
-./trawl search [WORDS ...] [FLAGS]
-./trawl who NAME [FLAGS]
-./trawl conversations [FLAGS]
-./trawl messages --conversation LINK [FLAGS]
-./trawl open LINK [FLAGS]
-./trawl TRAWLER COMMAND [ARGUMENTS] [FLAGS]
-```
-
 Root commands combine results from the relevant installed trawlers. A trawler
 namespace exposes its own archive commands. A declared namespace-root command
-can also run as `./trawl TRAWLER [FLAGS]`. Root help lists all visible commands;
+can also run as `trawl TRAWLER [FLAGS]`. Root help lists all visible commands;
 each command's `--help` describes its flags.
 
 The CLI writes human text. The Mac app and other structured clients consume
@@ -45,7 +29,6 @@ the shared protobuf messages directly.
 
 - the stable trawler identity, command name, display name and aliases;
 - the commands shown in the bare `trawl` overview;
-- the capabilities implemented by the trawler;
 - the trawler privacy boundary; and
 - every public trawler command, its arguments, flags and help placement.
 
@@ -71,6 +54,8 @@ ordering consistent.
 | photos | `PhotoListResponse` | `PhotoRecord` |
 | local photo days | `PhotoLocalDayListResponse` | `PhotoLocalDayRecord` |
 | photo layer | `PhotoInspectionResponse` | `OpenedPhotoRecord` |
+| result of a Photos step | `PhotosStepRunResponse` | none |
+| account connected or disconnected | `AccountConnectionChangeResponse` | none |
 
 These records carry typed human facts. A message has its time, people and their
 roles, text or media description, and conversation context. A conversation has
@@ -85,8 +70,10 @@ trawler-specific presentation:
 - `ConversationRecord`;
 - `PersonRecord`;
 - `CalendarEventRecord`;
+- `CalendarRecord`;
 - `OpenedNoteRecord`;
-- `OpenedPhotoRecord`; or
+- `OpenedPhotoRecord`;
+- `OpenedEmailMessageRecord`; or
 - `TrawlerSpecificOpenedRecordPresentation`.
 
 An opened message includes typed surrounding messages and the conversation
@@ -106,14 +93,13 @@ projects its calendar catalogue and events into shared calendar records. The
 CLI and Mac app can understand these concepts directly without depending on
 either provider archive.
 
-Gmail and X still use the generic presentation path. Moving each to a
-concrete typed projection is explicit current debt owned by its existing
-migration lane, not the intended end state.
+Money and X posts still use the generic presentation path. Moving each to a
+concrete typed projection is explicit current debt, not the intended end state.
 
 Photos search, listing, local days, inspection and CLI open use typed photo
 records. The app transport projects opened photo facts into the existing
 detail presentation through `trawlkit/render`, which supplies the same labels,
-values and order as CLI open. A native photo preview is not implemented.
+values and order as CLI open. The app shows them beside the picture.
 
 In the intended end state, the generic `TrawlerSpecificCommandResponse` and
 `TrawlerSpecificOpenedRecordPresentation` fallback is reserved for a genuinely
@@ -123,20 +109,17 @@ Generic messages carry the small typed list or detail content that every client
 understands. The provider owns the content and each client owns its layout.
 They do not carry the provider record, serialised bytes or a runtime type name.
 
-The CLI currently invokes trawler-specific commands and renders their list or
-detail response. The Mac app currently invokes only `status`, `update`,
-`search` and `open`. It can render a trawler-specific detail returned by
-`open`, but it does not currently invoke trawler-specific commands.
-
 The generic plugin presentation contract is closed. Its values are limited to:
 
 - text;
 - an unsigned count;
-- a time or calendar date; and
+- a time or calendar date;
+- an exact amount of money; and
 - an internal canonical record reference that TrawlKit converts to a link.
 
-A list has named columns and rows. A detail has a name, named fields and an
-optional text body. That is the entire shared presentation contract for
+A list has named columns and rows, and may have sections, footnotes and next
+commands. A detail has a name, named fields and an optional text body, and may
+have next commands. That is the entire shared presentation contract for
 uncommon command output. It presents bounded lists and details; it is not an
 arbitrary document language. Provider-native meaning stays with the provider.
 The contract contains no `Any`, JSON, generic map, type URL, byte payload,
@@ -158,7 +141,7 @@ Contacts display name against Apple's named people. Links use the shared short-r
 algorithm over present photos; browsing never creates an index or writes the
 archive.
 
-`trawl photos` lists newest photos and accepts `--on`, `--from`, `--to`,
+`trawl photos` lists newest photos and accepts `--on`, `--after`, `--before`,
 `--place`, `--person`, `--album`, `--camera` and `--favourite`. Date filters
 accept `YYYY-MM-DD` in the capture zone; both range endpoints are included.
 `--on` cannot be combined with a range. Name filters match Unicode text without
@@ -271,8 +254,8 @@ Each `TrawlerSearchMatch` carries:
 
 The root search operation assigns the link and combines the matches. The CLI
 renders comparable rows ordered by `when`, `match`, useful `who`, `where` and
-`what` context, `app`, then the `link`. Matched content gets the spare width.
-The CLI omits empty or repeated context.
+`what` context, then the `link`, which names the app. Matched content gets the
+spare width. The CLI omits empty or repeated context.
 
 Search returns the total match count when the trawler knows it, whether that
 count is a lower bound and whether more matches exist. `--limit` controls the
@@ -288,7 +271,7 @@ message count first when it orders several people.
 
 Every link shown by a root command is globally routable. It contains the
 trawler identity and a stable local alias. A person or agent can copy it into
-`./trawl open LINK` without selecting the trawler again.
+`trawl open LINK` without selecting the trawler again.
 
 Trawlers keep their canonical record references inside the typed and storage
 contracts. TrawlKit assigns and resolves links at the shared boundary. Human
@@ -299,11 +282,11 @@ matching item. The response also keeps the requested link and optional anchor
 identifier so each client can show the same target in its own layout. A record
 without that anchor opens at its start.
 
-`./trawl calendar calendars` returns a typed catalogue with each calendar's
-exact globally routable link. `./trawl calendar events LINK` accepts one of
+`trawl calendar calendars` returns a typed catalogue with each calendar's
+exact globally routable link. `trawl calendar events LINK` accepts one of
 these links and lists events from that calendar; it does not identify a
-calendar by its display name or account name. Calendar links are navigation
-links for this command rather than records accepted by root `open`.
+calendar by its display name or account name. Root `open` shows the calendar
+itself.
 
 Calendar records carry the account and an optional
 `CalendarOwnerOrPurposeAnnotation`. This is a user's stated owner or purpose,
@@ -332,7 +315,8 @@ calendars retain their intended context.
 - Detailed causes belong in run logs. Human errors do not give repair work to
   the user.
 - Read commands use existing local archives and do not change the original
-  apps. `update` is the explicit command that gets new items from apps.
+  apps. Opening a photo may also fetch its picture. `update` is the explicit
+  command that gets new items from apps.
 - Public commands do not prompt for interactive input.
 - Update progress uses typed protobuf events for the Mac app and stderr for the
   CLI.
