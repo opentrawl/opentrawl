@@ -27,10 +27,10 @@ public enum TrawlerArchiveUpdateTrigger: Sendable, Equatable {
 @MainActor
 @Observable
 public final class AppModel {
+  private static let automaticUpdateBaseDelay: Duration = .seconds(3_600)
+
   private let client: any TrawlClient
   private let permissionProbe: FullDiskAccessProbe
-  private let automaticUpdateBaseDelay: Duration
-  private let automaticUpdateSleep: @Sendable (Duration) async throws -> Void
   private let prepareSourceAppsForUpdate: @MainActor ([RegisteredTrawlerManifest]) async -> Void
 
   public private(set) var phase: HomePhase = .loading
@@ -141,10 +141,6 @@ public final class AppModel {
     client: any TrawlClient,
     permissionProbe: FullDiskAccessProbe = FullDiskAccessProbe(),
     defaults: UserDefaults = .standard,
-    automaticUpdateBaseDelay: Duration = .seconds(3_600),
-    automaticUpdateSleep: @escaping @Sendable (Duration) async throws -> Void = {
-      try await Task.sleep(for: $0)
-    },
     prepareSourceAppsForUpdate: @MainActor @escaping ([RegisteredTrawlerManifest]) async -> Void = {
       _ in
     }
@@ -153,8 +149,6 @@ public final class AppModel {
     self.permissionProbe = permissionProbe
     self.defaults = defaults
     self.fullDiskAccessChoice = FullDiskAccessChoice.load(from: defaults)
-    self.automaticUpdateBaseDelay = automaticUpdateBaseDelay
-    self.automaticUpdateSleep = automaticUpdateSleep
     self.prepareSourceAppsForUpdate = prepareSourceAppsForUpdate
   }
 
@@ -253,7 +247,7 @@ public final class AppModel {
   ) -> Duration {
     let multiplier = min(
       8, 1 << min(automaticUpdateFailureCount(for: registeredTrawler), 3))
-    return automaticUpdateBaseDelay * multiplier
+    return Self.automaticUpdateBaseDelay * multiplier
   }
 
   public func updateNow(
@@ -419,8 +413,8 @@ public final class AppModel {
       return .zero
     }
     let elapsed = Duration.seconds(Date().timeIntervalSince(lastUpdateTime))
-    guard elapsed < automaticUpdateBaseDelay else { return .zero }
-    return automaticUpdateBaseDelay - elapsed
+    guard elapsed < Self.automaticUpdateBaseDelay else { return .zero }
+    return Self.automaticUpdateBaseDelay - elapsed
   }
 
   public func runAutomaticUpdateLoop(
@@ -440,7 +434,7 @@ public final class AppModel {
     while !Task.isCancelled {
       guard let nextDelay = remaining.values.min() else { return }
       do {
-        try await automaticUpdateSleep(nextDelay)
+        try await Task.sleep(for: nextDelay)
       } catch {
         return
       }

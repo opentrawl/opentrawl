@@ -33,7 +33,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
 
   @State private var model: SearchModel
   @State private var interaction: SearchInteraction
-  @State private var trawlerResolver: SearchTrawlerResolver
   @State private var sidebarSelection: ArchiveSidebarSelection? = .overview
   @State private var columnVisibility: NavigationSplitViewVisibility = .all
   @State private var isShowingDatePicker = false
@@ -87,7 +86,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
     let searchModel = SearchModel(client: client)
     _model = State(initialValue: searchModel)
     _interaction = State(initialValue: SearchInteraction(model: searchModel, registeredTrawler: nil))
-    _trawlerResolver = State(initialValue: SearchTrawlerResolver(statuses: trawlerStatuses))
     _sidebarSelection = State(
       initialValue: destination.wrappedValue == .search ? .allItems : .overview
     )
@@ -391,8 +389,7 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
         }
       }
     }
-    .onChange(of: trawlerStatuses) { _, statuses in
-      trawlerResolver.replace(with: statuses)
+    .onChange(of: trawlerStatuses) {
       emptyBrowseCountByID = [:]
       searchMatchCountsFromLastSearchOfAllApps = nil
     }
@@ -644,14 +641,9 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
       },
       activeDateRangeLabel: activeDateRangeLabel,
       onClearDateRange: { interaction.clearDateRange() },
-      trawlerDisplayName: {
-        $0.map(trawlerDisplayName(for:))
-          ?? SearchTrawlerResolver.unavailableDisplayName
-      },
       showsTrawlerDisplayName: interaction.registeredTrawler == nil,
       committedQuery: model.committedInput?.query,
       resultLimit: model.resultLimit,
-      title: model.displayTitle(for:),
       selectedSearchMatchIdentifier: $interaction.selectedSearchMatchIdentifier,
       focus: $focus,
       onReturn: openSelectedResult,
@@ -703,19 +695,6 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
       return "at least \(total.formatted()) results"
     }
     return total == 1 ? "1 result" : "\(total.formatted()) results"
-  }
-
-  private func trawlerDisplayName(
-    for registeredTrawler: RegisteredTrawlerIdentity
-  ) -> String {
-    if registeredTrawler == selectedScopeTrawler?.id {
-      return selectedScopeTrawler?.registeredTrawlerDisplayName
-        ?? SearchTrawlerResolver.unavailableDisplayName
-    }
-    return model.trawlerDisplayName(
-      for: registeredTrawler,
-      resolvedName: trawlerResolver.displayName(for: registeredTrawler)
-    )
   }
 
   private func openLinkedRecord(

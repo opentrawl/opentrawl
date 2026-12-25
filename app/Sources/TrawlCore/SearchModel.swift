@@ -31,53 +31,6 @@ public struct SearchStateInput: Sendable, Equatable {
   }
 }
 
-public enum SearchStateEvent: Sendable, Equatable {
-  case loading(SearchStateInput)
-  case response(SearchStateInput, FederatedTrawlerSearchOperation)
-  case timedOut(SearchStateInput)
-  case searchFailed(SearchStateInput, String)
-  case opening(SearchMatchIdentifier)
-  case openResponse(SearchMatchIdentifier, OpenResponse)
-  case openFailed(SearchMatchIdentifier, String)
-}
-
-@MainActor
-@Observable
-public final class SearchTrawlerResolver {
-  public static let unavailableDisplayName = "Trawler name unavailable"
-
-  public private(set) var statuses: [TrawlerStatus]
-
-  public init(statuses: [TrawlerStatus], scopedStatus: TrawlerStatus? = nil) {
-    self.statuses = Self.includingScopedStatus(scopedStatus, in: statuses)
-  }
-
-  public func replace(with statuses: [TrawlerStatus], scopedStatus: TrawlerStatus? = nil) {
-    self.statuses = Self.includingScopedStatus(scopedStatus, in: statuses)
-  }
-
-  public func displayName(for registeredTrawler: RegisteredTrawlerIdentity) -> String? {
-    statuses.first(where: { $0.id == registeredTrawler })?
-      .registeredTrawlerManifest.registeredTrawlerDisplayName
-  }
-
-  public func displayNameOrUnavailable(
-    for registeredTrawler: RegisteredTrawlerIdentity
-  ) -> String {
-    displayName(for: registeredTrawler) ?? Self.unavailableDisplayName
-  }
-
-  private static func includingScopedStatus(
-    _ scopedStatus: TrawlerStatus?,
-    in statuses: [TrawlerStatus]
-  ) -> [TrawlerStatus] {
-    guard let scopedStatus, !statuses.contains(where: { $0.id == scopedStatus.id }) else {
-      return statuses
-    }
-    return statuses + [scopedStatus]
-  }
-}
-
 public enum SearchPhase: Sendable, Equatable {
   case idle
   case loading
@@ -100,11 +53,9 @@ public enum SearchOpenPhase: Sendable, Equatable {
 @Observable
 public final class SearchModel {
   public static let defaultWaitSeconds = 10
+  private static let pauseInTypingBeforeSearch: Duration = .milliseconds(180)
 
   private let client: any TrawlClient
-  private let debounce: Duration
-  private let waitLimit: Duration
-  private let observe: @Sendable (SearchStateEvent) -> Void
   private var generation: UInt64 = 0
   private var openGeneration: UInt64 = 0
 
@@ -136,16 +87,8 @@ public final class SearchModel {
     trawlerSearchResults.contains(where: \.totalSearchMatchesIsLowerBound)
   }
 
-  public init(
-    client: any TrawlClient,
-    debounce: Duration = .milliseconds(180),
-    waitLimit: Duration = .seconds(SearchModel.defaultWaitSeconds),
-    observe: @escaping @Sendable (SearchStateEvent) -> Void = { _ in }
-  ) {
+  public init(client: any TrawlClient) {
     self.client = client
-    self.debounce = debounce
-    self.waitLimit = waitLimit
-    self.observe = observe
   }
 
   /// Cancels work for an edited query without disturbing the page the person is reading.
@@ -197,10 +140,9 @@ public final class SearchModel {
     isLoadingMore = false
     loadMoreFailureMessage = nil
     phase = .loading
-    observe(.loading(input))
 
     do {
-      try await Task.sleep(for: debounce)
+      try await Task.sleep(for: Self.pauseInTypingBeforeSearch)
       guard token == generation else { return }
       let request = TrawlArchiveSearchRequest(
         searchQueryText: query,
@@ -210,7 +152,6 @@ public final class SearchModel {
         maximumReturnedSearchMatchCount: input.limit
       )
       let response = try await searchWithinLimit(request)
-      observe(.response(input, response))
       try Task.checkCancellation()
       guard token == generation else { return }
       applySearchResponse(response, for: input)
@@ -218,19 +159,16 @@ public final class SearchModel {
       return
     } catch is SearchWaitExpired {
       guard token == generation else { return }
-      observe(.timedOut(input))
       timedOutLocally = true
       phase = .timedOut
     } catch TrawlClientError.timedOut {
       guard token == generation else { return }
-      observe(.timedOut(input))
       timedOutLocally = true
       phase = .timedOut
     } catch TrawlClientError.cancelled {
       return
     } catch {
       guard token == generation else { return }
-      observe(.searchFailed(input, error.localizedDescription))
       phase = .failed(error.localizedDescription)
     }
   }
@@ -330,32 +268,21 @@ public final class SearchModel {
 
   public func open(_ searchMatch: SearchMatch) async {
     guard searchMatches.contains(searchMatch) else { return }
-    await openLink(searchMatch.trawlLink, anchor: searchMatch.recordAnchor, matchID: searchMatch.id)
-  }
-
-  public func open(link: GloballyRoutableTrawlLink, anchor: RecordAnchorIdentifier) async {
-    let matchID = SearchMatchIdentifier(trawlLink: link, recordAnchor: anchor)
-    await openLink(link, anchor: anchor, matchID: matchID)
+    await open(link: searchMatch.trawlLink, anchor: searchMatch.recordAnchor)
   }
 
   public func photoImageData(for link: GloballyRoutableTrawlLink) async throws -> Data? {
     try await client.photoImageData(for: link)
   }
 
-  private func openLink(
-    _ link: GloballyRoutableTrawlLink,
-    anchor: RecordAnchorIdentifier,
-    matchID: SearchMatchIdentifier
-  ) async {
+  public func open(link: GloballyRoutableTrawlLink, anchor: RecordAnchorIdentifier) async {
     openGeneration &+= 1
     let token = openGeneration
     openPhase = .loading
-    observe(.opening(matchID))
     do {
       let response = try await client.open(
         link: link,
         anchor: anchor)
-      observe(.openResponse(matchID, response))
       try Task.checkCancellation()
       guard token == openGeneration else { return }
       switch response.outcome {
@@ -382,7 +309,6 @@ public final class SearchModel {
       return
     } catch {
       guard token == openGeneration else { return }
-      observe(.openFailed(matchID, error.localizedDescription))
       if let clientError = error as? TrawlClientError, clientError == .timedOut {
         openPhase = .timedOut(error.localizedDescription)
       } else {
@@ -403,19 +329,6 @@ public final class SearchModel {
       return "\(trawlerDisplayName): \(failure.failureMessage)"
     }
     .joined(separator: " ")
-  }
-
-  public func trawlerDisplayName(
-    for registeredTrawler: RegisteredTrawlerIdentity,
-    resolvedName: String?
-  ) -> String {
-    resolvedName
-      ?? trawlerDisplayNamesByRegisteredTrawler[registeredTrawler]
-      ?? SearchTrawlerResolver.unavailableDisplayName
-  }
-
-  public func displayTitle(for searchMatch: SearchMatch) -> String {
-    searchMatch.title
   }
 
   public func clearOpenResult() {
@@ -441,13 +354,12 @@ public final class SearchModel {
     _ request: TrawlArchiveSearchRequest
   ) async throws -> FederatedTrawlerSearchOperation {
     let client = client
-    let waitLimit = waitLimit
     return try await withThrowingTaskGroup(of: FederatedTrawlerSearchOperation.self) { group in
       group.addTask {
         try await client.search(request)
       }
       group.addTask {
-        try await Task.sleep(for: waitLimit)
+        try await Task.sleep(for: .seconds(Self.defaultWaitSeconds))
         throw SearchWaitExpired()
       }
       defer { group.cancelAll() }

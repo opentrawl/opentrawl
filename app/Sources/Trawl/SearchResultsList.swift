@@ -37,11 +37,9 @@ struct SearchResultsList: View {
   let onSelectAppFilter: (RegisteredTrawlerIdentity?) -> Void
   let activeDateRangeLabel: String?
   let onClearDateRange: () -> Void
-  let trawlerDisplayName: (RegisteredTrawlerIdentity?) -> String
   let showsTrawlerDisplayName: Bool
   let committedQuery: String?
   let resultLimit: UInt32
-  let title: (SearchMatch) -> String
   @Binding var selectedSearchMatchIdentifier: SearchMatch.ID?
   @FocusState.Binding var focus: SearchFocus?
   let onReturn: () -> Void
@@ -163,9 +161,6 @@ struct SearchResultsList: View {
     ForEach(matches) { searchMatch in
       SearchResultRow(
         searchMatch: searchMatch,
-        rawTitle: title(searchMatch),
-        registeredTrawlerDisplayName: trawlerDisplayName(
-          searchMatch.registeredTrawler),
         showsTrawlerDisplayName: showsTrawlerDisplayName,
         isSelected: searchMatch.id == selectedSearchMatchIdentifier
       )
@@ -359,8 +354,6 @@ private struct SearchResultRow: View {
   @Environment(\.locale) private var locale
 
   let searchMatch: SearchMatch
-  let rawTitle: String
-  let registeredTrawlerDisplayName: String
   let showsTrawlerDisplayName: Bool
   let isSelected: Bool
 
@@ -368,8 +361,12 @@ private struct SearchResultRow: View {
     "like", "bookmark", "post", "repost", "mention", "reply", "dm",
   ]
 
+  private var registeredTrawlerDisplayName: String {
+    searchMatch.searchMatchPresentation.registeredTrawlerDisplayName
+  }
+
   private var displayTitle: String {
-    let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = searchMatch.title.trimmingCharacters(in: .whitespacesAndNewlines)
     if Self.isRawChatIdentifier(trimmed)
       || (searchMatch.registeredTrawler?.registeredTrawlerIdentity == "twitter"
         && Self.genericTwitterRoleTitles.contains(trimmed.lowercased()))
