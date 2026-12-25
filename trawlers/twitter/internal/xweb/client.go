@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -240,39 +242,35 @@ func (c *Client) FetchLikesPage(ctx context.Context, userID string, count int, c
 	return c.fetchGraphQLTimeline(ctx, WebEndpointLikes, "Likes", http.MethodGet, variables, timelineFeatures(), nil, extractUserTimelineInstructions)
 }
 
-func (c *Client) FetchUserTweetsPage(ctx context.Context, userID string, count int, cursor string) (WebTimelinePage, error) {
-	if count <= 0 {
-		count = 20
+// FetchSearchPage reads one page of X search results, newest post first. Its
+// cursor is the highest post ID the page may hold, so a later update can go on
+// from it.
+func (c *Client) FetchSearchPage(ctx context.Context, searchQuery string, count int, highestPostID string) (WebTimelinePage, error) {
+	if highestPostID != "" {
+		searchQuery += " max_id:" + highestPostID
 	}
-	variables := map[string]any{
-		"userId":                                 strings.TrimSpace(userID),
-		"count":                                  count,
-		"includePromotedContent":                 false,
-		"withQuickPromoteEligibilityTweetFields": true,
-		"withVoice":                              true,
-	}
-	if strings.TrimSpace(cursor) != "" {
-		variables["cursor"] = strings.TrimSpace(cursor)
-	}
-	fieldToggles := map[string]any{"withArticlePlainText": false}
-	return c.fetchGraphQLTimeline(ctx, WebEndpointAuthored, "UserTweets", http.MethodGet, variables, userTweetsFeatures(), fieldToggles, extractUserTimelineInstructions)
-}
-
-func (c *Client) FetchMentionsPage(ctx context.Context, handle string, count int, cursor string) (WebTimelinePage, error) {
-	if count <= 0 {
-		count = 20
-	}
-	handle = strings.TrimPrefix(strings.TrimSpace(handle), "@")
-	variables := map[string]any{
-		"rawQuery":    "@" + handle,
+	page, err := c.fetchGraphQLTimeline(ctx, WebEndpointSearch, "SearchTimeline", http.MethodPost, map[string]any{
+		"rawQuery":    searchQuery,
 		"count":       count,
 		"querySource": "typed_query",
 		"product":     "Latest",
+	}, searchFeatures(), nil, extractSearchTimelineInstructions)
+	if err != nil {
+		return page, err
 	}
-	if strings.TrimSpace(cursor) != "" {
-		variables["cursor"] = strings.TrimSpace(cursor)
+	page.NextCursor = ""
+	lowestPostID := int64(math.MaxInt64)
+	for _, tweet := range page.Tweets {
+		postID, err := strconv.ParseInt(tweet.ID, 10, 64)
+		if err != nil {
+			return page, fmt.Errorf("read X post ID: %w", err)
+		}
+		lowestPostID = min(lowestPostID, postID)
 	}
-	return c.fetchGraphQLTimeline(ctx, WebEndpointMentions, "SearchTimeline", http.MethodPost, variables, searchFeatures(), nil, extractSearchTimelineInstructions)
+	if len(page.Tweets) > 0 {
+		page.NextCursor = strconv.FormatInt(lowestPostID-1, 10)
+	}
+	return page, nil
 }
 
 func (c *Client) FetchDirectMessageInboxInitialState(ctx context.Context, ownerUserID string) (WebDirectMessageInboxPage, error) {
@@ -711,15 +709,6 @@ func timelineFeatures() map[string]bool {
 func bookmarksFeatures() map[string]bool {
 	f := timelineFeatures()
 	f["graphql_timeline_v2_bookmark_timeline"] = true
-	return f
-}
-
-func userTweetsFeatures() map[string]bool {
-	f := searchFeatures()
-	f["rweb_video_screen_enabled"] = false
-	f["responsive_web_profile_redirect_enabled"] = false
-	f["responsive_web_grok_analyze_post_followups_enabled"] = true
-	f["responsive_web_grok_show_grok_translated_post"] = true
 	return f
 }
 

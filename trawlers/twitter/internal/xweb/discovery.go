@@ -28,7 +28,6 @@ var (
 	fallbackGraphQLQueryIDs = map[string][]string{
 		"Bookmarks":      {"RV1g3b8n_SGOHwkqKYSCFw", "tmd4ifV8RHltzn8ymGg1aw"},
 		"Likes":          {"JR2gceKucIKcVNB_9JkhsA"},
-		"UserTweets":     {"Wms1GvIiHXAPBaCr9KblaA"},
 		"SearchTimeline": {"M1jEez78PEfVfbQLvlWMvQ", "5h0kNbk3ii97rmfY6CdgAA", "Tp1sewRU1AsZpBWhqCZicQ"},
 	}
 
@@ -67,12 +66,12 @@ var (
 			idIdx:   2,
 		},
 		{
-			pattern: regexp.MustCompile(`operationName\s*[:=]\s*["'](Bookmarks|Likes|UserTweets|SearchTimeline)["'][^}]{0,200}?queryId\s*[:=]\s*["']([^"']+)["']`),
+			pattern: regexp.MustCompile(`operationName\s*[:=]\s*["'](Bookmarks|Likes|SearchTimeline)["'][^}]{0,200}?queryId\s*[:=]\s*["']([^"']+)["']`),
 			opIdx:   1,
 			idIdx:   2,
 		},
 		{
-			pattern: regexp.MustCompile(`queryId\s*[:=]\s*["']([^"']+)["'][^}]{0,200}?operationName\s*[:=]\s*["'](Bookmarks|Likes|UserTweets|SearchTimeline)["']`),
+			pattern: regexp.MustCompile(`queryId\s*[:=]\s*["']([^"']+)["'][^}]{0,200}?operationName\s*[:=]\s*["'](Bookmarks|Likes|SearchTimeline)["']`),
 			opIdx:   2,
 			idIdx:   1,
 		},
@@ -182,7 +181,6 @@ func (c *Client) discoverFromXBundles(ctx context.Context) (discoveredWebClientM
 	targets := map[string]bool{
 		"Bookmarks":      true,
 		"Likes":          true,
-		"UserTweets":     true,
 		"SearchTimeline": true,
 	}
 	foundOps := map[string]bool{}

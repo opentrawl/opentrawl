@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,13 +17,14 @@ import (
 )
 
 const (
-	webSessionMinSyncInterval        = 15 * time.Minute
-	webSessionPageSize               = 20
-	webSessionDefaultIncrementalMax  = 5
-	webSessionDefaultMentionsMax     = 3
-	webSessionDefaultDMsMax          = 3
-	webSessionDefaultFullMax         = 50
-	webSessionBookmarkKnownStopCount = 3
+	webSessionMinSyncInterval           = 15 * time.Minute
+	webSessionPageSize                  = 20
+	webSessionPagesPerTimelineUpdate    = 5
+	webSessionPagesPerDirectMessageSync = 3
+	webSessionPagesPerFullUpdate        = 50
+	// X puts a post someone bookmarks or likes again back at the top, so one
+	// archived post does not show that everything below it is archived too.
+	consecutiveArchivedPostsThatEndTimelineWalk = 3
 )
 
 var (
@@ -148,25 +150,10 @@ func (s *webUpdateRunner) run() error {
 	}
 	s.reportProgress("identity", 1, 1, "verified @"+account.Username)
 
-	if err := s.syncTimelineFeed(xweb.WebEndpointBookmarks, "bookmarks", "bookmark", s.maxPagesFor(webSessionDefaultIncrementalMax), webSessionBookmarkKnownStopCount, func(cursor string) (xweb.WebTimelinePage, error) {
-		return s.client.FetchBookmarksPage(s.r.ctx, webSessionPageSize, cursor)
-	}); err != nil {
-		return err
-	}
-	if err := s.syncTimelineFeed(xweb.WebEndpointAuthored, "authored", "authored", s.maxPagesFor(webSessionDefaultIncrementalMax), 1, func(cursor string) (xweb.WebTimelinePage, error) {
-		return s.client.FetchUserTweetsPage(s.r.ctx, account.UserID, webSessionPageSize, cursor)
-	}); err != nil {
-		return err
-	}
-	if err := s.syncTimelineFeed(xweb.WebEndpointMentions, "mentions", "mention", s.maxPagesFor(webSessionDefaultMentionsMax), 1, func(cursor string) (xweb.WebTimelinePage, error) {
-		return s.client.FetchMentionsPage(s.r.ctx, account.Username, webSessionPageSize, cursor)
-	}); err != nil {
-		return err
-	}
-	if err := s.syncTimelineFeed(xweb.WebEndpointLikes, "likes", "like", s.maxPagesFor(webSessionDefaultIncrementalMax), 1, func(cursor string) (xweb.WebTimelinePage, error) {
-		return s.client.FetchLikesPage(s.r.ctx, account.UserID, webSessionPageSize, cursor)
-	}); err != nil {
-		return err
+	for _, timeline := range s.accountTimelines(account) {
+		if err := s.syncTimeline(timeline); err != nil {
+			return err
+		}
 	}
 	if err := s.syncDirectMessages(account.UserID); err != nil {
 		return err
@@ -231,116 +218,170 @@ func (s *webUpdateRunner) endpointInCooldown(endpoint xweb.WebEndpointName) (tim
 	return time.Time{}, false, nil
 }
 
-func (s *webUpdateRunner) syncTimelineFeed(
-	endpoint xweb.WebEndpointName,
-	phase string,
-	role string,
-	maxPages int,
-	knownStopThreshold int,
-	fetchPage func(cursor string) (xweb.WebTimelinePage, error),
-) error {
-	if resetAt, cooling, err := s.endpointInCooldown(endpoint); err != nil {
+// webAccountTimeline is one newest-first list of posts X keeps for the account.
+type webAccountTimeline struct {
+	endpoint  xweb.WebEndpointName
+	phase     string
+	role      string
+	fetchPage func(cursor string) (xweb.WebTimelinePage, error)
+	// newestPostFirst is false for bookmarks and likes, which X lists by when
+	// they were saved.
+	newestPostFirst  bool
+	holdsOnlyReposts bool
+}
+
+func (s *webUpdateRunner) accountTimelines(account xweb.AuthenticatedWebAccount) []webAccountTimeline {
+	searchTimeline := func(phase, role, searchQuery string, holdsOnlyReposts bool) webAccountTimeline {
+		return webAccountTimeline{endpoint: xweb.WebEndpointSearch, phase: phase, role: role, newestPostFirst: true, holdsOnlyReposts: holdsOnlyReposts, fetchPage: func(cursor string) (xweb.WebTimelinePage, error) {
+			return s.client.FetchSearchPage(s.r.ctx, searchQuery, webSessionPageSize, cursor)
+		}}
+	}
+	return []webAccountTimeline{
+		{endpoint: xweb.WebEndpointBookmarks, phase: "bookmarks", role: "bookmark", fetchPage: func(cursor string) (xweb.WebTimelinePage, error) {
+			return s.client.FetchBookmarksPage(s.r.ctx, webSessionPageSize, cursor)
+		}},
+		// X's profile timeline leaves out replies, so these come from search. A
+		// search for posts and reposts together sometimes returns the reposts
+		// alone, which hides that posts are missing.
+		searchTimeline("authored", "authored", "from:"+account.Username+" -filter:nativeretweets", false),
+		searchTimeline("reposts", "authored", "from:"+account.Username+" filter:nativeretweets", true),
+		searchTimeline("mentions", "mention", fmt.Sprintf("(@%s OR quoted_user_id:%s) -from:%s", account.Username, account.UserID, account.Username), false),
+		{endpoint: xweb.WebEndpointLikes, phase: "likes", role: "like", fetchPage: func(cursor string) (xweb.WebTimelinePage, error) {
+			return s.client.FetchLikesPage(s.r.ctx, account.UserID, webSessionPageSize, cursor)
+		}},
+	}
+}
+
+// syncTimeline archives the newest posts of a timeline and then goes on with
+// the gaps earlier updates left, as far as this update's pages reach.
+func (s *webUpdateRunner) syncTimeline(timeline webAccountTimeline) error {
+	if resetAt, cooling, err := s.endpointInCooldown(timeline.endpoint); err != nil {
 		return err
 	} else if cooling {
 		if s.r.log != nil {
-			_ = s.r.log.Info("xweb_endpoint_cooldown_skip", fmt.Sprintf("endpoint=%s reset_at=%s", endpoint, resetAt.UTC().Format(time.RFC3339)))
+			_ = s.r.log.Info("xweb_endpoint_cooldown_skip", fmt.Sprintf("endpoint=%s reset_at=%s", timeline.endpoint, resetAt.UTC().Format(time.RFC3339)))
 		}
-		s.rateLimited = append(s.rateLimited, string(endpoint))
+		s.rateLimited = append(s.rateLimited, timeline.phase)
 		return nil
 	}
-
-	cursor := ""
-	seenCursors := map[string]struct{}{}
-	consecutiveKnown := 0
-	for pageNum := 0; pageNum < maxPages; pageNum++ {
-		page, err := fetchPage(cursor)
+	walk, err := s.st.TimelineWalk(s.r.ctx, timeline.phase)
+	if err != nil {
+		return err
+	}
+	consecutiveArchivedPosts, consecutivePostsWithoutGapBelow := 0, 0
+	for range s.maxPagesFor(webSessionPagesPerTimelineUpdate) {
+		page, err := timeline.fetchPage(walk.Cursor)
+		var rateLimited *xweb.WebRateLimitedError
+		if errors.As(err, &rateLimited) {
+			s.rateLimited = append(s.rateLimited, timeline.phase)
+			return nil
+		}
 		if err != nil {
-			var rlErr *xweb.WebRateLimitedError
-			if errors.As(err, &rlErr) {
-				s.rateLimited = append(s.rateLimited, string(endpoint))
-				return nil
-			}
-			return err
+			return fmt.Errorf("read X %s: %w", timeline.phase, err)
 		}
 
 		now := s.now()
-		tweets := make([]store.Tweet, 0, len(page.Tweets))
-		roles := make([]store.Role, 0, len(page.Tweets))
-		profiles := make([]store.Profile, 0, len(page.Profiles))
-		for _, p := range page.Profiles {
-			if strings.TrimSpace(p.AuthorID) == "" {
-				continue
-			}
-			profiles = append(profiles, store.Profile{
-				AuthorID:    p.AuthorID,
-				Handle:      p.Handle,
-				DisplayName: p.DisplayName,
+		archivePage := store.LivePage{UpdatedAt: now}
+		for _, profile := range page.Profiles {
+			archivePage.Profiles = append(archivePage.Profiles, store.Profile{
+				AuthorID:    profile.AuthorID,
+				Handle:      profile.Handle,
+				DisplayName: profile.DisplayName,
 				LastSeenAt:  now,
 			})
 		}
-
-		hitKnownBoundary := false
-		pageNewCount := 0
-		for _, wt := range page.Tweets {
-			knownRole, err := s.st.HasRole(s.r.ctx, wt.ID, role)
+		walkPage := store.TimelineWalkPage{NextCursor: page.NextCursor, HoldsPosts: len(page.Tweets) > 0}
+		newPosts := 0
+		for _, webTweet := range page.Tweets {
+			archivedAt, archived, err := s.st.RoleFirstSeenAt(s.r.ctx, webTweet.ID, timeline.role)
 			if err != nil {
 				return err
 			}
-			if !s.r.c.updateOpts.full && knownRole {
-				// A pinned post can predate every chronological item on the page
-				// and must not trigger the incremental catch-up stop.
-				if wt.PinnedInTimeline {
-					continue
-				}
-				consecutiveKnown++
-				if consecutiveKnown >= knownStopThreshold {
-					hitKnownBoundary = true
-					break
-				}
+			archivePage.Tweets = append(archivePage.Tweets, storeTweetFromWeb(webTweet, now))
+			if !archived {
+				newPosts++
+				archivePage.Roles = append(archivePage.Roles, store.Role{TweetID: webTweet.ID, Role: timeline.role, FirstSeenAt: now, LastSeenAt: now})
+				consecutiveArchivedPosts, consecutivePostsWithoutGapBelow = 0, 0
 				continue
 			}
-			if !wt.PinnedInTimeline {
-				consecutiveKnown = 0
+			consecutiveArchivedPosts++
+			consecutivePostsWithoutGapBelow++
+			if archivedAt.After(walk.NoGapBelowPostsArchivedBy) {
+				consecutivePostsWithoutGapBelow = 0
 			}
-			if !knownRole {
-				pageNewCount++
-			}
-			tweets = append(tweets, storeTweetFromWeb(wt, now))
-			roles = append(roles, store.Role{
-				TweetID:     wt.ID,
-				Role:        role,
-				FirstSeenAt: now,
-				LastSeenAt:  now,
-			})
+			postsThatEndWalk := min(consecutiveArchivedPostsThatEndTimelineWalk, len(page.Tweets))
+			walkPage.ReachesArchivedPosts = walkPage.ReachesArchivedPosts || consecutiveArchivedPosts >= postsThatEndWalk
+			walkPage.ReachesPostsWithoutGapBelow = walkPage.ReachesPostsWithoutGapBelow || consecutivePostsWithoutGapBelow >= postsThatEndWalk
 		}
-
-		if len(tweets) > 0 || len(profiles) > 0 {
-			if err := s.st.CommitLivePage(s.r.ctx, store.LivePage{
-				Tweets:    tweets,
-				Roles:     roles,
-				Profiles:  profiles,
-				UpdatedAt: now,
-			}); err != nil {
+		if walkPage.HoldsPosts && timeline.newestPostFirst {
+			walkPage.SkipsArchivedPosts, err = s.pageSkipsArchivedPosts(timeline, page, walk)
+			if err != nil {
 				return err
 			}
-			s.addedTweets += pageNewCount
 		}
-		s.reportProgress(phase, int64(len(tweets)), int64(len(page.Tweets)), fmt.Sprintf("%s stored %d tweets", phase, len(tweets)))
+		if s.r.log != nil && (walkPage.SkipsArchivedPosts || !walkPage.HoldsPosts) {
+			_ = s.r.log.Info("xweb_page_without_the_posts_that_come_next", "timeline="+timeline.phase)
+		}
+		readsOn := walkPage.HoldsPosts && page.NextCursor != "" && page.NextCursor != walk.Cursor
+		if s.r.c.updateOpts.full {
+			// A full sweep reads its pages whatever they hold, and leaves the
+			// gaps to the updates after it.
+			walk.Cursor = page.NextCursor
+		} else {
+			readCursor := walk.Cursor
+			readsOn = walk.MoveOn(walkPage)
+			archivePage.States = walk.States(now)
+			if walk.Cursor != readCursor && walk.Cursor != page.NextCursor {
+				consecutiveArchivedPosts, consecutivePostsWithoutGapBelow = 0, 0
+			}
+		}
+		if err := s.st.CommitLivePage(s.r.ctx, archivePage); err != nil {
+			return err
+		}
+		s.addedTweets += newPosts
+		s.reportProgress(timeline.phase, int64(newPosts), int64(len(page.Tweets)), fmt.Sprintf("%s stored %d new posts", timeline.phase, newPosts))
 
+		if !readsOn {
+			return nil
+		}
 		if page.RateLimit.HasQuota && page.RateLimit.Remaining <= s.policy.RemainingSafetyFloor && !page.RateLimit.ResetAt.IsZero() {
-			s.rateLimited = append(s.rateLimited, string(endpoint))
+			s.rateLimited = append(s.rateLimited, timeline.phase)
 			return nil
 		}
-		if hitKnownBoundary || page.NextCursor == "" || len(page.Tweets) == 0 {
-			return nil
-		}
-		if _, dup := seenCursors[page.NextCursor]; dup {
-			return nil
-		}
-		seenCursors[page.NextCursor] = struct{}{}
-		cursor = page.NextCursor
 	}
 	return nil
+}
+
+// archivedPostsThatShowPageSkipsPosts is more than X removes in a row.
+const archivedPostsThatShowPageSkipsPosts = 5
+
+// pageSkipsArchivedPosts reports whether a page goes past the archived posts
+// that come next in the timeline and holds none of them. X's search sometimes
+// answers with a few posts from months ago.
+func (s *webUpdateRunner) pageSkipsArchivedPosts(timeline webAccountTimeline, page xweb.WebTimelinePage, walk *store.TimelineWalk) (bool, error) {
+	nextArchivedPostIDs, err := s.st.NewestPostIDsWithoutGapBelow(s.r.ctx, walk, timeline.role, timeline.holdsOnlyReposts, walk.Cursor)
+	if err != nil {
+		return false, err
+	}
+	passedArchivedPosts := 0
+	for _, archivedPostID := range nextArchivedPostIDs {
+		if postIDIsOlder(archivedPostID, page.NextCursor) {
+			break
+		}
+		if slices.ContainsFunc(page.Tweets, func(tweet xweb.WebTweet) bool { return tweet.ID == archivedPostID }) {
+			return false, nil
+		}
+		passedArchivedPosts++
+	}
+	return passedArchivedPosts >= archivedPostsThatShowPageSkipsPosts, nil
+}
+
+// postIDIsOlder relies on X giving later posts higher numbers.
+func postIDIsOlder(left, right string) bool {
+	if len(left) != len(right) {
+		return len(left) < len(right)
+	}
+	return left < right
 }
 
 func (s *webUpdateRunner) syncDirectMessages(ownerUserID string) error {
@@ -381,7 +422,7 @@ func (s *webUpdateRunner) syncDirectMessages(ownerUserID string) error {
 	if !shouldPaginate {
 		return nil
 	}
-	maxPages := s.maxPagesFor(webSessionDefaultDMsMax)
+	maxPages := s.maxPagesFor(webSessionPagesPerDirectMessageSync)
 	for _, stream := range []struct {
 		kind   string
 		cursor string
@@ -478,7 +519,7 @@ func (s *webUpdateRunner) maxPagesFor(defaultIncremental int) int {
 		return s.r.c.updateOpts.maxPages
 	}
 	if s.r.c.updateOpts.full {
-		return webSessionDefaultFullMax
+		return webSessionPagesPerFullUpdate
 	}
 	return defaultIncremental
 }

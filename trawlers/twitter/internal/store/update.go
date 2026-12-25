@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -210,13 +211,14 @@ func (s *Store) HasRole(ctx context.Context, tweetID, role string) (bool, error)
 	return err == nil, err
 }
 
-func (s *Store) HasTweet(ctx context.Context, tweetID string) (bool, error) {
-	var exists int
-	err := s.db.QueryRowContext(ctx, `select 1 from tweets where id = ? limit 1`, tweetID).Scan(&exists)
-	if err == sql.ErrNoRows {
-		return false, nil
+// RoleFirstSeenAt reports when the archive first stored a post in a role.
+func (s *Store) RoleFirstSeenAt(ctx context.Context, tweetID, role string) (time.Time, bool, error) {
+	var firstSeenAt string
+	err := s.db.QueryRowContext(ctx, `select first_seen_at from tweet_roles where tweet_id = ? and role = ?`, tweetID, role).Scan(&firstSeenAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
 	}
-	return err == nil, err
+	return parseStoredTime(firstSeenAt), err == nil, err
 }
 
 // StalestAuthored bounds metric-refresh spend: only tweets from the last 90
