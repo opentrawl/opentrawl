@@ -312,13 +312,6 @@ struct HealthPushView: View {
                     set: { store.setLocationTrackingEnabled($0) }
                 )
             )
-            Toggle(
-                "Filming Walk Boost (1m / 1s continuous)",
-                isOn: Binding(
-                    get: { store.isFilmingWalkModeEnabled },
-                    set: { store.setFilmingWalkModeEnabled($0) }
-                )
-            )
             LabeledContent("Permission", value: store.locationAuthorizationText)
             LabeledContent("Delivered points", value: summary.uploadedItemCount.formatted())
             if summary.pendingBatchCount > 0 {
@@ -340,7 +333,7 @@ struct HealthPushView: View {
         } header: {
             Text("Location History")
         } footer: {
-            Text("Uses Always location with the Dynamic Island blue pill hidden, 5m walking fidelity, auto-pause when stationary, and Visit/SLC wakeups.")
+            Text("Single automatic mode: 5m walking fidelity while moving, auto-pause when stationary, Visit and Significant Location wakeups, and Always permission hides the blue Dynamic Island pill.")
         }
         .monospacedDigit()
     }

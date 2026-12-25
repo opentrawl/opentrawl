@@ -36,13 +36,20 @@ public enum OpenTrawlSharedContainer {
         "archive-token:" + RemoteArchiveEndpointConfiguration.originKey(for: url)
     }
 
-    /// Resolves the paired home archive endpoint from shared App Group defaults
-    /// or the shared Keychain access group, so the Share Extension and App
-    /// Intents can upload immediately over Tailscale without opening the main app.
+    /// Resolves the paired home archive endpoint from shared App Group defaults,
+    /// the shared Keychain access group, or iCloud Keychain auto-pairing so the
+    /// Share Extension and App Intents work automatically over Tailscale even
+    /// before the user opens the main app.
     public static func loadPairedEndpointConfiguration(
         credentialStore: any SecretCredentialStore = KeychainSecretCredentialStore(),
         fallbackDefaults: UserDefaults = .standard
     ) -> RemoteArchiveEndpointConfiguration? {
+        if let cloudRecord = ICloudPairingStore().read(),
+           let cloudURL = RemoteArchiveEndpointConfiguration.normalizedServerBaseURL(from: cloudRecord.serverBaseURLString),
+           RemoteArchiveEndpointConfiguration.usesEncryptedOrLoopbackTransport(for: cloudURL),
+           !cloudRecord.bearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return RemoteArchiveEndpointConfiguration(serverBaseURL: cloudURL, bearerToken: cloudRecord.bearerToken)
+        }
         let groupDefaults = sharedDefaults()
         let keychainAddress = credentialStore
             .readSecret(account: savedServerAddressKeychainAccount)
@@ -51,14 +58,15 @@ public enum OpenTrawlSharedContainer {
             ?? keychainAddress
             ?? fallbackDefaults.string(forKey: savedServerAddressKey)
             ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !rawAddress.isEmpty,
-              let url = RemoteArchiveEndpointConfiguration.normalizedServerBaseURL(from: rawAddress),
-              let tokenData = credentialStore.readSecret(account: tokenAccount(for: url)),
-              let token = String(data: tokenData, encoding: .utf8),
-              !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return nil
+        if !rawAddress.isEmpty,
+           let url = RemoteArchiveEndpointConfiguration.normalizedServerBaseURL(from: rawAddress),
+           RemoteArchiveEndpointConfiguration.usesEncryptedOrLoopbackTransport(for: url),
+           let tokenData = credentialStore.readSecret(account: tokenAccount(for: url)),
+           let token = String(data: tokenData, encoding: .utf8),
+           !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return RemoteArchiveEndpointConfiguration(serverBaseURL: url, bearerToken: token)
         }
-        return RemoteArchiveEndpointConfiguration(serverBaseURL: url, bearerToken: token)
+        return nil
     }
 
     public static func mirrorServerAddressToSharedDefaults(

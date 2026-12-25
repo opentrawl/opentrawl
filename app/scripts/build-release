@@ -192,6 +192,9 @@ if [[ -n "$provisioning_profile" ]]; then
   plutil -insert "$application_identifier_key" -string "$application_identifier" "$entitlements"
   plutil -insert "$team_identifier_key" -string "$team_identifier" "$entitlements"
   plutil -insert keychain-access-groups -array "$entitlements"
+  shared_keychain_group="${team_identifier}.org.opentrawl.shared"
+  shared_keychain_group_allowed=0
+  shared_keychain_group_inserted=0
   for ((group_index = 0; group_index < keychain_group_count; group_index++)); do
     keychain_group="$(plutil -extract "Entitlements.keychain-access-groups.$group_index" raw -expect string "$decoded_profile")"
     if [[ "$keychain_group" == *\* ]]; then
@@ -200,10 +203,19 @@ if [[ -n "$provisioning_profile" ]]; then
         echo "build-release: wildcard keychain access group does not cover $bundle_identifier" >&2
         exit 1
       }
+      if [[ "$shared_keychain_group" == "${keychain_group%\*}"* ]]; then
+        shared_keychain_group_allowed=1
+      fi
       keychain_group="$application_identifier"
+    elif [[ "$keychain_group" == "$shared_keychain_group" ]]; then
+      shared_keychain_group_allowed=1
+      shared_keychain_group_inserted=1
     fi
     plutil -insert keychain-access-groups -string "$keychain_group" -append "$entitlements"
   done
+  if [[ "$shared_keychain_group_allowed" -eq 1 && "$shared_keychain_group_inserted" -eq 0 ]]; then
+    plutil -insert keychain-access-groups -string "$shared_keychain_group" -append "$entitlements"
+  fi
 fi
 
 mkdir -p "$output"
@@ -313,6 +325,9 @@ plutil -insert SUAllowsAutomaticUpdates -bool true "$info"
 plutil -insert SUEnableSystemProfiling -bool false "$info"
 plutil -insert SUShowReleaseNotes -bool true "$info"
 plutil -insert SUVerifyUpdateBeforeExtraction -bool true "$info"
+if [[ "${shared_keychain_group_allowed:-0}" -eq 1 ]]; then
+  plutil -insert OpenTrawlSharedKeychainGroup -string "$shared_keychain_group" "$info"
+fi
 /usr/libexec/PlistBuddy \
   -c "Add :NSAppTransportSecurity dict" \
   -c "Add :NSAppTransportSecurity:NSExceptionDomains dict" \

@@ -763,6 +763,16 @@ func ingestDawarichJSONElement(raw []byte, writer *locationPointBatchWriter) err
 }
 
 func streamDawarichCSV(reader *bufio.Reader, writer *locationPointBatchWriter) error {
+	return streamDawarichCSVPoints(reader, writer.writePoint, func() {
+		writer.stats.pointsSkipped++
+	})
+}
+
+func streamDawarichCSVPoints(
+	reader *bufio.Reader,
+	emitPoint func(*contract.LocationPoint) error,
+	onSkippedRow func(),
+) error {
 	csvReader := csv.NewReader(reader)
 	csvReader.FieldsPerRecord = -1
 	csvReader.LazyQuotes = true
@@ -830,6 +840,11 @@ func streamDawarichCSV(reader *bufio.Reader, writer *locationPointBatchWriter) e
 		}
 		return flexibleFloat64{value: v, valid: true}
 	}
+	markSkipped := func() {
+		if onSkippedRow != nil {
+			onSkippedRow()
+		}
+	}
 
 	for {
 		row, readErr := csvReader.Read()
@@ -837,7 +852,7 @@ func streamDawarichCSV(reader *bufio.Reader, writer *locationPointBatchWriter) e
 			break
 		}
 		if readErr != nil {
-			writer.stats.pointsSkipped++
+			markSkipped()
 			continue
 		}
 
@@ -895,10 +910,10 @@ func streamDawarichCSV(reader *bufio.Reader, writer *locationPointBatchWriter) e
 
 		point, ok := fields.toLocationPoint(nil)
 		if !ok {
-			writer.stats.pointsSkipped++
+			markSkipped()
 			continue
 		}
-		if err := writer.writePoint(point); err != nil {
+		if err := emitPoint(point); err != nil {
 			return err
 		}
 	}

@@ -91,6 +91,11 @@ func (a *App) TrawlerCommands() []trawlkit.TrawlerCommand {
 		daysAfter  string
 		daysBefore string
 		daysLimit  int
+
+		compareAfter       string
+		compareBefore      string
+		compareMaxAccuracy float64
+		compareDawarichCSV string
 	)
 
 	commands = append(commands,
@@ -211,6 +216,21 @@ func (a *App) TrawlerCommands() []trawlkit.TrawlerCommand {
 			},
 			ExecuteTrawlerCommand: func(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
 				return runLocationDaysCommand(ctx, req, daysAfter, daysBefore, daysLimit)
+			},
+		},
+		trawlkit.TrawlerCommand{
+			TrawlerCommandName:               "compare",
+			TrawlerCommandHelpDescription:    "Compare OpenTrawl passive location tracking against Dawarich over an overlapping time window",
+			TrawlerCommandDiscoveryPlacement: trawlkit.TrawlerCommandShownOnlyInTrawlerNamespaceHelp,
+			TrawlerCommandArchiveAccess:      trawlkit.TrawlerCommandArchiveAccessRequired,
+			RegisterTrawlerCommandFlags: func(fs *flag.FlagSet) {
+				fs.StringVar(&compareAfter, "after", "", "Start time (RFC3339 or YYYY-MM-DD)")
+				fs.StringVar(&compareBefore, "before", "", "End time (RFC3339 or YYYY-MM-DD)")
+				fs.Float64Var(&compareMaxAccuracy, "max-accuracy", defaultTrackMaxAccuracyMeters, "Maximum horizontal accuracy in meters (0 disables filter)")
+				fs.StringVar(&compareDawarichCSV, "dawarich-csv", "", "Optional path to a fresh Dawarich CSV export to compare without importing")
+			},
+			ExecuteTrawlerCommand: func(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
+				return runLocationCompareCommand(ctx, req, compareAfter, compareBefore, compareMaxAccuracy, compareDawarichCSV)
 			},
 		},
 	)
@@ -363,6 +383,51 @@ func runLocationDaysCommand(
 		return nil, err
 	}
 	return buildLocationDaysPresentation(days), nil
+}
+
+func runLocationCompareCommand(
+	ctx context.Context,
+	req *trawlkit.TrawlerCommandExecutionRequest,
+	afterRaw string,
+	beforeRaw string,
+	maxAccuracyMeters float64,
+	dawarichCSVFilePath string,
+) (*command.TrawlerCommandResponse, error) {
+	var afterUTC, beforeUTC time.Time
+	if strings.TrimSpace(afterRaw) != "" {
+		parsed, err := flags.Date(afterRaw)
+		if err != nil {
+			return nil, render.DateOptionNeedsTime("--after")
+		}
+		afterUTC = parsed
+	}
+	if strings.TrimSpace(beforeRaw) != "" {
+		parsed, err := flags.ParseDateOrTimeThroughEndOfEnteredPrecision(beforeRaw)
+		if err != nil {
+			return nil, render.DateOptionNeedsTime("--before")
+		}
+		beforeUTC = parsed
+	}
+	if !afterUTC.IsZero() && !beforeUTC.IsZero() && beforeUTC.Before(afterUTC) {
+		return nil, errors.New("--before must not be earlier than --after")
+	}
+	if !isFiniteFloat64(maxAccuracyMeters) || maxAccuracyMeters < 0 {
+		return nil, errors.New("--max-accuracy must be zero or positive")
+	}
+	db := req.OpenedTrawlerArchiveStore.DB()
+	if err := ensureLocationArchiveSchema(ctx, db); err != nil {
+		return nil, err
+	}
+	report, err := buildLocationSourceComparison(ctx, db, locationSourceComparisonOptions{
+		afterUTC:            afterUTC,
+		beforeUTC:           beforeUTC,
+		maxAccuracyMeters:   maxAccuracyMeters,
+		dawarichCSVFilePath: dawarichCSVFilePath,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return buildLocationSourceComparisonPresentation(report), nil
 }
 
 func (*App) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*status.TrawlerStatusResponse, error) {

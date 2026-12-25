@@ -18,6 +18,7 @@ struct OpenTrawlApp: App {
             case .active:
                 Task {
                     await delegate.store.bootstrapPairFromEnvironmentIfPresent()
+                    await delegate.store.adoptICloudPairingIfAvailable()
                     await delegate.store.refreshHomeStatus()
                     await delegate.store.flushAllPendingOutboxes()
                     if delegate.store.isRemindersPushEnabled {
@@ -61,6 +62,7 @@ struct OpenTrawlRootView: View {
         .tint(TrawlDesign.Colors.selectBlue)
         .task {
             await store.bootstrapPairFromEnvironmentIfPresent()
+            await store.adoptICloudPairingIfAvailable()
             await store.refreshOutboxSummary()
         }
     }

@@ -34,14 +34,56 @@ struct RemoteArchiveLocalAccessTokenSummary: Sendable, Equatable {
   }
 
   private struct StoredTokenRecord: Decodable {
+    let tokenIdentifier: String?
     let allowedSurface: String?
+    let allSourcesAllowed: Bool?
+    let allowedIngestSources: [String]?
     let expiresTime: String?
     let revokedTime: String?
 
     enum CodingKeys: String, CodingKey {
+      case tokenIdentifier = "token_id"
       case allowedSurface = "allowed_surface"
+      case allSourcesAllowed = "all_sources_allowed"
+      case allowedIngestSources = "allowed_ingest_sources"
       case expiresTime = "expires_time"
       case revokedTime = "revoked_time"
+    }
+  }
+
+  static func isTokenActiveWithFullIngest(
+    tokenIdentifier: String,
+    inStateRootURL stateRootURL: URL,
+    now: Date = Date()
+  ) -> Bool {
+    guard !tokenIdentifier.isEmpty else { return false }
+    let fileURL = stateRootURL
+      .appending(path: "agent-access", directoryHint: .isDirectory)
+      .appending(path: "access-tokens.json", directoryHint: .notDirectory)
+    guard let data = try? Data(contentsOf: fileURL),
+      let decoded = try? JSONDecoder().decode(StoredTokenFile.self, from: data),
+      let tokens = decoded.agentAccessTokens
+    else {
+      return false
+    }
+    let requiredIngest: Set<String> = ["health", "inbox", "location", "reminders"]
+    return tokens.contains { token in
+      guard token.tokenIdentifier == tokenIdentifier,
+        token.allowedSurface == "local",
+        token.revokedTime == nil,
+        token.allSourcesAllowed == true
+      else {
+        return false
+      }
+      if let rawExpiry = token.expiresTime?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !rawExpiry.isEmpty
+      {
+        guard let expiryDate = parseRFC3339Date(rawExpiry), now < expiryDate else {
+          return false
+        }
+      }
+      let grantedIngest = Set(token.allowedIngestSources ?? [])
+      return requiredIngest.isSubset(of: grantedIngest)
     }
   }
 
@@ -118,6 +160,8 @@ final class RemoteArchiveServerController {
   private var isShuttingDown = false
   private var supervisionGeneration: UInt64 = 0
   private var receivedPreferredRemoteArchiveAddress = false
+  private var publishedICloudPairingAddress: String?
+  private var isPublishingICloudPairing = false
 
   private(set) var explicitUserPreference: Bool?
   private(set) var isRemoteArchiveMode: Bool
@@ -283,6 +327,9 @@ final class RemoteArchiveServerController {
                 self.receivedPreferredRemoteArchiveAddress = true
               }
               self.state = .running(advertisedAddress: parsedAddress.address)
+              if parsedAddress.isPreferredRemoteArchiveLine {
+                self.publishICloudPairingIfNeeded(advertisedAddress: parsedAddress.address)
+              }
             }
           }
         }
@@ -427,6 +474,164 @@ final class RemoteArchiveServerController {
       "/usr/bin/tailscale",
     ]
     return candidates.contains { FileManager.default.isExecutableFile(atPath: $0) }
+  }
+
+  /// Publishes this Mac's Tailscale archive URL and one reusable all-sources
+  /// device token into the user's end-to-end encrypted iCloud Keychain so their
+  /// iPhone and Share Sheet pair automatically without manual tokens or QR codes.
+  private func publishICloudPairingIfNeeded(advertisedAddress: String) {
+    // Only publish from the signed OpenTrawl Mac app bundle, never unit tests.
+    guard Bundle.main.bundleIdentifier == "org.opentrawl.trawl" else { return }
+    guard !isRemoteArchiveMode, !isPublishingICloudPairing else { return }
+    guard let normalizedURL = RemoteArchiveEndpointConfiguration.normalizedServerBaseURL(from: advertisedAddress),
+      let host = normalizedURL.host?.lowercased(),
+      host != "127.0.0.1",
+      host != "localhost",
+      host != "::1"
+    else {
+      return
+    }
+    let normalizedAddress = normalizedURL.absoluteString
+    if publishedICloudPairingAddress == normalizedAddress {
+      return
+    }
+
+    let store = ICloudPairingStore()
+    let hostName = RemoteArchiveEndpointConfiguration.shortDisplayHostName(for: normalizedURL)
+    switch store.readResult() {
+    case .unavailable(let status):
+      Self.logger.info("Skipping iCloud Keychain pairing publish (keychain unavailable, OSStatus \(status))")
+      return
+    case .found(let existing):
+      if existing.serverBaseURLString == normalizedAddress,
+        RemoteArchiveLocalAccessTokenSummary.isTokenActiveWithFullIngest(
+          tokenIdentifier: existing.tokenIdentifier,
+          inStateRootURL: stateRootURL
+        )
+      {
+        publishedICloudPairingAddress = normalizedAddress
+        Self.logger.info("iCloud Keychain pairing record already up to date")
+        return
+      }
+      // Do not overwrite another Mac's active iCloud Keychain pairing record.
+      if !existing.hostDisplayName.isEmpty,
+        existing.hostDisplayName.caseInsensitiveCompare(hostName) != .orderedSame
+      {
+        Self.logger.info(
+          "Keeping existing iCloud Keychain pairing for \(existing.hostDisplayName, privacy: .public) rather than overwriting from \(hostName, privacy: .public)"
+        )
+        return
+      }
+    case .notFound:
+      break
+    }
+
+    isPublishingICloudPairing = true
+    let helperURL = runtimeConfiguration.helperURL
+    let stateRoot = runtimeConfiguration.stateRoot
+
+    Task.detached(priority: .utility) { [weak self] in
+      let minted = Self.mintICloudPairingToken(helperURL: helperURL, stateRoot: stateRoot)
+      guard let minted else {
+        await MainActor.run {
+          self?.isPublishingICloudPairing = false
+          Self.logger.warning("Could not mint iCloud Keychain pairing token")
+        }
+        return
+      }
+      let record = HomeArchiveCloudPairingRecord(
+        serverBaseURLString: normalizedAddress,
+        bearerToken: minted.bearerToken,
+        tokenIdentifier: minted.tokenIdentifier,
+        hostDisplayName: hostName
+      )
+      let status = store.write(record)
+      if status != errSecSuccess {
+        Self.revokeToken(helperURL: helperURL, stateRoot: stateRoot, tokenIdentifier: minted.tokenIdentifier)
+      }
+      await MainActor.run {
+        guard let self else { return }
+        self.isPublishingICloudPairing = false
+        if status == errSecSuccess {
+          self.publishedICloudPairingAddress = normalizedAddress
+          Self.logger.info("Published automatic iCloud Keychain pairing record for \(hostName, privacy: .public)")
+        } else {
+          Self.logger.warning(
+            "Failed to write iCloud Keychain pairing record (OSStatus \(status)); revoked newly minted token"
+          )
+        }
+      }
+    }
+  }
+
+  private nonisolated static func revokeToken(
+    helperURL: URL,
+    stateRoot: String?,
+    tokenIdentifier: String
+  ) {
+    let process = Process()
+    process.executableURL = helperURL
+    process.arguments = ["token", "revoke", tokenIdentifier]
+    var env = ProcessInfo.processInfo.environment
+    if let stateRoot, !stateRoot.isEmpty {
+      env[TrawlRuntimeConfiguration.stateRootEnvironmentKey] = stateRoot
+    }
+    process.environment = env
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    do {
+      try process.run()
+      process.waitUntilExit()
+    } catch {
+      return
+    }
+  }
+
+  private nonisolated static func mintICloudPairingToken(
+    helperURL: URL,
+    stateRoot: String?
+  ) -> (tokenIdentifier: String, bearerToken: String)? {
+    let process = Process()
+    process.executableURL = helperURL
+    process.arguments = ["token", "create", "iphone-icloud", "--sources=all", "--ingest=all"]
+    var env = ProcessInfo.processInfo.environment
+    if let stateRoot, !stateRoot.isEmpty {
+      env[TrawlRuntimeConfiguration.stateRootEnvironmentKey] = stateRoot
+    }
+    process.environment = env
+    let pipe = Pipe()
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = pipe
+    process.standardError = pipe
+    do {
+      try process.run()
+    } catch {
+      return nil
+    }
+    let outputData = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0,
+      let text = String(data: outputData, encoding: .utf8)
+    else {
+      return nil
+    }
+    guard let tokenID = firstRegexMatch(in: text, pattern: #"tok_[A-Za-z0-9_-]+"#),
+      let bearer = firstRegexMatch(in: text, pattern: #"otk_[A-Za-z0-9_-]+"#)
+    else {
+      return nil
+    }
+    return (tokenID, bearer)
+  }
+
+  private nonisolated static func firstRegexMatch(in text: String, pattern: String) -> String? {
+    guard let regex = try? NSRegularExpression(pattern: pattern),
+      let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+      let range = Range(match.range, in: text)
+    else {
+      return nil
+    }
+    return String(text[range])
   }
 }
 

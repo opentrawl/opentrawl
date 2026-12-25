@@ -18,14 +18,12 @@ public enum LocationAuthorizationSummary: String, Sendable, Equatable {
 /// Key properties:
 /// - Requests `Always` authorization and sets `showsBackgroundLocationIndicator = false`
 ///   so iOS does NOT display the constant blue Dynamic Island pill.
-/// - Passive mode uses `activityType = .fitness`, `desiredAccuracy = kCLLocationAccuracyBest`,
-///   `distanceFilter = 5` metres (4x denser than Dawarich's ~21 m median) with
+/// - Single automatic mode: `activityType = .fitness`,
+///   `desiredAccuracy = kCLLocationAccuracyBest`, `distanceFilter = 5` metres
+///   (roughly 4x denser than Dawarich's ~21 m median) with
 ///   `pausesLocationUpdatesAutomatically = true` (zero stationary battery drain),
 ///   paired with `startMonitoringVisits()` and `startMonitoringSignificantLocationChanges()`
 ///   so departure wakes the app automatically even after auto-pause or termination.
-/// - Filming Walk mode switches to `distanceFilter = kCLDistanceFilterNone` and
-///   `pausesLocationUpdatesAutomatically = false` for continuous 1-second walking
-///   tracks suitable for video route overlays.
 @MainActor
 public final class LocationExportCollector: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
@@ -37,7 +35,6 @@ public final class LocationExportCollector: NSObject, CLLocationManagerDelegate 
     private var bufferedVisits: [Trawl_Location_LocationVisit] = []
     private var lastFlushDate = Date()
     private var isEnabled = false
-    private var isFilmingWalkMode = false
     private var isPausedBySystem = false
 
     public var onAuthorizationChanged: (@MainActor (LocationAuthorizationSummary) -> Void)?
@@ -82,10 +79,9 @@ public final class LocationExportCollector: NSObject, CLLocationManagerDelegate 
         }
     }
 
-    public func configure(enabled: Bool, filmingWalkMode: Bool) {
-        let modeChanged = (isEnabled != enabled) || (isFilmingWalkMode != filmingWalkMode)
+    public func configure(enabled: Bool) {
+        let stateChanged = (isEnabled != enabled)
         isEnabled = enabled
-        isFilmingWalkMode = filmingWalkMode
 
         guard enabled else {
             manager.stopUpdatingLocation()
@@ -110,14 +106,8 @@ public final class LocationExportCollector: NSObject, CLLocationManagerDelegate 
         let hasAlwaysAuth = manager.authorizationStatus == .authorizedAlways
         manager.allowsBackgroundLocationUpdates = hasAlwaysAuth
         manager.showsBackgroundLocationIndicator = false
-
-        if filmingWalkMode {
-            manager.distanceFilter = kCLDistanceFilterNone
-            manager.pausesLocationUpdatesAutomatically = false
-        } else {
-            manager.distanceFilter = 5
-            manager.pausesLocationUpdatesAutomatically = true
-        }
+        manager.distanceFilter = 5
+        manager.pausesLocationUpdatesAutomatically = true
 
         if hasAlwaysAuth || manager.authorizationStatus == .authorizedWhenInUse {
             isPausedBySystem = false
@@ -131,7 +121,7 @@ public final class LocationExportCollector: NSObject, CLLocationManagerDelegate 
             manager.stopMonitoringSignificantLocationChanges()
         }
 
-        if modeChanged {
+        if stateChanged {
             flushBufferIfNeeded(force: true)
         }
     }
@@ -192,7 +182,7 @@ public final class LocationExportCollector: NSObject, CLLocationManagerDelegate 
                     self.manager.requestAlwaysAuthorization()
                 }
                 if summary == .always || summary == .whenInUseOnly {
-                    self.configure(enabled: self.isEnabled, filmingWalkMode: self.isFilmingWalkMode)
+                    self.configure(enabled: self.isEnabled)
                 }
             }
         }
@@ -222,7 +212,7 @@ public final class LocationExportCollector: NSObject, CLLocationManagerDelegate 
                 self.isPausedBySystem = false
                 self.manager.startUpdatingLocation()
             }
-            let mode: Trawl_Location_LocationCaptureMode = self.isFilmingWalkMode ? .filmingWalk : .passive
+            let mode: Trawl_Location_LocationCaptureMode = .passive
             let battery = UIDevice.current.batteryLevel
             let hasBattery = battery >= 0
             for (timestamp, lat, lon, hAcc, alt, vAcc, speed, course) in snapshots {

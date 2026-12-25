@@ -670,3 +670,232 @@ func buildOpenedLocationVisitPresentation(visit storedLocationVisit) *open.Trawl
 		),
 	}
 }
+
+func formatComparisonMetricRow(metricName, passiveValue, dawarichValue string) *presentation.TrawlerSpecificCommandListPresentationRow {
+	return &presentation.TrawlerSpecificCommandListPresentationRow{
+		ColumnValuesInDisplayOrder: []*presentation.TrawlerSpecificCommandPresentationValue{
+			locationTextValue(metricName),
+			locationTextValue(passiveValue),
+			locationTextValue(dawarichValue),
+		},
+	}
+}
+
+func formatComparisonPointsText(metrics locationSourceComparisonMetrics) string {
+	return fmt.Sprintf("%d / %d", metrics.rawPointCount, metrics.accuracyFilteredPointCount)
+}
+
+func formatComparisonActiveSpanText(metrics locationSourceComparisonMetrics) string {
+	if metrics.accuracyFilteredPointCount == 0 {
+		return "n/a"
+	}
+	return formatLocationDuration(metrics.activeSpan)
+}
+
+func formatComparisonActiveHoursText(metrics locationSourceComparisonMetrics) string {
+	if metrics.accuracyFilteredPointCount == 0 {
+		return "0"
+	}
+	return fmt.Sprintf("%d h", metrics.activeHourCount)
+}
+
+func formatComparisonDistanceKmText(metrics locationSourceComparisonMetrics) string {
+	if metrics.accuracyFilteredPointCount == 0 {
+		return "n/a"
+	}
+	return strconv.FormatFloat(metrics.totalDistanceMeters/1000.0, 'f', 2, 64) + " km"
+}
+
+func formatComparisonSecondsMetric(metrics locationSourceComparisonMetrics, seconds float64) string {
+	if metrics.deduplicatedPointCount < 2 {
+		return "n/a"
+	}
+	return strconv.FormatFloat(seconds, 'f', 1, 64) + " s"
+}
+
+func formatComparisonMetersMetric(metrics locationSourceComparisonMetrics, meters float64) string {
+	if metrics.deduplicatedPointCount < 2 {
+		return "n/a"
+	}
+	return strconv.FormatFloat(meters, 'f', 1, 64) + " m"
+}
+
+func formatComparisonAccuracyText(metrics locationSourceComparisonMetrics) string {
+	if !metrics.hasMedianHorizontalAccuracy {
+		return "n/a"
+	}
+	return strconv.FormatFloat(metrics.medianHorizontalAccuracyMeters, 'f', 1, 64) + " m"
+}
+
+func formatComparisonWakeupGapCountText(metrics locationSourceComparisonMetrics) string {
+	if metrics.deduplicatedPointCount < 2 {
+		return "n/a"
+	}
+	return strconv.Itoa(metrics.wakeupGapCount)
+}
+
+func formatComparisonLargestWakeupGapText(metrics locationSourceComparisonMetrics) string {
+	if metrics.deduplicatedPointCount < 2 {
+		return "n/a"
+	}
+	if metrics.wakeupGapCount == 0 {
+		return "none"
+	}
+	return fmt.Sprintf("%.0f m in %.0f s",
+		metrics.largestWakeupGap.displacementMeters,
+		metrics.largestWakeupGap.durationSeconds,
+	)
+}
+
+func formatComparisonBatteryDrainText(summary locationBatteryDrainSummary) string {
+	if !summary.hasRate {
+		return "n/a"
+	}
+	return fmt.Sprintf("%.2f %%/hr (%d seg, %.1f h)",
+		summary.drainPercentPerHour,
+		summary.dischargingSegmentCount,
+		summary.totalDuration.Hours(),
+	)
+}
+
+func buildLocationSourceComparisonPresentation(report locationSourceComparisonReport) *command.TrawlerCommandResponse {
+	if report.passiveFullRawPointCount == 0 && report.dawarichFullRawPointCount == 0 {
+		return locationListResponse(
+			"No OpenTrawl Passive or Dawarich points matched this time window.",
+			nil,
+			nil,
+			nil,
+		)
+	}
+
+	windowRows := make([]*presentation.TrawlerSpecificCommandListPresentationRow, 0, 3)
+	if report.hasOverlapWindow {
+		windowRows = append(windowRows, &presentation.TrawlerSpecificCommandListPresentationRow{
+			ColumnValuesInDisplayOrder: []*presentation.TrawlerSpecificCommandPresentationValue{
+				locationTextValue("Overlap window"),
+				locationExactTimeValue(report.overlapWindowStartUTC.Unix()),
+				locationExactTimeValue(report.overlapWindowEndUTC.Unix()),
+				locationTextValue(formatLocationDuration(report.overlapWindowEndUTC.Sub(report.overlapWindowStartUTC))),
+			},
+		})
+	}
+	if report.passiveFullRawPointCount > 0 {
+		windowRows = append(windowRows, &presentation.TrawlerSpecificCommandListPresentationRow{
+			ColumnValuesInDisplayOrder: []*presentation.TrawlerSpecificCommandPresentationValue{
+				locationTextValue(locationCompareSourceLabelOpenTrawlPassive),
+				locationExactTimeValue(report.passiveFullWindowStartUTC.Unix()),
+				locationExactTimeValue(report.passiveFullWindowEndUTC.Unix()),
+				locationTextValue(formatLocationDuration(report.passiveFullWindowEndUTC.Sub(report.passiveFullWindowStartUTC))),
+			},
+		})
+	}
+	if report.dawarichFullRawPointCount > 0 {
+		windowRows = append(windowRows, &presentation.TrawlerSpecificCommandListPresentationRow{
+			ColumnValuesInDisplayOrder: []*presentation.TrawlerSpecificCommandPresentationValue{
+				locationTextValue(locationCompareSourceLabelDawarich),
+				locationExactTimeValue(report.dawarichFullWindowStartUTC.Unix()),
+				locationExactTimeValue(report.dawarichFullWindowEndUTC.Unix()),
+				locationTextValue(formatLocationDuration(report.dawarichFullWindowEndUTC.Sub(report.dawarichFullWindowStartUTC))),
+			},
+		})
+	}
+
+	passive := report.passiveMetrics
+	dawarich := report.dawarichMetrics
+	metricRows := []*presentation.TrawlerSpecificCommandListPresentationRow{
+		formatComparisonMetricRow("Points (raw / filtered)", formatComparisonPointsText(passive), formatComparisonPointsText(dawarich)),
+		formatComparisonMetricRow("Active span", formatComparisonActiveSpanText(passive), formatComparisonActiveSpanText(dawarich)),
+		formatComparisonMetricRow("Active hours (>=1 pt)", formatComparisonActiveHoursText(passive), formatComparisonActiveHoursText(dawarich)),
+		formatComparisonMetricRow("Travelled distance", formatComparisonDistanceKmText(passive), formatComparisonDistanceKmText(dawarich)),
+		formatComparisonMetricRow("Median interval", formatComparisonSecondsMetric(passive, passive.medianIntervalSeconds), formatComparisonSecondsMetric(dawarich, dawarich.medianIntervalSeconds)),
+		formatComparisonMetricRow("p90 interval", formatComparisonSecondsMetric(passive, passive.p90IntervalSeconds), formatComparisonSecondsMetric(dawarich, dawarich.p90IntervalSeconds)),
+		formatComparisonMetricRow("Median step distance", formatComparisonMetersMetric(passive, passive.medianStepDistanceMeters), formatComparisonMetersMetric(dawarich, dawarich.medianStepDistanceMeters)),
+		formatComparisonMetricRow("p90 step distance", formatComparisonMetersMetric(passive, passive.p90StepDistanceMeters), formatComparisonMetersMetric(dawarich, dawarich.p90StepDistanceMeters)),
+		formatComparisonMetricRow("Median accuracy", formatComparisonAccuracyText(passive), formatComparisonAccuracyText(dawarich)),
+		formatComparisonMetricRow("Wakeup gaps (>60 s, >50 m)", formatComparisonWakeupGapCountText(passive), formatComparisonWakeupGapCountText(dawarich)),
+		formatComparisonMetricRow("Largest wakeup gap", formatComparisonLargestWakeupGapText(passive), formatComparisonLargestWakeupGapText(dawarich)),
+		formatComparisonMetricRow("Battery drain rate", formatComparisonBatteryDrainText(passive.batteryDrain), formatComparisonBatteryDrainText(dawarich.batteryDrain)),
+	}
+
+	accuracyNote := "accuracy filter disabled"
+	if report.maxAccuracyMeters > 0 {
+		accuracyNote = fmt.Sprintf("max accuracy %.0f m", report.maxAccuracyMeters)
+	}
+
+	var heading string
+	var metricsSectionHeading string
+	var footnotes []string
+	switch {
+	case report.hasOverlapWindow:
+		heading = fmt.Sprintf("OpenTrawl Passive vs Dawarich (overlapping window, %s)", accuracyNote)
+		metricsSectionHeading = "Metrics (overlapping window)"
+		if report.passiveFullRawPointCount != passive.rawPointCount || report.dawarichFullRawPointCount != dawarich.rawPointCount {
+			footnotes = append(footnotes, fmt.Sprintf(
+				"Restricted both sources to their shared overlapping window (requested window held %d OpenTrawl Passive and %d Dawarich raw points).",
+				report.passiveFullRawPointCount,
+				report.dawarichFullRawPointCount,
+			))
+		}
+	case report.passiveFullRawPointCount > 0 && report.dawarichFullRawPointCount > 0:
+		heading = fmt.Sprintf("OpenTrawl Passive vs Dawarich (no overlapping window, %s)", accuracyNote)
+		metricsSectionHeading = "Metrics (non-overlapping spans)"
+		footnotes = append(footnotes, "OpenTrawl Passive and Dawarich do not overlap in this window; metrics reflect each source's own span.")
+	default:
+		heading = fmt.Sprintf("OpenTrawl Passive vs Dawarich (single source only, %s)", accuracyNote)
+		metricsSectionHeading = "Metrics (requested window)"
+		if report.passiveFullRawPointCount == 0 {
+			footnotes = append(footnotes, "No OpenTrawl Passive points in this window yet; showing Dawarich baseline only.")
+		} else {
+			footnotes = append(footnotes, "No Dawarich points in this window; showing OpenTrawl Passive only.")
+		}
+	}
+
+	if report.dawarichCSVFilePath != "" {
+		footnotes = append(footnotes, "Dawarich points read directly from CSV without importing: "+report.dawarichCSVFilePath)
+	} else {
+		footnotes = append(footnotes, "Dawarich points read from location.db (capture_mode=dawarich).")
+	}
+	footnotes = append(footnotes, "Battery drain uses monotonic discharging intervals (dt >= 600 s, battery_next < battery_prev), excluding charging increases; reports n/a below 2 segments.")
+
+	var nextCommands []*presentation.DeclarativeTrawlCommand
+	if report.hasOverlapWindow {
+		nextCommands = append(nextCommands, &presentation.DeclarativeTrawlCommand{
+			CommandLabel: "Export overlapping track",
+			CommandArgumentsAfterTrawlInvocation: []*presentation.DeclarativeTrawlCommandArgument{
+				{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: "location"}},
+				{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: "track"}},
+				{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: "--after"}},
+				{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: report.overlapWindowStartUTC.Format(time.RFC3339)}},
+				{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: "--before"}},
+				{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: report.overlapWindowEndUTC.Format(time.RFC3339)}},
+			},
+		})
+	}
+
+	list := &presentation.TrawlerSpecificCommandListPresentation{
+		ListSummaryHeading: heading,
+		SectionsInDisplayOrder: []*presentation.TrawlerSpecificCommandListSection{
+			{
+				SectionHeading:            "Time windows",
+				ColumnDisplayNamesInOrder: []string{"scope", "start", "end", "span"},
+				RowsInDisplayOrder:        windowRows,
+			},
+			{
+				SectionHeading:            metricsSectionHeading,
+				ColumnDisplayNamesInOrder: []string{"metric", locationCompareSourceLabelOpenTrawlPassive, locationCompareSourceLabelDawarich},
+				RowsInDisplayOrder:        metricRows,
+			},
+		},
+		FootnotesInDisplayOrder:    footnotes,
+		NextCommandsInDisplayOrder: nextCommands,
+	}
+	return &command.TrawlerCommandResponse{
+		TypedTrawlerCommandResponse: &command.TrawlerCommandResponse_TrawlerSpecificCommandResponse{
+			TrawlerSpecificCommandResponse: &command.TrawlerSpecificCommandResponse{
+				TrawlerSpecificCommandPresentation: &command.TrawlerSpecificCommandResponse_TrawlerSpecificCommandListPresentation{
+					TrawlerSpecificCommandListPresentation: list,
+				},
+			},
+		},
+	}
+}

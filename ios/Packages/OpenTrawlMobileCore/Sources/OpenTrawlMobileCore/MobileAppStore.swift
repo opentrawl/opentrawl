@@ -190,7 +190,7 @@ public final class MobileAppStore {
     private static let healthWaitingForUnlockKey = "OpenTrawlHealthWaitingForUnlock"
     private static let remindersEnabledKey = "OpenTrawlRemindersPushEnabled"
     private static let locationEnabledKey = "OpenTrawlLocationPushEnabled"
-    private static let locationFilmingWalkKey = "OpenTrawlLocationFilmingWalkEnabled"
+    private static let adoptedCloudPairingTimestampKey = "OpenTrawlAdoptedCloudPairingTimestamp"
     nonisolated private static let logger = Logger(subsystem: "org.opentrawl.ios", category: "mobile-store")
 
     // MARK: Navigation & connection state
@@ -227,7 +227,6 @@ public final class MobileAppStore {
     public private(set) var remindersOutboxSummary = StreamOutboxSummary()
 
     public private(set) var isLocationTrackingEnabled = false
-    public private(set) var isFilmingWalkModeEnabled = false
     public private(set) var locationOutboxSummary = StreamOutboxSummary()
     public private(set) var locationAuthorizationText = "Not requested"
 
@@ -246,6 +245,7 @@ public final class MobileAppStore {
     private let deviceDisplayName: String
     private let isSamplePreviewStore: Bool
     private var didBootstrapPair = false
+    private var isAdoptingICloudPairing = false
     private var pathMonitor: NWPathMonitor?
     private var lastNetworkPathSatisfied = false
     private var lastTailscaleTunnelUp = false
@@ -259,6 +259,9 @@ public final class MobileAppStore {
     #endif
     #if canImport(CoreLocation) && os(iOS)
     private var locationCollector: LocationExportCollector?
+    #endif
+    #if canImport(MetricKit) && os(iOS)
+    private var passiveEnergyObserver: PassiveEnergyTelemetryObserver?
     #endif
 
     public init(
@@ -321,7 +324,6 @@ public final class MobileAppStore {
         self.healthWaitingForUnlock = userDefaults.bool(forKey: Self.healthWaitingForUnlockKey)
         self.isRemindersPushEnabled = userDefaults.bool(forKey: Self.remindersEnabledKey)
         self.isLocationTrackingEnabled = userDefaults.bool(forKey: Self.locationEnabledKey)
-        self.isFilmingWalkModeEnabled = userDefaults.bool(forKey: Self.locationFilmingWalkKey)
 
         let savedAddress = userDefaults.string(forKey: Self.savedServerAddressKey)
             ?? userDefaults.string(forKey: Self.legacySavedServerAddressKey)
@@ -363,8 +365,18 @@ public final class MobileAppStore {
             self.locationCollector = collector
             self.updateLocationAuthorizationLabel(collector.authorizationSummary)
             if self.isLocationTrackingEnabled {
-                collector.configure(enabled: true, filmingWalkMode: self.isFilmingWalkModeEnabled)
+                collector.configure(enabled: true)
             }
+        }
+        #endif
+        #if canImport(MetricKit) && os(iOS)
+        if !isSamplePreviewStore {
+            let observer = PassiveEnergyTelemetryObserver(
+                baseDirectoryURL: outboxDirectory,
+                diagnosticLog: diagnosticLog
+            )
+            observer.start()
+            self.passiveEnergyObserver = observer
         }
         #endif
     }
@@ -436,6 +448,76 @@ public final class MobileAppStore {
             }
         default:
             break
+        }
+    }
+
+    /// Automatically adopts pairing credentials published by the user's own
+    /// OpenTrawl Mac archive into Apple's end-to-end encrypted iCloud Keychain,
+    /// mirroring Agent Keyring's zero-touch Mac-to-iPhone pairing flow.
+    public func adoptICloudPairingIfAvailable(forceRefresh: Bool = false) async {
+        guard !isSamplePreviewStore, !isAdoptingICloudPairing else { return }
+        isAdoptingICloudPairing = true
+        defer { isAdoptingICloudPairing = false }
+
+        guard let cloudRecord = ICloudPairingStore().read(),
+              let cloudURL = RemoteArchiveEndpointConfiguration.normalizedServerBaseURL(from: cloudRecord.serverBaseURLString),
+              RemoteArchiveEndpointConfiguration.usesEncryptedOrLoopbackTransport(for: cloudURL),
+              !cloudRecord.bearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+        let lastAdoptedTimestamp = Int64(userDefaults.integer(forKey: Self.adoptedCloudPairingTimestampKey))
+        let needsAdoption = forceRefresh
+            || !isConnectedToHome
+            || healthDeliverySummary.tokenRejectedForIngest
+            || cloudRecord.updatedAtUnixSeconds > lastAdoptedTimestamp
+            || serverBaseURL?.absoluteString != cloudURL.absoluteString
+        guard needsAdoption else { return }
+
+        await diagnosticLog.record(category: "pair", message: "adopting iCloud Keychain pairing for host=\(cloudRecord.hostDisplayName)")
+        do {
+            try await connectHome(address: cloudURL.absoluteString, token: cloudRecord.bearerToken)
+            userDefaults.set(Int(cloudRecord.updatedAtUnixSeconds), forKey: Self.adoptedCloudPairingTimestampKey)
+            await diagnosticLog.record(category: "pair", message: "iCloud Keychain pairing succeeded")
+        } catch let clientError as TrawlClientError {
+            switch clientError {
+            case .remoteServerUnreachable, .timedOut:
+                // Only cache iCloud credentials offline on genuine reachability
+                // errors; never cache rejected tokens, insecure transports, or
+                // cancelled checks.
+                let writeStatus = credentialStore.writeSecret(
+                    Data(cloudRecord.bearerToken.utf8),
+                    account: Self.tokenAccount(for: cloudURL)
+                )
+                if writeStatus == errSecSuccess {
+                    userDefaults.set(cloudURL.absoluteString, forKey: Self.savedServerAddressKey)
+                    OpenTrawlSharedContainer.mirrorServerAddressToSharedDefaults(cloudURL.absoluteString)
+                    serverBaseURL = cloudURL
+                    transport = transportFactory(
+                        RemoteArchiveEndpointConfiguration(serverBaseURL: cloudURL, bearerToken: cloudRecord.bearerToken)
+                    )
+                    userDefaults.set(Int(cloudRecord.updatedAtUnixSeconds), forKey: Self.adoptedCloudPairingTimestampKey)
+                    await diagnosticLog.record(category: "pair", message: "saved iCloud Keychain pairing offline; will verify on reconnect")
+                }
+            default:
+                await diagnosticLog.record(category: "pair", message: "iCloud Keychain pairing rejected: \(clientError.localizedDescription)")
+            }
+        } catch is URLError {
+            let writeStatus = credentialStore.writeSecret(
+                Data(cloudRecord.bearerToken.utf8),
+                account: Self.tokenAccount(for: cloudURL)
+            )
+            if writeStatus == errSecSuccess {
+                userDefaults.set(cloudURL.absoluteString, forKey: Self.savedServerAddressKey)
+                OpenTrawlSharedContainer.mirrorServerAddressToSharedDefaults(cloudURL.absoluteString)
+                serverBaseURL = cloudURL
+                transport = transportFactory(
+                    RemoteArchiveEndpointConfiguration(serverBaseURL: cloudURL, bearerToken: cloudRecord.bearerToken)
+                )
+                userDefaults.set(Int(cloudRecord.updatedAtUnixSeconds), forKey: Self.adoptedCloudPairingTimestampKey)
+                await diagnosticLog.record(category: "pair", message: "saved iCloud Keychain pairing offline; will verify on reconnect")
+            }
+        } catch {
+            await diagnosticLog.record(category: "pair", message: "iCloud Keychain pairing failed: \(error.localizedDescription)")
         }
     }
 
@@ -539,6 +621,11 @@ public final class MobileAppStore {
             homeSources = HomeArchiveSourceSummary.summaries(from: fresh)
             homeStatusError = nil
         } catch TrawlClientError.cancelled {
+            return
+        } catch TrawlClientError.remoteAuthenticationRequired {
+            homeStatusError = TrawlClientError.remoteAuthenticationRequired.localizedDescription
+            isRefreshingHomeStatus = false
+            await adoptICloudPairingIfAvailable(forceRefresh: true)
             return
         } catch {
             homeStatusError = error.localizedDescription
@@ -681,27 +768,11 @@ public final class MobileAppStore {
     public func setLocationTrackingEnabled(_ enabled: Bool) {
         isLocationTrackingEnabled = enabled
         userDefaults.set(enabled, forKey: Self.locationEnabledKey)
-        if !enabled {
-            isFilmingWalkModeEnabled = false
-            userDefaults.set(false, forKey: Self.locationFilmingWalkKey)
-        }
         #if canImport(CoreLocation) && os(iOS)
-        locationCollector?.configure(enabled: enabled, filmingWalkMode: isFilmingWalkModeEnabled)
+        locationCollector?.configure(enabled: enabled)
         if let summary = locationCollector?.authorizationSummary {
             updateLocationAuthorizationLabel(summary)
         }
-        #endif
-    }
-
-    public func setFilmingWalkModeEnabled(_ enabled: Bool) {
-        if enabled && !isLocationTrackingEnabled {
-            isLocationTrackingEnabled = true
-            userDefaults.set(true, forKey: Self.locationEnabledKey)
-        }
-        isFilmingWalkModeEnabled = enabled
-        userDefaults.set(enabled, forKey: Self.locationFilmingWalkKey)
-        #if canImport(CoreLocation) && os(iOS)
-        locationCollector?.configure(enabled: isLocationTrackingEnabled, filmingWalkMode: enabled)
         #endif
     }
 

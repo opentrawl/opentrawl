@@ -33,6 +33,8 @@ or replaying iOS batches is idempotent:
 - `trawl location import-dawarich PATH`
 - `trawl location import-gpx PATH`
 - `trawl location track --after TIME --before TIME [--format gpx|geojson|tsv] [--max-accuracy METERS] [--mode MODE] [--output PATH]`
+- `trawl location compare [--after TIME] [--before TIME] [--max-accuracy METERS] [--dawarich-csv PATH]`
+  Compares OpenTrawl passive iPhone tracking (`passive`) against Dawarich (`dawarich` rows in `location.db`, or a fresh Dawarich CSV export passed via `--dawarich-csv` without importing) over their overlapping time window, reporting point counts, active span and hours, Haversine distance, median/p90 interval and step distance, median horizontal accuracy, auto-pause wakeup gaps (`> 60 s` and `> 50 m`), and monotonic discharging battery drain rate (`% / hr`).
 - `trawl location visits [--after DATE] [--before DATE] [--limit N]`
 - `trawl location days [--after DATE] [--before DATE] [--limit N]`
 - `trawl status location`, `trawl update location`, `trawl search WORDS --trawler location`, `trawl open location:<ref>`
