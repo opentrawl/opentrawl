@@ -181,11 +181,12 @@ func projectConversationParticipants(items []beeperstore.BeeperConversationParti
 
 func projectBeeperMessageRecord(msg beeperstore.BeeperArchivedMessage) *message.MessageRecord {
 	record := &message.MessageRecord{
-		CanonicalRecordReference: trawlkit.NewCanonicalArchiveRecordReference(beeperstore.BeeperMessageRef(msg.MessageID)),
-		PeopleRelatedToMessage:   beeperMessageRelatedPeople(msg),
-		MessageText:              formatBeeperMessageBodyText(msg),
-		ConversationDisplayName:  beeperstore.FormatNetworkChatDisplayTitle(msg.Network, msg.ChatTitle),
-		MessageMedia:             projectBeeperMessageMedia(msg),
+		CanonicalRecordReference:               trawlkit.NewCanonicalArchiveRecordReference(beeperstore.BeeperMessageRef(msg.MessageID)),
+		PeopleRelatedToMessage:                 beeperMessageRelatedPeople(msg),
+		MessageText:                            formatBeeperMessageBodyText(msg),
+		ConversationDisplayName:                beeperstore.FormatNetworkChatDisplayTitle(msg.Network, msg.ChatTitle),
+		MessageMedia:                           projectBeeperMessageMedia(msg),
+		MessageDirectionRelativeToArchiveOwner: trawlkit.MessageDirectionFromSentByArchiveOwner(msg.IsSender),
 	}
 	if !msg.Timestamp.IsZero() {
 		record.MessageTime = &presentation.ArchiveRecordAssociatedTimeForDisplay{
