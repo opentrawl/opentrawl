@@ -36,9 +36,10 @@ and judgement.
 ## Product shape
 
 `trawl` is the quiet front door to a person's archives. Today OpenTrawl ships
-as a macOS app and CLI over local SQLite archives. Most people do not own an
-always-on Mac, so the product is designed to expand to phones (iOS and Android),
-Linux servers, and scoped read-only MCP connections over one shared contract.
+as a macOS app and CLI over local SQLite archives, with read-only MCP
+connections limited to the sources each agent may see. Most people do not own an
+always-on Mac, so the product is designed to expand to phones (iOS and Android)
+and Linux servers over one shared contract.
 
 - **Agent-native setup:** People should never have to hand-edit JSON or read
   walls of terminal instructions. Guided setup on desktop and phone pairs with
@@ -53,8 +54,10 @@ Linux servers, and scoped read-only MCP connections over one shared contract.
 - **Core unified search, disposable enrichment:** Core maintains one unified
   full-text index (`index.db`) fed by typed trawler change batches, plus an
   optional, disposable local semantic index (`semantic.db`). Derived artefacts
-  retain provenance and links back to the original archives and can be rebuilt
-  at any time.
+  retain provenance and links back to the original archives. Search rows and
+  `semantic.db` can be rebuilt at any time, but `index.db` also holds the only
+  record of which link opens which record. Without it, links that people or
+  agents have kept can stop working.
 - **Sandboxed plugin extensibility:** Standalone plugins run out of process
   under OS sandboxing with SHA-256 pinning and explicit host-owned approvals
   for read paths, network hosts, and secrets.
