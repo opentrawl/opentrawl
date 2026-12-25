@@ -125,7 +125,7 @@ func (s *Store) ExportArchiveIndexChanges(
 			HasOccurredTime:                occUnix > 0,
 			HasTimeOfDay:                   true,
 			Title:                          strings.TrimSpace(subject),
-			BodyText:                       strings.TrimSpace(body),
+			BodyText:                       mailparse.EmailSearchText(body),
 			Participants:                   mailparse.EmailRecordParticipants(fromName, fromAddr, toAddr, ccAddr),
 			ObservedSourceLabels:           observedLabels,
 			MechanicalJoinAnchors:          buildGmailAnchors(rfcID, fromAddr, subject, body),

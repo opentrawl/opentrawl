@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/mailparse"
@@ -18,7 +19,8 @@ import (
 // saveAttachments writes one message's attachments from its archived raw
 // original into the temporary folder of this user and lists the files.
 func (c *Crawler) saveAttachments(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
-	canonicalRecordReference, err := messageReferenceFromLink(ctx, req, req.TrawlerCommandPositionalArguments[0])
+	link := strings.TrimSpace(req.TrawlerCommandPositionalArguments[0])
+	canonicalRecordReference, err := messageReferenceFromLink(ctx, req, link)
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +35,7 @@ func (c *Crawler) saveAttachments(ctx context.Context, req *trawlkit.TrawlerComm
 	}
 	list := &presentation.TrawlerSpecificCommandListPresentation{ConciseTextShownWhenListIsEmpty: "This message has no attachments."}
 	if attachmentFiles := mailparse.ReadEmailAttachmentFiles(rawEmailMessage); len(attachmentFiles) > 0 {
-		directoryPath := filepath.Join(os.TempDir(), "opentrawl-"+message.ID)
+		directoryPath := filepath.Join(os.TempDir(), "opentrawl-"+strings.ReplaceAll(link, ":", "-"))
 		fileNames, err := writeAttachmentFiles(directoryPath, attachmentFiles)
 		if err != nil {
 			return nil, err

@@ -99,7 +99,7 @@ func (c *Crawler) TrawlerCommands() []trawlkit.TrawlerCommand {
 		{SharedTrawlerOperation: federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_WHO, TrawlerCommandDiscoveryPlacement: trawlkit.TrawlerCommandRoutedOnlyByRootSharedCommand},
 		{
 			TrawlerCommandName:                    "attachments",
-			TrawlerCommandHelpDescription:         "Save the attachments of one message as files",
+			TrawlerCommandHelpDescription:         "Save one message's attachments in a temporary folder and show where",
 			TrawlerCommandPositionalArgumentNames: []string{"LINK"},
 			TrawlerCommandDiscoveryPlacement:      trawlkit.TrawlerCommandShownOnlyInTrawlerNamespaceHelp,
 			TrawlerCommandArchiveAccess:           trawlkit.TrawlerCommandArchiveAccessRequired,
