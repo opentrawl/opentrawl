@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cenkalti/backoff/v4"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/message/peer"
 	"github.com/gotd/td/telegram/query"
@@ -22,7 +21,6 @@ import (
 	"github.com/gotd/td/tgerr"
 	"github.com/opentrawl/opentrawl/trawlers/telegram/internal/store"
 	postboxpkg "github.com/opentrawl/opentrawl/trawlers/telegram/internal/telegramdesktop/postbox"
-	"github.com/opentrawl/opentrawl/trawlers/telegram/internal/telegramnetwork"
 )
 
 const postboxHistoryBatchSize = 100
@@ -76,7 +74,7 @@ func DownloadPostboxMessageHistory(ctx context.Context, sources []postboxpkg.Sou
 		}
 		var accountID int64
 		for {
-			client, err := newPostboxHistoryClient(ctx, remote, opts.HTTPClient)
+			client, err := newPostboxClient(ctx, remote.native, opts.HTTPClient)
 			if err != nil {
 				return err
 			}
@@ -131,43 +129,6 @@ func DownloadPostboxMessageHistory(ctx context.Context, sources []postboxpkg.Sou
 func DownloadAuthenticatedTelegramHistory(ctx context.Context, client *telegram.Client, self *tg.User, opts PostboxHistoryOptions) error {
 	loader := postboxHistoryLoader{raw: client.API(), self: self, opts: opts, resumeOffsets: cloneHistoryOffsets(opts.ResumeOffsets)}
 	return loader.download(ctx)
-}
-
-func newPostboxHistoryClient(ctx context.Context, remote postboxRemoteSession, httpClient *http.Client) (*telegram.Client, error) {
-	storage, err := postboxSessionStorage(ctx, remote.native)
-	if err != nil {
-		return nil, err
-	}
-	return telegram.NewClient(telegramMacAPIID, telegramMacAPIHash, telegram.Options{
-		DC: remote.native.DCID, SessionStorage: storage, NoUpdates: true, AllowCDN: true,
-		DialTimeout: 15 * time.Second,
-		Resolver:    telegramnetwork.Resolver(httpClient),
-		ReconnectionBackoff: func() backoff.BackOff {
-			return postboxConnectionBackoff()
-		},
-		// gotd otherwise retries a rejected borrowed session forever before the
-		// Run callback starts. Return the real Telegram error so OpenTrawl can
-		// refresh or report it instead of presenting an endless update.
-		OnSelfError: func(_ context.Context, err error) error { return err },
-		Device: telegram.DeviceConfig{
-			DeviceModel: "Mac", SystemVersion: "macOS", AppVersion: "11.15",
-			SystemLangCode: "en-US", LangPack: "macos", LangCode: "en",
-		},
-	}), nil
-}
-
-// postboxConnectionBackoff bounds gotd's initial connection loop. Its default
-// retries forever before Client.Run enters our callback, which would make a
-// broken or stale borrowed session look like a full-history update that never
-// progresses. Once connected, later flood waits are handled and checkpointed
-// by the history importer itself.
-func postboxConnectionBackoff() *backoff.ExponentialBackOff {
-	b := backoff.NewExponentialBackOff()
-	b.InitialInterval = 250 * time.Millisecond
-	b.MaxInterval = 3 * time.Second
-	b.MaxElapsedTime = 30 * time.Second
-	b.Reset()
-	return b
 }
 
 func orderedPostboxHistorySessions(sources []postboxpkg.Source) []postboxRemoteSession {
@@ -662,16 +623,33 @@ func cloudMediaType(msg tg.NotEmptyMessage) string {
 	return strings.ToLower(strings.TrimPrefix(value.Media.TypeName(), "messageMedia"))
 }
 
+// cloudDocument reads the file of a message. Telegram leaves it out once a
+// message that can be seen once or for a limited time has expired.
+func cloudDocument(msg tg.NotEmptyMessage) (*tg.Document, bool) {
+	value, ok := msg.(*tg.Message)
+	if !ok {
+		return nil, false
+	}
+	media, ok := value.Media.(*tg.MessageMediaDocument)
+	if !ok {
+		return nil, false
+	}
+	document, ok := media.GetDocument()
+	if !ok || document == nil {
+		return nil, false
+	}
+	return document.AsNotEmpty()
+}
+
 func cloudMediaTitle(msg tg.NotEmptyMessage) string {
 	value, ok := msg.(*tg.Message)
 	if !ok || value.Media == nil {
 		return ""
 	}
+	if doc, ok := cloudDocument(msg); ok {
+		return firstNonEmpty(telegramDocumentFilename(doc), telegramDocumentAudioTitle(doc))
+	}
 	switch media := value.Media.(type) {
-	case *tg.MessageMediaDocument:
-		if doc, ok := media.Document.AsNotEmpty(); ok {
-			return firstNonEmpty(telegramDocumentFilename(doc), telegramDocumentAudioTitle(doc))
-		}
 	case *tg.MessageMediaWebPage:
 		if page, ok := media.Webpage.(*tg.WebPage); ok {
 			title, _ := page.GetTitle()
@@ -683,19 +661,10 @@ func cloudMediaTitle(msg tg.NotEmptyMessage) string {
 }
 
 func cloudMediaSize(msg tg.NotEmptyMessage) int64 {
-	value, ok := msg.(*tg.Message)
-	if !ok {
-		return 0
+	if doc, ok := cloudDocument(msg); ok {
+		return doc.Size
 	}
-	media, ok := value.Media.(*tg.MessageMediaDocument)
-	if !ok {
-		return 0
-	}
-	doc, ok := media.Document.AsNotEmpty()
-	if !ok {
-		return 0
-	}
-	return doc.Size
+	return 0
 }
 
 func cloudReplyFields(msg tg.NotEmptyMessage, accountID string, multiAccount bool) (replyTo, threadID, replyChat, topicID string) {

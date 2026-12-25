@@ -14,13 +14,11 @@ import (
 
 	tdcrypto "github.com/gotd/td/crypto"
 	"github.com/gotd/td/session"
-	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/downloader"
 	querymessages "github.com/gotd/td/telegram/query/messages"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 	postboxpkg "github.com/opentrawl/opentrawl/trawlers/telegram/internal/telegramdesktop/postbox"
-	"github.com/opentrawl/opentrawl/trawlers/telegram/internal/telegramnetwork"
 )
 
 const (
@@ -162,26 +160,10 @@ func refreshPostboxRemoteSession(source postboxpkg.Source) (*postboxRemoteSessio
 }
 
 func downloadPostboxRemoteMediaForSession(ctx context.Context, nativeSession *postboxpkg.NativeSession, messages []postboxpkg.MessageRecord, indexes []int, mediaTempDir string, httpClient *http.Client, progress ProgressReporter) (postboxRemoteMediaStats, bool, error) {
-	storage, err := postboxSessionStorage(ctx, nativeSession)
+	client, err := newPostboxClient(ctx, nativeSession, httpClient, newTelegramFloodWaitPolicy(progress))
 	if err != nil {
 		return postboxRemoteMediaStats{}, false, err
 	}
-	client := telegram.NewClient(telegramMacAPIID, telegramMacAPIHash, telegram.Options{
-		DC:             nativeSession.DCID,
-		SessionStorage: storage,
-		NoUpdates:      true,
-		AllowCDN:       true,
-		Resolver:       telegramnetwork.Resolver(httpClient),
-		Middlewares:    []telegram.Middleware{newTelegramFloodWaitPolicy(progress)},
-		Device: telegram.DeviceConfig{
-			DeviceModel:    "Mac",
-			SystemVersion:  "macOS",
-			AppVersion:     "11.15",
-			SystemLangCode: "en-US",
-			LangPack:       "macos",
-			LangCode:       "en",
-		},
-	})
 	var stats postboxRemoteMediaStats
 	err = client.Run(ctx, func(ctx context.Context) error {
 		if _, err := client.Self(ctx); err != nil {
@@ -381,12 +363,12 @@ func downloadTelegramMessageMedia(ctx context.Context, raw *tg.Client, elem quer
 }
 
 func telegramMessageFile(elem querymessages.Elem) (querymessages.File, bool) {
+	msg, ok := elem.Msg.(*tg.Message)
+	if !ok || expiredMedia(msg.Media) {
+		return querymessages.File{}, false
+	}
 	if file, ok := elem.File(); ok {
 		return file, true
-	}
-	msg, ok := elem.Msg.(*tg.Message)
-	if !ok {
-		return querymessages.File{}, false
 	}
 	media, ok := msg.Media.(*tg.MessageMediaWebPage)
 	if !ok {
@@ -419,6 +401,20 @@ func telegramMessageFile(elem querymessages.Elem) (querymessages.File, bool) {
 		}
 	}
 	return querymessages.File{}, false
+}
+
+// expiredMedia reports a photo or file that could be seen once or for a
+// limited time and that Telegram no longer sends. gotd does not expect that.
+func expiredMedia(media tg.MessageMediaClass) bool {
+	switch media := media.(type) {
+	case *tg.MessageMediaPhoto:
+		photo, ok := media.GetPhoto()
+		return !ok || photo == nil
+	case *tg.MessageMediaDocument:
+		document, ok := media.GetDocument()
+		return !ok || document == nil
+	}
+	return false
 }
 
 func telegramDocumentFilename(doc *tg.Document) string {

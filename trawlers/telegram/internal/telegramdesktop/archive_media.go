@@ -8,9 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/cenkalti/backoff/v4"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/query"
 	"github.com/gotd/td/telegram/query/dialogs"
@@ -18,7 +16,6 @@ import (
 	"github.com/gotd/td/tg"
 	"github.com/opentrawl/opentrawl/trawlers/telegram/internal/store"
 	postboxpkg "github.com/opentrawl/opentrawl/trawlers/telegram/internal/telegramdesktop/postbox"
-	"github.com/opentrawl/opentrawl/trawlers/telegram/internal/telegramnetwork"
 )
 
 // ArchiveMediaUpdate is the only archive mutation produced by attachment
@@ -235,24 +232,10 @@ func archiveMediaWithoutSourcePKs(messages, resolved []store.Message) []store.Me
 }
 
 func downloadArchiveMediaSession(ctx context.Context, remote postboxRemoteSession, multiAccount bool, candidates []store.Message, mediaTempDir string, httpClient *http.Client, progress ProgressReporter) (archiveMediaSessionResult, error) {
-	storage, err := postboxSessionStorage(ctx, remote.native)
+	client, err := newPostboxClient(ctx, remote.native, httpClient, newTelegramFloodWaitPolicy(progress))
 	if err != nil {
 		return archiveMediaSessionResult{}, err
 	}
-	client := telegram.NewClient(telegramMacAPIID, telegramMacAPIHash, telegram.Options{
-		DC: remote.native.DCID, SessionStorage: storage, NoUpdates: true, AllowCDN: true,
-		DialTimeout: 15 * time.Second,
-		Resolver:    telegramnetwork.Resolver(httpClient),
-		ReconnectionBackoff: func() backoff.BackOff {
-			return postboxConnectionBackoff()
-		},
-		OnSelfError: func(_ context.Context, err error) error { return err },
-		Middlewares: []telegram.Middleware{newTelegramFloodWaitPolicy(progress)},
-		Device: telegram.DeviceConfig{
-			DeviceModel: "Mac", SystemVersion: "macOS", AppVersion: "11.15",
-			SystemLangCode: "en-US", LangPack: "macos", LangCode: "en",
-		},
-	})
 	var result archiveMediaSessionResult
 	err = client.Run(ctx, func(ctx context.Context) error {
 		if _, err := client.Self(ctx); err != nil {
