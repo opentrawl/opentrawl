@@ -55,12 +55,13 @@ func (r *TrawlerCommandExecutionRequest) ResolveShortReference(
 	if err != nil {
 		return nil, err
 	}
-	if len(matches) == 0 && r.replayShortReferences != nil {
-		if replayErr := r.replayShortReferences(ctx); replayErr == nil {
-			matches, err = r.lookupShortRef(ctx, alias)
-			if err != nil {
-				return nil, err
-			}
+	if len(matches) == 0 && r.updateIndexFromArchive != nil {
+		if err := r.updateIndexFromArchive(ctx, false); err != nil {
+			return nil, err
+		}
+		matches, err = r.lookupShortRef(ctx, alias)
+		if err != nil {
+			return nil, err
 		}
 	}
 	switch len(matches) {
@@ -124,8 +125,8 @@ func (r *TrawlerCommandExecutionRequest) LocalShortReferencesForCanonicalArchive
 	if err != nil {
 		return nil, err
 	}
-	if len(aliases) < len(uniqueStrings(canonical)) && r.replayShortReferences != nil {
-		if replayErr := r.replayShortReferences(ctx); replayErr == nil {
+	if len(aliases) < len(uniqueStrings(canonical)) && r.updateIndexFromArchive != nil {
+		if indexErr := r.updateIndexFromArchive(ctx, true); indexErr == nil {
 			aliases, err = r.readShortRefAliases(ctx, canonical)
 			if err != nil {
 				return nil, err

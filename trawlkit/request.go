@@ -95,5 +95,7 @@ type TrawlerCommandExecutionRequest struct {
 	registeredTrawlerIdentityText   string
 	registeredTrawlerDisplayName    string
 	stateRoot                       string
-	replayShortReferences           func(context.Context) error
+	// updateIndexFromArchive indexes what changed since the last time, or the
+	// whole archive again.
+	updateIndexFromArchive func(ctx context.Context, indexWholeArchiveAgain bool) error
 }

@@ -142,53 +142,14 @@ func SyncTrawlerArchiveIndex(
 	}
 	defer func() { _ = coreStore.Close() }()
 
-	trawlerID := RegisteredTrawlerIdentityText(decl.RegisteredTrawler)
-	displayName := strings.TrimSpace(decl.RegisteredTrawlerDisplayName)
-	if displayName == "" {
-		displayName = trawlerID
-	}
-
-	sinceCursor := ""
-	if !forceFullRebuild {
-		cursor, hasIndexed, cursorErr := unifiedindex.ReadTrawlerIndexCursor(ctx, coreStore.DB(), trawlerID)
-		if cursorErr != nil {
-			return false, cursorErr
-		}
-		if hasIndexed {
-			sinceCursor = cursor
-		}
-	}
-
-	req := &TrawlerCommandExecutionRequest{
+	if err := exportArchiveChangesIntoIndex(ctx, exporter, &TrawlerCommandExecutionRequest{
 		OpenedTrawlerArchiveStore:     archiveStore,
 		TrawlerArchivePaths:           paths.TrawlerArchivePaths,
 		coreShortReferenceStore:       coreStore,
-		registeredTrawlerIdentityText: trawlerID,
-		registeredTrawlerDisplayName:  displayName,
+		registeredTrawlerIdentityText: RegisteredTrawlerIdentityText(decl.RegisteredTrawler),
+		registeredTrawlerDisplayName:  strings.TrimSpace(decl.RegisteredTrawlerDisplayName),
 		stateRoot:                     paths.StateRoot,
-	}
-
-	var batches []*indexcontract.ArchiveIndexChangeBatch
-	if err := exporter.ExportArchiveIndexChanges(ctx, req, sinceCursor, func(batch *indexcontract.ArchiveIndexChangeBatch) error {
-		if batch != nil {
-			batches = append(batches, batch)
-		}
-		return nil
-	}); err != nil {
-		return false, err
-	}
-	if len(batches) == 0 {
-		return true, nil
-	}
-	if err := publishIndexChangeBatchesToCoreStore(
-		ctx,
-		coreStore,
-		paths.StateRoot,
-		trawlerID,
-		displayName,
-		paths.TrawlerArchivePath,
-		batches,
-	); err != nil {
+	}, forceFullRebuild); err != nil {
 		return false, err
 	}
 	return true, nil

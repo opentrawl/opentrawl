@@ -296,16 +296,12 @@ func commitChildIndexChangeBatches(
 	if err != nil || coreShortRefStore == nil {
 		return err
 	}
-	displayName := strings.TrimSpace(trawler.RegisteredTrawlerDeclaration().RegisteredTrawlerDisplayName)
-	if displayName == "" {
-		displayName = trawlerID
-	}
 	pubErr := publishIndexChangeBatchesToCoreStore(
 		ctx,
 		coreShortRefStore,
 		paths.StateRoot,
 		trawlerID,
-		displayName,
+		strings.TrimSpace(trawler.RegisteredTrawlerDeclaration().RegisteredTrawlerDisplayName),
 		paths.TrawlerArchivePath,
 		stagedIndexBatches,
 	)

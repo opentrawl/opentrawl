@@ -432,7 +432,7 @@ func ResolveLocalShortReferenceForExternalPlugin(
 	trawlerID string,
 	archivePath string,
 	localShortReference *LocalTrawlerShortReference,
-	replay func(context.Context) error,
+	updateIndexFromArchive func(ctx context.Context, indexWholeArchiveAgain bool) error,
 ) ([]*CanonicalArchiveRecordReference, error) {
 	paths, err := externalPluginResolvedPaths(stateRoot, trawlerID, archivePath)
 	if err != nil {
@@ -450,7 +450,7 @@ func ResolveLocalShortReferenceForExternalPlugin(
 		TrawlerArchivePaths:           paths.TrawlerArchivePaths,
 		registeredTrawlerIdentityText: trawlerID,
 		stateRoot:                     paths.StateRoot,
-		replayShortReferences:         replay,
+		updateIndexFromArchive:        updateIndexFromArchive,
 	}
 	return req.ResolveShortReference(ctx, localShortReference)
 }
@@ -463,7 +463,7 @@ func ResolveLocalShortReferencesForExternalPluginCanonicalReferences(
 	trawlerID string,
 	archivePath string,
 	canonicalRefs []*CanonicalArchiveRecordReference,
-	replay func(context.Context) error,
+	updateIndexFromArchive func(ctx context.Context, indexWholeArchiveAgain bool) error,
 ) ([]CanonicalArchiveRecordReferenceWithLocalTrawlerShortReference, error) {
 	if len(canonicalRefs) == 0 {
 		return nil, nil
@@ -484,7 +484,7 @@ func ResolveLocalShortReferencesForExternalPluginCanonicalReferences(
 		TrawlerArchivePaths:           paths.TrawlerArchivePaths,
 		registeredTrawlerIdentityText: trawlerID,
 		stateRoot:                     paths.StateRoot,
-		replayShortReferences:         replay,
+		updateIndexFromArchive:        updateIndexFromArchive,
 	}
 	return req.LocalShortReferencesForCanonicalArchiveRecordReferences(ctx, canonicalRefs)
 }
@@ -497,7 +497,7 @@ func FinalizeExternalPluginOpenedRecord(
 	trawlerID string,
 	archivePath string,
 	record *open.OpenRecord,
-	replay func(context.Context) error,
+	updateIndexFromArchive func(ctx context.Context, indexWholeArchiveAgain bool) error,
 ) error {
 	if record == nil {
 		return errors.New("external plugin returned no opened record")
@@ -518,7 +518,7 @@ func FinalizeExternalPluginOpenedRecord(
 		TrawlerArchivePaths:           paths.TrawlerArchivePaths,
 		registeredTrawlerIdentityText: trawlerID,
 		stateRoot:                     paths.StateRoot,
-		replayShortReferences:         replay,
+		updateIndexFromArchive:        updateIndexFromArchive,
 	}
 	normalizeOpenedMessageConversationContext(record)
 	if err := setGloballyRoutableTrawlLinkForConversationContainingOpenedMessage(ctx, req, record); err != nil {
@@ -535,7 +535,7 @@ func FinalizeExternalPluginPersonMatchResponse(
 	registeredTrawler *RegisteredTrawlerIdentity,
 	archivePath string,
 	response *person.TrawlerPersonMatchResponse,
-	replay func(context.Context) error,
+	updateIndexFromArchive func(ctx context.Context, indexWholeArchiveAgain bool) error,
 ) error {
 	if response == nil {
 		return nil
@@ -557,7 +557,7 @@ func FinalizeExternalPluginPersonMatchResponse(
 		TrawlerArchivePaths:           paths.TrawlerArchivePaths,
 		registeredTrawlerIdentityText: trawlerID,
 		stateRoot:                     paths.StateRoot,
-		replayShortReferences:         replay,
+		updateIndexFromArchive:        updateIndexFromArchive,
 	}
 	return setGloballyRoutableTrawlLinksForPersonMatchCandidates(ctx, req, registeredTrawler, response)
 }

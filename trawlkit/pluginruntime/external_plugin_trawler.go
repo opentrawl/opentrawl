@@ -225,7 +225,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginSearch(
 		p.pluginIdentifier,
 		paths.TrawlerArchivePath,
 		trawlkit.CollectCanonicalRecordReferencesFromSearchResponse(response),
-		p.replayIndexFunc(opts.StateRoot),
+		p.updateIndexFromArchiveFunc(opts.StateRoot),
 	)
 	if err != nil {
 		return nil, nil, err
@@ -249,7 +249,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginOpenRecord(
 		p.pluginIdentifier,
 		paths.TrawlerArchivePath,
 		localShortReference,
-		p.replayIndexFunc(opts.StateRoot),
+		p.updateIndexFromArchiveFunc(opts.StateRoot),
 	)
 	if err != nil {
 		return nil, err
@@ -275,7 +275,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginOpenRecord(
 		p.pluginIdentifier,
 		paths.TrawlerArchivePath,
 		record,
-		p.replayIndexFunc(opts.StateRoot),
+		p.updateIndexFromArchiveFunc(opts.StateRoot),
 	); err != nil {
 		return nil, err
 	}
@@ -391,7 +391,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginDeclaredCommand(
 		p.pluginIdentifier,
 		paths.TrawlerArchivePath,
 		trawlkit.CollectCanonicalRecordReferencesFromCommandResponse(response),
-		p.replayIndexFunc(opts.StateRoot),
+		p.updateIndexFromArchiveFunc(opts.StateRoot),
 	)
 	if err != nil {
 		return nil, nil, render.TrawlerCommandRenderContext{}, err
@@ -601,7 +601,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginWho(
 		p.manifest.GetRegisteredTrawlerManifest().GetRegisteredTrawler(),
 		paths.TrawlerArchivePath,
 		response,
-		p.replayIndexFunc(opts.StateRoot),
+		p.updateIndexFromArchiveFunc(opts.StateRoot),
 	); err != nil {
 		return nil, err
 	}
@@ -659,7 +659,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginConversations(
 		p.pluginIdentifier,
 		paths.TrawlerArchivePath,
 		trawlkit.CollectCanonicalRecordReferencesFromConversationListResponse(response),
-		p.replayIndexFunc(opts.StateRoot),
+		p.updateIndexFromArchiveFunc(opts.StateRoot),
 	)
 	if err != nil {
 		return nil, nil, err
@@ -704,7 +704,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginMessages(
 			p.pluginIdentifier,
 			paths.TrawlerArchivePath,
 			trawlkit.NewLocalTrawlerShortReference(localConvRef),
-			p.replayIndexFunc(opts.StateRoot),
+			p.updateIndexFromArchiveFunc(opts.StateRoot),
 		)
 		if resolveErr != nil {
 			return nil, resolveErr
@@ -947,12 +947,12 @@ func (p *ExternalPluginTrawler) displayName() string {
 	return p.pluginIdentifier
 }
 
-func (p *ExternalPluginTrawler) replayIndexFunc(stateRoot string) func(context.Context) error {
+func (p *ExternalPluginTrawler) updateIndexFromArchiveFunc(stateRoot string) func(context.Context, bool) error {
 	if !p.manifest.GetDeclaredCapabilities().GetSupportsArchiveIndexChangeExport() {
 		return nil
 	}
-	return func(replayCtx context.Context) error {
-		_, err := p.ExecuteExternalPluginSyncArchiveIndex(replayCtx, stateRoot, true)
+	return func(ctx context.Context, indexWholeArchiveAgain bool) error {
+		_, err := p.ExecuteExternalPluginSyncArchiveIndex(ctx, stateRoot, indexWholeArchiveAgain)
 		return err
 	}
 }
@@ -1017,7 +1017,7 @@ func (p *ExternalPluginTrawler) preResolveCommandArgumentTrawlLinks(
 			p.pluginIdentifier,
 			archivePath,
 			trawlkit.NewLocalTrawlerShortReference(localAlias),
-			p.replayIndexFunc(stateRoot),
+			p.updateIndexFromArchiveFunc(stateRoot),
 		)
 		if resolveErr != nil {
 			return nil, resolveErr

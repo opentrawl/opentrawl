@@ -147,17 +147,13 @@ func (r runner) buildExecutionRequest(
 ) *TrawlerCommandExecutionRequest {
 	decl := trawler.RegisteredTrawlerDeclaration()
 	trawlerID := RegisteredTrawlerIdentityText(decl.RegisteredTrawler)
-	displayName := strings.TrimSpace(decl.RegisteredTrawlerDisplayName)
-	if displayName == "" {
-		displayName = trawlerID
-	}
 	req := &TrawlerCommandExecutionRequest{
 		OpenedTrawlerArchiveStore:     st,
 		TrawlerArchivePaths:           paths.TrawlerArchivePaths,
 		TrawlerCommandLog:             runLog,
 		coreShortReferenceStore:       coreShortRefStore,
 		registeredTrawlerIdentityText: trawlerID,
-		registeredTrawlerDisplayName:  displayName,
+		registeredTrawlerDisplayName:  strings.TrimSpace(decl.RegisteredTrawlerDisplayName),
 		stateRoot:                     paths.StateRoot,
 		ReportTrawlerCommandProgress: func(progress Progress) {
 			logProgress(runLog, progress)
@@ -168,14 +164,13 @@ func (r runner) buildExecutionRequest(
 			_ = writeChildFrame(r.opts.stdout, childProgressFrame(progress))
 		}
 	}
-	attachShortReferenceReplay(trawler, command, paths, st, coreShortRefStore, coreShortRefOpenMode, req)
+	attachIndexUpdateFromArchive(trawler, command, st, coreShortRefStore, coreShortRefOpenMode, req)
 	return req
 }
 
-func attachShortReferenceReplay(
+func attachIndexUpdateFromArchive(
 	trawler Trawler,
 	command targetTrawlerCommand,
-	paths resolvedTrawlerArchivePaths,
 	st *store.Store,
 	coreShortRefStore *store.Store,
 	coreShortRefOpenMode coreShortReferenceStoreOpenMode,
@@ -185,34 +180,52 @@ func attachShortReferenceReplay(
 	if !ok || coreShortRefStore == nil || coreShortRefOpenMode != coreShortReferenceStoreReadWrite || st == nil || command.writesNoFiles {
 		return
 	}
-	replayed := false
-	req.replayShortReferences = func(replayCtx context.Context) error {
-		if replayed {
+	indexedWholeArchiveAgain := false
+	req.updateIndexFromArchive = func(ctx context.Context, indexWholeArchiveAgain bool) error {
+		if indexedWholeArchiveAgain {
 			return nil
 		}
-		replayed = true
-		var batches []*indexcontract.ArchiveIndexChangeBatch
-		if replayErr := exporter.ExportArchiveIndexChanges(replayCtx, req, "", func(batch *indexcontract.ArchiveIndexChangeBatch) error {
-			if batch != nil {
-				batches = append(batches, batch)
-			}
-			return nil
-		}); replayErr != nil {
-			return replayErr
-		}
-		if len(batches) == 0 {
-			return nil
-		}
-		return publishIndexChangeBatchesToCoreStore(
-			replayCtx,
-			coreShortRefStore,
-			paths.StateRoot,
-			req.registeredTrawlerIdentityText,
-			req.registeredTrawlerDisplayName,
-			paths.TrawlerArchivePath,
-			batches,
-		)
+		indexedWholeArchiveAgain = indexWholeArchiveAgain
+		return exportArchiveChangesIntoIndex(ctx, exporter, req, indexWholeArchiveAgain)
 	}
+}
+
+// exportArchiveChangesIntoIndex commits to index.db what changed in the
+// archive since the last committed cursor, or the whole archive again.
+func exportArchiveChangesIntoIndex(
+	ctx context.Context,
+	exporter ArchiveIndexChangeExporter,
+	req *TrawlerCommandExecutionRequest,
+	indexWholeArchiveAgain bool,
+) error {
+	sinceCursor := ""
+	if !indexWholeArchiveAgain {
+		cursor, hasIndexed, err := unifiedindex.ReadTrawlerIndexCursor(ctx, req.coreShortReferenceStore.DB(), req.registeredTrawlerIdentityText)
+		if err != nil {
+			return err
+		}
+		if hasIndexed {
+			sinceCursor = cursor
+		}
+	}
+	var batches []*indexcontract.ArchiveIndexChangeBatch
+	if err := exporter.ExportArchiveIndexChanges(ctx, req, sinceCursor, func(batch *indexcontract.ArchiveIndexChangeBatch) error {
+		if batch != nil {
+			batches = append(batches, batch)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return publishIndexChangeBatchesToCoreStore(
+		ctx,
+		req.coreShortReferenceStore,
+		req.stateRoot,
+		req.registeredTrawlerIdentityText,
+		req.registeredTrawlerDisplayName,
+		req.TrawlerArchivePaths.TrawlerArchivePath,
+		batches,
+	)
 }
 
 func (r runner) executePreparedCommand(
@@ -226,14 +239,14 @@ func (r runner) executePreparedCommand(
 	if command.sharedOperation == federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE {
 		report, err := executeUpdate(ctx, trawler, req)
 		if err == nil {
-			err = r.publishOrStreamIndexChangesAfterMutation(ctx, trawler, paths, req, wireChild)
+			err = r.publishOrStreamIndexChangesAfterMutation(ctx, trawler, req, wireChild)
 		}
 		return executionResult{updateReport: report, err: err}
 	}
 	if peopleReconcile, ok := command.sharedOperationExecution.(*executePeopleReconciliationOperation); ok {
 		err := peopleReconcile.execute(ctx, trawler, req)
 		if err == nil {
-			err = r.publishOrStreamIndexChangesAfterMutation(ctx, trawler, paths, req, wireChild)
+			err = r.publishOrStreamIndexChangesAfterMutation(ctx, trawler, req, wireChild)
 		}
 		return executionResult{updateReport: peopleReconcile.report, err: err}
 	}
@@ -242,7 +255,7 @@ func (r runner) executePreparedCommand(
 		return executionResult{err: err}
 	}
 	if command.mutates {
-		if err := r.publishOrStreamIndexChangesAfterMutation(ctx, trawler, paths, req, wireChild); err != nil {
+		if err := r.publishOrStreamIndexChangesAfterMutation(ctx, trawler, req, wireChild); err != nil {
 			return executionResult{err: err}
 		}
 	}
@@ -296,7 +309,6 @@ func finalizeCommandExecutionResult(
 func (r runner) publishOrStreamIndexChangesAfterMutation(
 	ctx context.Context,
 	trawler Trawler,
-	paths resolvedTrawlerArchivePaths,
 	req *TrawlerCommandExecutionRequest,
 	wireChild bool,
 ) error {
@@ -304,19 +316,8 @@ func (r runner) publishOrStreamIndexChangesAfterMutation(
 	if !ok {
 		return nil
 	}
-	sinceCursor := ""
 	if wireChild {
-		sinceCursor = strings.TrimSpace(os.Getenv(childIndexSinceCursorEnv))
-	} else if req.coreShortReferenceStore != nil {
-		cursor, hasIndexed, err := unifiedindex.ReadTrawlerIndexCursor(ctx, req.coreShortReferenceStore.DB(), req.registeredTrawlerIdentityText)
-		if err != nil {
-			return err
-		}
-		if hasIndexed {
-			sinceCursor = cursor
-		}
-	}
-	if wireChild {
+		sinceCursor := strings.TrimSpace(os.Getenv(childIndexSinceCursorEnv))
 		return exporter.ExportArchiveIndexChanges(ctx, req, sinceCursor, func(batch *indexcontract.ArchiveIndexChangeBatch) error {
 			if batch == nil {
 				return nil
@@ -327,27 +328,7 @@ func (r runner) publishOrStreamIndexChangesAfterMutation(
 	if req.coreShortReferenceStore == nil {
 		return nil
 	}
-	var batches []*indexcontract.ArchiveIndexChangeBatch
-	if err := exporter.ExportArchiveIndexChanges(ctx, req, sinceCursor, func(batch *indexcontract.ArchiveIndexChangeBatch) error {
-		if batch != nil {
-			batches = append(batches, batch)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	if len(batches) == 0 {
-		return nil
-	}
-	return publishIndexChangeBatchesToCoreStore(
-		ctx,
-		req.coreShortReferenceStore,
-		paths.StateRoot,
-		req.registeredTrawlerIdentityText,
-		req.registeredTrawlerDisplayName,
-		paths.TrawlerArchivePath,
-		batches,
-	)
+	return exportArchiveChangesIntoIndex(ctx, exporter, req, false)
 }
 
 func validateBespokeArgs(command TrawlerCommand, args []string) error {
