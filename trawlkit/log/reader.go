@@ -17,14 +17,13 @@ const reverseLogScanChunkBytes = 32 * 1024
 var linePattern = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) +(INFO|WARN|ERROR|DEBUG) +([^ ]+) +([^ ]+) +([a-z][a-z0-9_]*): (.*)$`)
 
 type Line struct {
-	Raw        string
-	Timestamp  time.Time
-	Level      Level
-	RunID      string
-	Command    string
-	Event      string
-	Message    string
-	Visibility Visibility
+	Raw       string
+	Timestamp time.Time
+	Level     Level
+	RunID     string
+	Command   string
+	Event     string
+	Message   string
 }
 
 type Reader struct {
@@ -76,16 +75,14 @@ func ParseLine(raw string) (Line, bool) {
 	if !ok {
 		return Line{}, false
 	}
-	message := match[6]
 	return Line{
-		Raw:        raw,
-		Timestamp:  ts,
-		Level:      level,
-		RunID:      match[3],
-		Command:    match[4],
-		Event:      match[5],
-		Message:    message,
-		Visibility: normalizeVisibility(Visibility(parseFields(message)["visibility"])),
+		Raw:       raw,
+		Timestamp: ts,
+		Level:     level,
+		RunID:     match[3],
+		Command:   match[4],
+		Event:     match[5],
+		Message:   match[6],
 	}, true
 }
 

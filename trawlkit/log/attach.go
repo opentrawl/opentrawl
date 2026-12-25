@@ -17,7 +17,7 @@ func newRun(opts Options, writeStart bool) (*Run, error) {
 		return nil, err
 	}
 	if writeStart {
-		if err := run.write(LevelInfo, "start", run.startMessage(), VisibilityInternal); err != nil {
+		if err := run.write(LevelInfo, "start", run.startMessage()); err != nil {
 			return nil, err
 		}
 	} else if strings.TrimSpace(opts.RunID) == "" {

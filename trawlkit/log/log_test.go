@@ -108,8 +108,8 @@ func TestLogContract(t *testing.T) {
 				}
 				after := strings.Join(readLogLines(t, run.Path()), "\n")
 				want := before + "\n" + strings.Join([]string{
-					"2026-07-02 22:41:03 WARN  redact-run update log_line_refused: event=unsafe visibility=internal",
-					"2026-07-02 22:41:03 WARN  redact-run update log_line_refused: event=unsafe visibility=internal",
+					"2026-07-02 22:41:03 WARN  redact-run update log_line_refused: event=unsafe",
+					"2026-07-02 22:41:03 WARN  redact-run update log_line_refused: event=unsafe",
 				}, "\n")
 				if after != want {
 					t.Fatalf("unsafe lines produced wrong log:\nwant:\n%s\nafter:\n%s", want, after)

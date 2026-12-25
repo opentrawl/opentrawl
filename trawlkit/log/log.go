@@ -41,13 +41,6 @@ const (
 	LevelDebug Level = "debug"
 )
 
-type Visibility string
-
-const (
-	VisibilityInternal   Visibility = "internal"
-	VisibilityUserFacing Visibility = "user"
-)
-
 type InternalErrorLogMessageProvider interface {
 	InternalErrorLogMessage() string
 }
@@ -172,56 +165,36 @@ func (r *Run) ShowAlreadyStoredChildLogLine(line string) error {
 }
 
 func (r *Run) Info(event, message string) error {
-	return r.InfoWithVisibility(event, message, VisibilityInternal)
-}
-
-func (r *Run) InfoWithVisibility(event, message string, visibility Visibility) error {
 	if r == nil {
 		return nil
 	}
 	if err := guardPublicEvent(event); err != nil {
 		return err
 	}
-	return r.write(LevelInfo, event, message, visibility)
+	return r.write(LevelInfo, event, message)
 }
 
 func (r *Run) Warn(event, message string) error {
-	return r.WarnWithVisibility(event, message, VisibilityInternal)
-}
-
-func (r *Run) WarnWithVisibility(event, message string, visibility Visibility) error {
 	if r == nil {
 		return nil
 	}
 	if err := guardPublicEvent(event); err != nil {
 		return err
 	}
-	return r.write(LevelWarn, event, message, visibility)
+	return r.write(LevelWarn, event, message)
 }
 
 func (r *Run) Debug(event, message string) error {
-	return r.DebugWithVisibility(event, message, VisibilityInternal)
-}
-
-func (r *Run) DebugWithVisibility(event, message string, visibility Visibility) error {
 	if r == nil || !r.debug {
 		return nil
 	}
 	if err := guardPublicEvent(event); err != nil {
 		return err
 	}
-	return r.write(LevelDebug, event, message, visibility)
+	return r.write(LevelDebug, event, message)
 }
 
 func (r *Run) Error(event string, err error) error {
-	return r.errorWithVisibility(event, err, VisibilityInternal)
-}
-
-func (r *Run) ErrorWithVisibility(event string, err error, visibility Visibility) error {
-	return r.errorWithVisibility(event, err, visibility)
-}
-
-func (r *Run) errorWithVisibility(event string, err error, visibility Visibility) error {
 	if r == nil {
 		return nil
 	}
@@ -232,7 +205,7 @@ func (r *Run) errorWithVisibility(event string, err error, visibility Visibility
 		err = errors.New("unknown error")
 	}
 	message := "error=" + quoteValue(InternalErrorLogMessage(err))
-	return r.write(LevelError, event, message, visibility)
+	return r.write(LevelError, event, message)
 }
 
 func (r *Run) Finish(err error) error {
@@ -248,14 +221,14 @@ func (r *Run) Finish(err error) error {
 	r.mu.Unlock()
 
 	if err == nil {
-		return r.write(LevelInfo, "finish", "outcome=success", VisibilityInternal)
+		return r.write(LevelInfo, "finish", "outcome=success")
 	}
 	if errors.Is(err, context.Canceled) {
-		return r.write(LevelInfo, "finish", "outcome=cancelled", VisibilityInternal)
+		return r.write(LevelInfo, "finish", "outcome=cancelled")
 	}
 	return errors.Join(
 		r.Error("run_failed", err),
-		r.write(LevelInfo, "finish", "outcome=error", VisibilityInternal),
+		r.write(LevelInfo, "finish", "outcome=error"),
 	)
 }
 
@@ -274,7 +247,7 @@ func (r *Run) FinishRejected() error {
 	r.finished = true
 	r.mu.Unlock()
 
-	return r.write(LevelInfo, "finish", "outcome=rejected", VisibilityInternal)
+	return r.write(LevelInfo, "finish", "outcome=rejected")
 }
 
 func guardPublicEvent(event string) error {
@@ -295,11 +268,11 @@ func (r *Run) startMessage() string {
 	return fmt.Sprintf("version=%s commit=%s platform=%s", quoteValue(r.version), quoteValue(r.commit), quoteValue(r.platform))
 }
 
-func (r *Run) write(level Level, event, message string, visibility Visibility) error {
+func (r *Run) write(level Level, event, message string) error {
 	if !validEvent(event) {
 		return fmt.Errorf("invalid log event %q", event)
 	}
-	line := r.formatLine(r.now(), level, r.runID, r.command, event, messageWithVisibility(message, visibility))
+	line := r.formatLine(r.now(), level, r.runID, r.command, event, message)
 	if err := guardLine(line); err != nil {
 		if errors.Is(err, ErrUnsafeLogLine) {
 			if logErr := r.writeRefusedLine(event); logErr != nil {
@@ -312,7 +285,7 @@ func (r *Run) write(level Level, event, message string, visibility Visibility) e
 }
 
 func (r *Run) writeRefusedLine(event string) error {
-	message := messageWithVisibility("event="+quoteValue(event), VisibilityInternal)
+	message := "event=" + quoteValue(event)
 	line := r.formatLine(r.now(), LevelWarn, r.runID, r.command, "log_line_refused", message)
 	return r.appendLogLine(line)
 }
@@ -504,24 +477,6 @@ func quoteValue(value string) string {
 func singleLine(value string) string {
 	fields := strings.Fields(value)
 	return strings.Join(fields, " ")
-}
-
-func messageWithVisibility(message string, visibility Visibility) string {
-	message = singleLine(message)
-	field := "visibility=" + string(normalizeVisibility(visibility))
-	if message == "" {
-		return field
-	}
-	return message + " " + field
-}
-
-func normalizeVisibility(visibility Visibility) Visibility {
-	switch visibility {
-	case VisibilityUserFacing:
-		return VisibilityUserFacing
-	default:
-		return VisibilityInternal
-	}
 }
 
 type ProgressOptions struct {
