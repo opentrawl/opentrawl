@@ -48,7 +48,7 @@ trawl x likes --limit 20
 trawl x mentions --limit 20
 trawl conversations --trawler x
 trawl messages --trawler x --limit 20
-trawl x stats --window 30d --by likes --limit 10
+trawl x stats --window 30d --by views --limit 10
 trawl x spend
 trawl search "words" --trawler x
 trawl open LINK

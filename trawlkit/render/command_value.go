@@ -35,6 +35,11 @@ func presentationValueFromTrawlerSpecificCommand(
 	}
 }
 
+func presentationValueIsUnsignedCount(value *presentation.TrawlerSpecificCommandPresentationValue) bool {
+	_, isUnsignedCount := value.GetTypedValue().(*presentation.TrawlerSpecificCommandPresentationValue_UnsignedCount)
+	return isUnsignedCount
+}
+
 func presentationValueIsExactMonetaryAmount(value *presentation.TrawlerSpecificCommandPresentationValue) bool {
 	_, isMonetaryAmount := value.GetTypedValue().(*presentation.TrawlerSpecificCommandPresentationValue_ExactMonetaryAmount)
 	return isMonetaryAmount

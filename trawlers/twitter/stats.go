@@ -21,7 +21,7 @@ func (r *runtime) runStats() (*command.TrawlerCommandResponse, error) {
 	}
 	statsMetric, err := store.ParseTweetStatsRankingMetric(r.c.statsBy)
 	if err != nil {
-		return nil, usageErr(render.OptionValueMustBeOneOf("by", []string{"likes", "retweets", "replies"}))
+		return nil, usageErr(render.OptionValueMustBeOneOf("by", store.TweetStatsRankingMetricNames()))
 	}
 	filter := store.StatsFilter{Window: parsedWindow, Metric: statsMetric, Limit: limitN}
 	var response *command.TrawlerCommandResponse
@@ -30,30 +30,27 @@ func (r *runtime) runStats() (*command.TrawlerCommandResponse, error) {
 		if err != nil {
 			return err
 		}
-		ownerAuthorID, err := st.OwnerAuthorID(r.ctx)
-		if err != nil {
-			return err
-		}
-		response = twitterStatsCommandResponse(newStatsEnvelope(result, ownerAuthorID))
+		response = twitterStatsCommandResponse(newStatsEnvelope(result))
 		return nil
 	})
 	return response, err
 }
 
-func newStatsEnvelope(result store.StatsResult, ownerAuthorID string) statsEnvelope {
-	rows := make([]statsRow, 0, len(result.Rows))
-	for _, row := range result.Rows {
-		ref := row.Ref
-		rows = append(rows, statsRow{
-			Ref:       ref,
-			Text:      row.Text,
-			Count:     row.Count,
-			timeValue: row.Time,
-		})
+func newStatsEnvelope(result store.StatsResult) statsEnvelope {
+	rows := make([]statsRow, 0, len(result.Tweets))
+	for _, tweet := range result.Tweets {
+		row := statsRow{
+			Ref:       store.TweetRef(tweet.ID),
+			Text:      store.TweetTextWithExpandedLinks(tweet),
+			timeValue: tweet.CreatedAt,
+		}
+		if !tweet.MetricsFetchedAt.IsZero() {
+			row.counts = tweetCounts{
+				Views: &tweet.ViewCount, Likes: &tweet.LikeCount, Retweets: &tweet.RetweetCount,
+				Replies: &tweet.ReplyCount, Bookmarks: &tweet.BookmarkCount, AsOf: tweet.MetricsFetchedAt,
+			}
+		}
+		rows = append(rows, row)
 	}
-	return statsEnvelope{
-		By:         result.By,
-		Population: result.Population,
-		Results:    rows,
-	}
+	return statsEnvelope{Population: result.Population, PostsWithoutCounts: result.CountsMissing, Results: rows}
 }

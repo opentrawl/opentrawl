@@ -111,6 +111,7 @@ func writeTrawlerSpecificTable(
 	columnContainsTrawlCommandAction := make([]bool, len(columnDisplayNames))
 	columnContainsArchiveRecordAssociatedTime := make([]bool, len(columnDisplayNames))
 	columnContainsExactMonetaryAmount := make([]bool, len(columnDisplayNames))
+	columnContainsUnsignedCount := make([]bool, len(columnDisplayNames))
 	for rowIndex, row := range rawRows {
 		if row == nil {
 			continue
@@ -136,6 +137,9 @@ func writeTrawlerSpecificTable(
 			columnContainsExactMonetaryAmount[columnIndex] =
 				columnContainsExactMonetaryAmount[columnIndex] ||
 					presentationValueIsExactMonetaryAmount(value)
+			columnContainsUnsignedCount[columnIndex] =
+				columnContainsUnsignedCount[columnIndex] ||
+					presentationValueIsUnsignedCount(value)
 		}
 		if actionColumnIndex >= 0 && rowIndex < len(listRowActionsInDisplayOrder) {
 			action := listRowActionsInDisplayOrder[rowIndex]
@@ -175,6 +179,10 @@ func writeTrawlerSpecificTable(
 		}
 		if columnContainsExactMonetaryAmount[columnIndex] {
 			column.AlignRight = true
+			column.NeverTruncateCellValues = true
+			column.Wrap = false
+		}
+		if columnContainsUnsignedCount[columnIndex] {
 			column.NeverTruncateCellValues = true
 			column.Wrap = false
 		}

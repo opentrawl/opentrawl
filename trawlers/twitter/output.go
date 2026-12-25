@@ -9,6 +9,7 @@ import (
 	message "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/message"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	presentation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/presentation"
+	"github.com/opentrawl/opentrawl/trawlkit/render"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -46,21 +47,31 @@ func twitterStatsCommandResponse(value statsEnvelope) *command.TrawlerCommandRes
 		rows = append(rows, &presentation.TrawlerSpecificCommandListPresentationRow{
 			ColumnValuesInDisplayOrder: []*presentation.TrawlerSpecificCommandPresentationValue{
 				twitterPresentationExactTimeValue(result.timeValue),
-				twitterPresentationUnsignedCountValue(result.Count),
-				twitterPresentationCanonicalRecordReferenceValue(result.Ref),
 				twitterPresentationTextValue(result.Text),
+				twitterPresentationOptionalCountValue(result.counts.Views),
+				twitterPresentationOptionalCountValue(result.counts.Likes),
+				twitterPresentationOptionalCountValue(result.counts.Retweets),
+				twitterPresentationOptionalCountValue(result.counts.Replies),
+				twitterPresentationOptionalCountValue(result.counts.Bookmarks),
+				twitterPresentationExactTimeValue(result.counts.AsOf),
+				twitterPresentationCanonicalRecordReferenceValue(result.Ref),
 			},
 		})
+	}
+	var footnotes []string
+	if value.PostsWithoutCounts > 0 {
+		footnotes = []string{render.FormatInteger(int64(value.PostsWithoutCounts)) + " posts have no counts yet. They are ranked last."}
 	}
 	return twitterTrawlerSpecificCommandResponse(&command.TrawlerSpecificCommandResponse{
 		TrawlerSpecificCommandPresentation: &command.TrawlerSpecificCommandResponse_TrawlerSpecificCommandListPresentation{
 			TrawlerSpecificCommandListPresentation: &presentation.TrawlerSpecificCommandListPresentation{
-				ColumnDisplayNamesInOrder: []string{"Date", humanLabel(value.By), "Link", "Text"},
+				ColumnDisplayNamesInOrder: []string{"Date", "Text", "Views", "Likes", "Retweets", "Replies", "Bookmarks", "Counts as of", "Link"},
 				RowsInDisplayOrder:        rows,
 				TotalRowCount: &presentation.TrawlerSpecificCommandListPresentation_ExactTotalRowCount{
 					ExactTotalRowCount: uint64(max(value.Population, 0)),
 				},
-				MoreRowsExist: value.Population > len(rows),
+				MoreRowsExist:           value.Population > len(rows),
+				FootnotesInDisplayOrder: footnotes,
 			},
 		},
 	})
@@ -121,6 +132,13 @@ func twitterPresentationUnsignedCountValue(count int64) *presentation.TrawlerSpe
 			UnsignedCount: uint64(max(count, 0)),
 		},
 	}
+}
+
+func twitterPresentationOptionalCountValue(count *int64) *presentation.TrawlerSpecificCommandPresentationValue {
+	if count == nil {
+		return &presentation.TrawlerSpecificCommandPresentationValue{}
+	}
+	return twitterPresentationUnsignedCountValue(*count)
 }
 
 func twitterPresentationCanonicalRecordReferenceValue(
@@ -199,12 +217,4 @@ func displayHandle(value string) string {
 		return ""
 	}
 	return strings.TrimSuffix(value[start+1:], ")")
-}
-
-func humanLabel(value string) string {
-	value = strings.TrimSpace(strings.ReplaceAll(value, "_", " "))
-	if value == "" {
-		return ""
-	}
-	return strings.ToUpper(value[:1]) + value[1:]
 }

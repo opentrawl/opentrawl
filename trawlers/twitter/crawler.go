@@ -173,7 +173,7 @@ func (c *Crawler) TrawlerCommands() []trawlkit.TrawlerCommand {
 		{
 			TrawlerCommandName:               "stats",
 			TrawlerCommandDiscoveryPlacement: trawlkit.TrawlerCommandShownOnlyInTrawlerNamespaceHelp,
-			TrawlerCommandHelpDescription:    "Your top tweets by likes, retweets or replies",
+			TrawlerCommandHelpDescription:    "Your posts and replies ranked by likes, views, retweets, replies or bookmarks",
 			RegisterTrawlerCommandFlags:      c.statsFlags,
 			ExecuteTrawlerCommand: func(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
 				return c.handler(ctx, req).runStats()
@@ -372,7 +372,7 @@ func (c *Crawler) statsFlags(fs *flag.FlagSet) {
 	c.statsLimit = defaultStatsLimit
 	c.statsLimitSet = false
 	fs.StringVar(&c.statsWindow, "window", "30d", "look back over this duration (for example 7d, 30d, 90d, 365d, 2y, or all)")
-	fs.StringVar(&c.statsBy, "by", "likes", "sort by likes, retweets, or replies")
+	fs.StringVar(&c.statsBy, "by", "likes", "sort by likes, views, retweets, replies or bookmarks")
 	fs.Var(trackedInt{value: &c.statsLimit, set: &c.statsLimitSet}, "limit", "maximum results")
 }
 
