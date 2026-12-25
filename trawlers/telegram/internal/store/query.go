@@ -203,7 +203,6 @@ func (s *Store) messages(ctx context.Context, filter MessageFilter, search bool)
 	}
 	query := `select ` + messageColumns + ` from messages m where 1=1`
 	args := []any{}
-	prefix := "m."
 	if search {
 		ftsQuery, err := ckstore.FTS5TermsInTextAndMediaColumns(filter.Query)
 		if err != nil {
@@ -217,37 +216,7 @@ join messages m on m.rowid=f.rowid
 where messages_fts match ?`
 		args = append(args, ftsQuery)
 	}
-	if filter.ChatJID != "" {
-		query += " and " + prefix + `chat_jid in (
-select cast(id as text)
-from chats
-where account_scoped_conversation_identifier_for_conversation_across_telegram_migrations = ?
-)`
-		args = append(args, filter.ChatJID)
-	}
-	if filter.Sender != "" {
-		query += " and " + prefix + "sender_jid = ?"
-		args = append(args, filter.Sender)
-	}
-	if filter.After != nil {
-		query += " and " + prefix + "ts >= ?"
-		args = append(args, unix(*filter.After))
-	}
-	if filter.Before != nil {
-		query += " and " + prefix + "ts <= ?"
-		args = append(args, unix(*filter.Before))
-	}
-	if filter.FromMe != nil {
-		query += " and " + prefix + "from_me = ?"
-		args = append(args, boolInt(*filter.FromMe))
-	}
-	if filter.HasMedia {
-		query += " and " + prefix + "media_type <> ''"
-	}
-	if filter.Pinned {
-		query += " and " + prefix + "pinned <> 0"
-	}
-	query, args = appendWhoParticipantFilter(query, args, prefix, filter)
+	query, args = appendMessageConditions(query, args, filter)
 	if search {
 		query += " order by ts desc, source_pk desc limit ?"
 	} else if filter.Asc {
@@ -289,6 +258,42 @@ where account_scoped_conversation_identifier_for_conversation_across_telegram_mi
 		return nil, err
 	}
 	return out, nil
+}
+
+// appendMessageConditions restricts a query over messages m. A conversation
+// that Telegram moved from a group to a supergroup includes both.
+func appendMessageConditions(query string, args []any, filter MessageFilter) (string, []any) {
+	if filter.ChatJID != "" {
+		query += ` and m.chat_jid in (
+select cast(id as text)
+from chats
+where account_scoped_conversation_identifier_for_conversation_across_telegram_migrations = ?
+)`
+		args = append(args, filter.ChatJID)
+	}
+	if filter.Sender != "" {
+		query += " and m.sender_jid = ?"
+		args = append(args, filter.Sender)
+	}
+	if filter.After != nil {
+		query += " and m.ts >= ?"
+		args = append(args, unix(*filter.After))
+	}
+	if filter.Before != nil {
+		query += " and m.ts <= ?"
+		args = append(args, unix(*filter.Before))
+	}
+	if filter.FromMe != nil {
+		query += " and m.from_me = ?"
+		args = append(args, boolInt(*filter.FromMe))
+	}
+	if filter.HasMedia {
+		query += " and m.media_type <> ''"
+	}
+	if filter.Pinned {
+		query += " and m.pinned <> 0"
+	}
+	return appendWhoParticipantFilter(query, args, "m.", filter)
 }
 
 func telegramMessageSearchMatchesFromMarkedText(

@@ -178,7 +178,7 @@ type MessageFilter struct {
 	Query        string
 	ChatJID      string
 	Sender       string
-	PersonFilter trawlkit.SearchPersonFilter
+	PersonFilter *trawlkit.ResolvedPersonFilter
 	Limit        int
 	After        *time.Time
 	Before       *time.Time
@@ -192,7 +192,7 @@ type MessageFilter struct {
 }
 
 func (filter MessageFilter) AllowsFilterOnlySearch() bool {
-	return filter.PersonFilter.UnresolvedPersonFilterText() != "" || filter.PersonFilter.ResolvedPersonFilter() != nil || filter.After != nil || filter.Before != nil
+	return filter.PersonFilter != nil || filter.After != nil || filter.Before != nil
 }
 
 func Use(st *ckstore.Store) *Store {

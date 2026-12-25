@@ -43,6 +43,11 @@ func (c *Crawler) ListMessages(
 		return nil, err
 	}
 	st := store.Use(req.OpenedTrawlerArchiveStore)
+	if name := strings.TrimSpace(c.messages.Who); name != "" {
+		if err := restrictMessagesToPersonNamed(ctx, st, name, &filter); err != nil {
+			return nil, err
+		}
+	}
 	messages, err := st.Messages(ctx, filter)
 	if err != nil {
 		return nil, err
@@ -149,14 +154,9 @@ func telegramMessagePeople(
 
 func (c *Crawler) messageFilter(query trawlkit.TrawlerMessageListQuery) (store.MessageFilter, error) {
 	filter := store.MessageFilter{
-		PersonFilter: trawlkit.NewUnresolvedSearchPersonFilter(c.messages.Who),
-		Limit:        query.MaximumReturnedMessageCount,
-		HasMedia:     c.messages.HasMedia,
-		Pinned:       c.messages.Pinned,
-		Asc:          false,
-	}
-	if filter.PersonFilter.UnresolvedPersonFilterText() == "" && strings.TrimSpace(c.messages.Who) != "" {
-		return filter, usageErr(render.OptionNeedsValue("who"))
+		Limit:    query.MaximumReturnedMessageCount,
+		HasMedia: c.messages.HasMedia,
+		Pinned:   c.messages.Pinned,
 	}
 	if !query.After.IsZero() {
 		after := query.After

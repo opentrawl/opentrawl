@@ -2,7 +2,6 @@ package telegram
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/opentrawl/opentrawl/trawlers/telegram/internal/store"
 	"github.com/opentrawl/opentrawl/trawlkit"
@@ -27,7 +26,7 @@ func (c *Crawler) Who(ctx context.Context, req *trawlkit.TrawlerCommandExecution
 func (c *Crawler) CountPersonMessages(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, request *person.ExactPersonMessageCountRequest) (*person.ExactPersonMessageCountResponse, error) {
 	archiveStore := store.Use(req.OpenedTrawlerArchiveStore)
 	messageCount, err := archiveStore.CountMessages(ctx, store.MessageFilter{
-		PersonFilter: trawlkit.NewResolvedSearchPersonFilter("", request.GetExactPersonFilterIdentifiers()),
+		PersonFilter: &trawlkit.ResolvedPersonFilter{ExactPersonFilterIdentifiers: request.GetExactPersonFilterIdentifiers()},
 	})
 	if err != nil {
 		return nil, err
@@ -57,10 +56,21 @@ func whoMatchCandidates(candidates []store.WhoCandidate) []*person.TrawlerPerson
 	return out
 }
 
-func (r *runtime) ambiguousWhoError(who string) error {
-	return commandErr(4, "ambiguous_who", fmt.Errorf("ambiguous --who %q", who))
-}
-
-func (r *runtime) unknownWhoError(who string) error {
-	return commandErr(5, "unknown_who", fmt.Errorf("unknown --who %q", who))
+// restrictMessagesToPersonNamed fails unless exactly one person has the name,
+// so that a name with no or several owners does not look like someone without
+// messages.
+func restrictMessagesToPersonNamed(ctx context.Context, archiveStore *store.Store, name string, filter *store.MessageFilter) error {
+	candidates, err := archiveStore.ResolveWho(ctx, name)
+	if err != nil {
+		return err
+	}
+	if len(candidates) > 1 {
+		return render.SeveralPeopleMatched(name, nil, nil)
+	}
+	if len(candidates) == 0 || candidates[0].MatchedOnlyByCloseSpelling() {
+		return render.NoPersonMatched(name, nil, nil)
+	}
+	filter.ResolvedPersonFilterParticipants = candidates[0].Participants
+	filter.PersonFilterWasResolvedToParticipants = true
+	return nil
 }

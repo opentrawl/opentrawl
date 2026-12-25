@@ -16,7 +16,6 @@ import (
 )
 
 func (c *Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, query trawlkit.Query) (*search.TrawlerSearchResponse, error) {
-	r := c.handler(ctx, req)
 	filter, err := c.searchFilter(query)
 	if err != nil {
 		return nil, err
@@ -41,10 +40,6 @@ func (c *Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 		return nil, err
 	}
 	st := store.Use(req.OpenedTrawlerArchiveStore)
-	_, err = r.resolveSearchWhoFilter(st, &filter)
-	if err != nil {
-		return nil, err
-	}
 	messages, err := st.Search(ctx, filter)
 	if err != nil {
 		return nil, err
@@ -79,20 +74,13 @@ func (c *Crawler) searchFilter(query trawlkit.Query) (store.MessageFilter, error
 		return store.MessageFilter{}, usageErr(render.OptionsCannotBeUsedTogether("from-me", "from-them"))
 	}
 	filter := store.MessageFilter{
-		Query:    strings.Join(strings.Fields(query.Text), " "),
-		Sender:   strings.TrimSpace(c.search.Sender),
-		Limit:    query.Limit,
-		HasMedia: c.search.HasMedia,
-		Pinned:   c.search.Pinned,
-		Asc:      c.search.Asc,
-	}
-	if resolvedPersonFilter := query.PersonFilter.ResolvedPersonFilter(); resolvedPersonFilter != nil {
-		filter.PersonFilter = trawlkit.NewResolvedSearchPersonFilter(
-			resolvedPersonFilter.PersonFilterText,
-			resolvedPersonFilter.ExactPersonFilterIdentifiers,
-		)
-	} else {
-		filter.PersonFilter = trawlkit.NewUnresolvedSearchPersonFilter(query.PersonFilter.UnresolvedPersonFilterText())
+		Query:        strings.Join(strings.Fields(query.Text), " "),
+		Sender:       strings.TrimSpace(c.search.Sender),
+		PersonFilter: query.PersonFilter.ResolvedPersonFilter(),
+		Limit:        query.Limit,
+		HasMedia:     c.search.HasMedia,
+		Pinned:       c.search.Pinned,
+		Asc:          c.search.Asc,
 	}
 	if !query.After.IsZero() {
 		after := query.After
@@ -240,28 +228,4 @@ func telegramMessageSearchMatchingRecordTextFields(message store.Message) []*sea
 		return []*search.SearchMatchTextField{matchingMessageText}
 	}
 	return nil
-}
-
-func (r *runtime) resolveSearchWhoFilter(st *store.Store, filter *store.MessageFilter) (*store.WhoCandidate, error) {
-	unresolvedPersonFilterText := filter.PersonFilter.UnresolvedPersonFilterText()
-	if unresolvedPersonFilterText == "" {
-		return nil, nil
-	}
-	candidates, err := st.ResolveWho(r.ctx, unresolvedPersonFilterText)
-	if err != nil {
-		return nil, err
-	}
-	if len(candidates) == 0 {
-		return nil, r.unknownWhoError(unresolvedPersonFilterText)
-	}
-	if len(candidates) > 1 {
-		return nil, r.ambiguousWhoError(unresolvedPersonFilterText)
-	}
-	candidate := candidates[0]
-	if candidate.MatchedOnlyByCloseSpelling() {
-		return nil, r.unknownWhoError(unresolvedPersonFilterText)
-	}
-	filter.ResolvedPersonFilterParticipants = candidate.Participants
-	filter.PersonFilterWasResolvedToParticipants = true
-	return &candidate, nil
 }

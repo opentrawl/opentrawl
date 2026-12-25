@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/opentrawl/opentrawl/trawlkit"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	"github.com/opentrawl/opentrawl/trawlkit/whomatch"
 )
@@ -105,33 +104,6 @@ func (s *Store) PersonIdentitiesWithMessageActivityForPeopleSnapshot(
 	}
 	sortWhoCandidatesByMessageActivity(people)
 	return people, nil
-}
-
-func (s *Store) MatchParticipants(ctx context.Context, identity string) ([]ParticipantMatch, error) {
-	identity = normalizeDisplayName(identity)
-	if identity == "" {
-		return nil, nil
-	}
-	candidates, err := s.ResolveWho(ctx, identity)
-	if err != nil {
-		return nil, err
-	}
-	if len(candidates) != 1 || candidates[0].MatchedOnlyByCloseSpelling() {
-		return nil, nil
-	}
-	seen := map[string]ParticipantMatch{}
-	for _, participant := range candidates[0].Participants {
-		key := participantKey(participant.JID, participant.DisplayName)
-		if _, ok := seen[key]; !ok {
-			seen[key] = participant
-		}
-	}
-	matches := make([]ParticipantMatch, 0, len(seen))
-	for _, match := range seen {
-		matches = append(matches, match)
-	}
-	sortParticipantMatches(matches)
-	return matches, nil
 }
 
 func (s *Store) MatchExactPersonFilterIdentifiers(
@@ -391,7 +363,6 @@ func whoMatchCandidate(candidate WhoCandidate) whomatch.Candidate {
 
 func (s *Store) whoCandidateStats(ctx context.Context, candidate WhoCandidate) (int, time.Time, error) {
 	filter := MessageFilter{
-		PersonFilter:                          trawlkit.NewUnresolvedSearchPersonFilter(candidate.Who),
 		ResolvedPersonFilterParticipants:      candidate.Participants,
 		PersonFilterWasResolvedToParticipants: true,
 	}
@@ -407,28 +378,14 @@ func (s *Store) whoCandidateStats(ctx context.Context, candidate WhoCandidate) (
 }
 
 func (s *Store) resolveWhoFilter(ctx context.Context, filter MessageFilter) (MessageFilter, error) {
-	var exactPersonFilterIdentifiers []*person.ExactPersonFilterIdentifier
-	if resolvedPersonFilter := filter.PersonFilter.ResolvedPersonFilter(); resolvedPersonFilter != nil {
-		exactPersonFilterIdentifiers = resolvedPersonFilter.ExactPersonFilterIdentifiers
-	}
-	if len(exactPersonFilterIdentifiers) > 0 && !filter.PersonFilterWasResolvedToParticipants {
-		participantMatches, err := s.MatchExactPersonFilterIdentifiers(ctx, exactPersonFilterIdentifiers)
-		if err != nil {
-			return filter, err
-		}
-		filter.ResolvedPersonFilterParticipants = participantMatches
-		filter.PersonFilterWasResolvedToParticipants = true
+	if filter.PersonFilter == nil || filter.PersonFilterWasResolvedToParticipants {
 		return filter, nil
 	}
-	unresolvedPersonFilterText := filter.PersonFilter.UnresolvedPersonFilterText()
-	if unresolvedPersonFilterText == "" || filter.PersonFilterWasResolvedToParticipants {
-		return filter, nil
-	}
-	matches, err := s.MatchParticipants(ctx, unresolvedPersonFilterText)
+	participantMatches, err := s.MatchExactPersonFilterIdentifiers(ctx, filter.PersonFilter.ExactPersonFilterIdentifiers)
 	if err != nil {
 		return filter, err
 	}
-	filter.ResolvedPersonFilterParticipants = matches
+	filter.ResolvedPersonFilterParticipants = participantMatches
 	filter.PersonFilterWasResolvedToParticipants = true
 	return filter, nil
 }
@@ -559,7 +516,7 @@ func sortParticipantMatches(matches []ParticipantMatch) {
 }
 
 func appendWhoParticipantFilter(query string, args []any, prefix string, filter MessageFilter) (string, []any) {
-	if !filter.PersonFilterWasResolvedToParticipants && filter.PersonFilter.UnresolvedPersonFilterText() == "" {
+	if !filter.PersonFilterWasResolvedToParticipants {
 		return query, args
 	}
 	owner, ids, names := whoParticipantFilterValues(filter.ResolvedPersonFilterParticipants)
