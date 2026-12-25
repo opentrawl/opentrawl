@@ -23,7 +23,7 @@ func (t *BeeperTrawler) Status(ctx context.Context, req *trawlkit.TrawlerCommand
 	st := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore)
 	summary, err := st.Status(ctx)
 	if err != nil {
-		return response, nil
+		return nil, err
 	}
 
 	archiveStatus.ArchiveContentCountsAfterLastSuccessfullyCompletedUpdate = []*status.ArchiveContentCountAfterLastSuccessfullyCompletedUpdate{
