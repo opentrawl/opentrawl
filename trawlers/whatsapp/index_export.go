@@ -49,6 +49,10 @@ func projectIndexedArchiveRecord(archivedMessage store.Message, groupParticipant
 	if bodyText == "" || messageTextIsKnownProviderMetadata(archivedMessage, bodyText) {
 		return nil
 	}
+	mediaTitle := safeMediaLabel(archivedMessage.MediaTitle)
+	if mediaTitle == bodyText {
+		mediaTitle = ""
+	}
 	role := indexcontract.ObservedArchiveRecordRole_OBSERVED_ARCHIVE_RECORD_ROLE_RECEIVED
 	if archivedMessage.FromMe {
 		role = indexcontract.ObservedArchiveRecordRole_OBSERVED_ARCHIVE_RECORD_ROLE_AUTHORED
@@ -80,6 +84,7 @@ func projectIndexedArchiveRecord(archivedMessage store.Message, groupParticipant
 		OccurredUnixSeconds:            archivedMessage.Timestamp.Unix(),
 		HasOccurredTime:                !archivedMessage.Timestamp.IsZero(),
 		HasTimeOfDay:                   true,
+		Title:                          mediaTitle,
 		BodyText:                       bodyText,
 		Participants:                   participants,
 	}

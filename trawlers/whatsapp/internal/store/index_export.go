@@ -18,20 +18,19 @@ const whatsappIndexBatchSize = 5000
 // message without searchable text.
 type IndexedMessageProjection func(Message) *indexcontract.IndexedArchiveRecordUpsert
 
-// ExportArchiveIndexChanges streams WhatsApp messages and chat short references
-// incrementally into core index.db.
+// ExportArchiveIndexChanges sends messages and the links of conversations to
+// core index.db. It sends only new messages while the names and the messages it
+// sent before are unchanged. After a deleted or changed message or name it
+// sends everything, so that index.db forgets what is gone.
 func (s *Store) ExportArchiveIndexChanges(
 	ctx context.Context,
 	sinceOpaqueCursor string,
 	projectIndexedMessage IndexedMessageProjection,
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
-	var maxMsgRow, msgCount, chatCount int64
-	if err := s.db.QueryRowContext(ctx, `select coalesce(max(rowid), 0), count(*) from messages`).Scan(&maxMsgRow, &msgCount); err != nil {
-		return fmt.Errorf("read whatsapp index cursor state: %w", err)
-	}
-	if err := s.db.QueryRowContext(ctx, `select count(*) from chats`).Scan(&chatCount); err != nil {
-		return fmt.Errorf("read whatsapp chat cursor state: %w", err)
+	var highestSourcePK int64
+	if err := s.db.QueryRowContext(ctx, `select coalesce(max(source_pk), 0) from messages`).Scan(&highestSourcePK); err != nil {
+		return fmt.Errorf("read newest whatsapp message for index cursor: %w", err)
 	}
 	displayNameFingerprint, err := ckstore.FingerprintQueryRows(ctx, s.db,
 		`select jid, phone, full_name, first_name, last_name, business_name, username, lid from contacts order by jid`,
@@ -41,22 +40,29 @@ func (s *Store) ExportArchiveIndexChanges(
 	if err != nil {
 		return fmt.Errorf("read whatsapp display names for index cursor: %w", err)
 	}
-	nextCursor := fmt.Sprintf("whatsapp:%d:%d:%d:%s", maxMsgRow, msgCount, chatCount, displayNameFingerprint)
-	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
+	previousHighestSourcePK, previousDisplayNameFingerprint, previousMessageFingerprint, ok := parseWhatsAppCursor(sinceOpaqueCursor)
+	incremental := false
+	if ok && previousDisplayNameFingerprint == displayNameFingerprint {
+		messageFingerprint, err := s.indexedMessageFingerprint(ctx, previousHighestSourcePK)
+		if err != nil {
+			return err
+		}
+		incremental = messageFingerprint == previousMessageFingerprint
+	}
+	if incremental && highestSourcePK == previousHighestSourcePK {
 		return nil
 	}
-
-	prevRow, prevMsgCount, prevChatCount, prevDisplayNameFingerprint, ok := parseWhatsAppCursor(sinceOpaqueCursor)
-	incremental := ok && prevDisplayNameFingerprint == displayNameFingerprint &&
-		msgCount >= prevMsgCount && chatCount >= prevChatCount && maxMsgRow >= prevRow
-
-	startRow := int64(0)
-	if incremental {
-		startRow = prevRow
-	}
-
-	chatShortRefs, err := s.loadWhatsAppChatShortRefs(ctx)
+	messageFingerprint, err := s.indexedMessageFingerprint(ctx, highestSourcePK)
 	if err != nil {
+		return err
+	}
+	nextCursor := fmt.Sprintf("whatsapp:%d:%s:%s", highestSourcePK, displayNameFingerprint, messageFingerprint)
+
+	startSourcePK := int64(0)
+	var chatShortRefs []*indexcontract.ShortReferenceOnlyRegistrationEntry
+	if incremental {
+		startSourcePK = previousHighestSourcePK
+	} else if chatShortRefs, err = s.loadWhatsAppChatShortRefs(ctx); err != nil {
 		return err
 	}
 
@@ -66,9 +72,9 @@ func (s *Store) ExportArchiveIndexChanges(
 	}
 	rows, err := s.db.QueryContext(ctx, `select `+messageSelectColumns+`
 		from messages
-		where rowid > ? and trim(msg_id) <> ''
-		order by rowid
-	`, startRow)
+		where source_pk > ?
+		order by source_pk
+	`, startSourcePK)
 	if err != nil {
 		return fmt.Errorf("read whatsapp messages for unified index: %w", err)
 	}
@@ -151,16 +157,28 @@ func (s *Store) loadWhatsAppChatShortRefs(ctx context.Context) ([]*indexcontract
 	return out, rows.Err()
 }
 
-func parseWhatsAppCursor(cursor string) (int64, int64, int64, string, bool) {
+// indexedMessageFingerprint covers what the index gets of the messages up to
+// one source key, so that a newer message does not change it. A downloaded file
+// changes the path and size of its media, but not that there is media.
+func (s *Store) indexedMessageFingerprint(ctx context.Context, highestSourcePK int64) (string, error) {
+	fingerprint, err := ckstore.FingerprintQueryRows(ctx, s.db, fmt.Sprintf(`
+select source_pk, chat_jid, chat_name, msg_id, sender_jid, sender_name, ts, from_me, text, raw_type, message_type, media_type, media_title,
+	media_path <> '' or media_url <> '' or media_size > 0
+from messages where source_pk <= %d order by source_pk`, highestSourcePK))
+	if err != nil {
+		return "", fmt.Errorf("read whatsapp messages for index cursor: %w", err)
+	}
+	return fingerprint, nil
+}
+
+func parseWhatsAppCursor(cursor string) (highestSourcePK int64, displayNameFingerprint, messageFingerprint string, ok bool) {
 	parts := strings.Split(cursor, ":")
-	if len(parts) != 5 || parts[0] != "whatsapp" || parts[4] == "" {
-		return 0, 0, 0, "", false
+	if len(parts) != 4 || parts[0] != "whatsapp" {
+		return 0, "", "", false
 	}
-	a, e1 := strconv.ParseInt(parts[1], 10, 64)
-	b, e2 := strconv.ParseInt(parts[2], 10, 64)
-	c, e3 := strconv.ParseInt(parts[3], 10, 64)
-	if e1 != nil || e2 != nil || e3 != nil {
-		return 0, 0, 0, "", false
+	highestSourcePK, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return 0, "", "", false
 	}
-	return a, b, c, parts[4], true
+	return highestSourcePK, parts[2], parts[3], true
 }
