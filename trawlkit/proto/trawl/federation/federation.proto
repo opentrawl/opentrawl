@@ -148,6 +148,9 @@ message FederatedSearchMatch {
   trawl.identity.RecordAnchorIdentifier record_anchor = 1;
   trawl.search.SearchMatchPresentation search_match_presentation = 2;
   trawl.identity.GloballyRoutableTrawlLink trawl_link = 3;
+  // The record does not match the search words. A local embedding model
+  // judged its text close in meaning to them.
+  bool record_is_similar_in_meaning_without_matching_search_words = 4;
 }
 
 message TrawlerSearchResult {

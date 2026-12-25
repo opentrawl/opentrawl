@@ -129,10 +129,14 @@ func readIndexedTrawlerSet(ctx context.Context, db *sql.DB) map[string]bool {
 	return out
 }
 
+// maximumRecordsSimilarInMeaningPerSearch bounds the records that follow the
+// word matches. They are leads to read, so a higher limit does not add more.
+const maximumRecordsSimilarInMeaningPerSearch = 10
+
 // runUnifiedAndFederatedSearch queries core index.db for all trawlers that
-// implement ArchiveIndexChangeExporter, runs local hybrid semantic search in
-// parallel, and concurrently executes normal federated Search RPCs for any
-// plugin that does not export to the index, returning one merged canonical
+// implement ArchiveIndexChangeExporter and concurrently executes normal
+// federated Search RPCs for any plugin that does not export to the index,
+// adds records similar in meaning, and returns one merged canonical
 // FederatedTrawlerSearchOperation used by both `trawl search` and `__app search`.
 func (r *Runtime) runUnifiedAndFederatedSearch(
 	ctx context.Context,
@@ -220,53 +224,64 @@ func (r *Runtime) runUnifiedAndFederatedSearch(
 		uq.BeforeUnix = &v
 	}
 
-	var (
-		searchWG   sync.WaitGroup
-		unifiedOut unifiedindex.UnifiedSearchOutput
-		unifiedErr error
-		semHits    []semantic.SemanticSearchHit
-		semErr     error
-	)
-
-	if strings.TrimSpace(uq.QueryText) != "" {
-		searchWG.Add(1)
-		go func() {
-			defer searchWG.Done()
-			semHits, semErr = semantic.SearchSemanticIndex(ctx, stateRoot, indexStore.DB(), semantic.SemanticSearchQuery{
-				QueryText:         uq.QueryText,
-				Trawlers:          uq.Trawlers,
-				PersonFilterTerms: uq.PersonFilterTerms,
-				AfterUnix:         uq.AfterUnix,
-				BeforeUnix:        uq.BeforeUnix,
-				Limit:             limit,
-			})
-		}()
-	}
-
-	unifiedOut, unifiedErr = unifiedindex.SearchUnifiedIndex(ctx, indexStore.DB(), uq)
-	searchWG.Wait()
+	unifiedOut, unifiedErr := unifiedindex.SearchUnifiedIndex(ctx, indexStore.DB(), uq)
 	fallbackWG.Wait()
 
 	if unifiedErr != nil {
 		return r.fallbackSearchAllTrawlers(ctx, selectedTrawlers, crawlQuery, limit, resolvedPersonDisplayName, resolvedPersonFacts)
 	}
 
-	if semErr == nil && len(semHits) > 0 {
-		fused := semantic.FuseLexicalAndSemanticSearchMatches(unifiedOut.Matches, semHits, limit)
-		unifiedOut.Matches = fused
-		if uint64(len(fused)) > unifiedOut.TotalRawMatches {
-			unifiedOut.TotalRawMatches = uint64(len(fused))
-		}
-	} else if semErr != nil {
-		r.logInfo("semantic_search_fallback_to_lexical", "error="+logQuote(semErr.Error()))
-	}
-
-	return mergeUnifiedAndFallbackSearchOperations(
+	operation := mergeUnifiedAndFallbackSearchOperations(
 		exporterTrawlers,
 		unifiedOut,
 		fallbackResp,
 		limit,
 	)
+	if err := appendRecordsSimilarInMeaning(ctx, stateRoot, indexStore.DB(), uq, operation); err != nil {
+		r.logInfo("semantic_search_fallback_to_lexical", "error="+logQuote(err.Error()))
+	}
+	return operation
+}
+
+// appendRecordsSimilarInMeaning adds them after the word matches, in the rows
+// those leave free. While more word matches exist, they are what to read next.
+func appendRecordsSimilarInMeaning(
+	ctx context.Context,
+	stateRoot string,
+	indexDB *sql.DB,
+	query unifiedindex.UnifiedSearchQuery,
+	operation *federationcontract.FederatedTrawlerSearchOperation,
+) error {
+	freeRowCount := min(query.Limit-len(operation.GetSearchMatchesInDisplayOrder()), maximumRecordsSimilarInMeaningPerSearch)
+	if operation.GetMoreSearchMatchesExist() || freeRowCount <= 0 || strings.TrimSpace(query.QueryText) == "" {
+		return nil
+	}
+	recordsSimilarInMeaning, err := semantic.SearchSemanticIndex(ctx, stateRoot, indexDB, semantic.SemanticSearchQuery{
+		QueryText:         query.QueryText,
+		Trawlers:          query.Trawlers,
+		PersonFilterTerms: query.PersonFilterTerms,
+		AfterUnix:         query.AfterUnix,
+		BeforeUnix:        query.BeforeUnix,
+		Limit:             maximumRecordsSimilarInMeaningPerSearch,
+	})
+	if err != nil {
+		return err
+	}
+	shownLinks := make(map[string]struct{}, len(operation.GetSearchMatchesInDisplayOrder()))
+	for _, match := range operation.GetSearchMatchesInDisplayOrder() {
+		shownLinks[match.GetTrawlLink().GetGloballyRoutableTrawlLink()] = struct{}{}
+	}
+	for _, record := range recordsSimilarInMeaning {
+		if freeRowCount == 0 {
+			break
+		}
+		if _, alreadyShown := shownLinks[record.GetTrawlLink().GetGloballyRoutableTrawlLink()]; alreadyShown {
+			continue
+		}
+		operation.SearchMatchesInDisplayOrder = append(operation.SearchMatchesInDisplayOrder, record)
+		freeRowCount--
+	}
+	return nil
 }
 
 func (r *Runtime) fallbackSearchAllTrawlers(
@@ -417,20 +432,13 @@ func mergeUnifiedAndFallbackSearchOperations(
 			for _, t := range contributing {
 				id := installedTrawlerIdentityText(t)
 				trawlerMatches := matchesByTrawler[id]
-				observedTotal := unifiedOut.TotalMatchesByTrawler[id]
-				isLowerBound := false
-				if uint64(len(trawlerMatches)) > observedTotal {
-					// Semantic fusion added hits beyond the lexical count for this trawler.
-					observedTotal = uint64(len(trawlerMatches))
-					isLowerBound = true
-				}
+				matchCount := unifiedOut.TotalMatchesByTrawler[id]
 				op.TrawlerSearchResults = append(op.TrawlerSearchResults, &federationcontract.TrawlerSearchResult{
 					RegisteredTrawler:                      t.RegisteredTrawlerManifest.GetRegisteredTrawler(),
 					RegisteredTrawlerDisplayName:           trawlerHumanName(t),
 					SearchMatchesFromTrawlerInDisplayOrder: trawlerMatches,
-					TotalSearchMatches:                     observedTotal,
-					MoreSearchMatchesExist:                 observedTotal > uint64(len(trawlerMatches)),
-					TotalSearchMatchesIsLowerBound:         isLowerBound,
+					TotalSearchMatches:                     matchCount,
+					MoreSearchMatchesExist:                 matchCount > uint64(len(trawlerMatches)),
 				})
 			}
 		}

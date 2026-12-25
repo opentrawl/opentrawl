@@ -27,9 +27,10 @@ type searchOptions struct {
 }
 
 type mergedSearchResult struct {
-	Presentations []render.SearchResultPresentationForRootTrawlHumanOutput
-	TotalMatches  int
-	More          int
+	Presentations           []render.SearchResultPresentationForRootTrawlHumanOutput
+	RecordsSimilarInMeaning []render.SearchResultPresentationForRootTrawlHumanOutput
+	TotalMatches            int
+	More                    int
 }
 
 type searchCommandExecution struct {
@@ -166,6 +167,7 @@ func (c *SearchCmd) Run(r *Runtime) error {
 			SearchStartDateAsTyped:             c.After,
 			SearchEndDateAsTyped:               c.Before,
 			SearchMatchesInDisplayOrder:        merged.Presentations,
+			RecordsSimilarInMeaning:            merged.RecordsSimilarInMeaning,
 			TotalSearchMatchCount:              merged.TotalMatches,
 			EmptySearchNextCommands:            emptySearchNextCommands,
 		}

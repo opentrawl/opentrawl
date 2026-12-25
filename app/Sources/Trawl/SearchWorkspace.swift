@@ -431,7 +431,8 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
         // user out of their results.
         if lastDetailWidth >= 740,
           interaction.selectedSearchMatchIdentifier == nil,
-          let first = model.searchMatches.first
+          let first = model.searchMatches.first,
+          !first.recordIsSimilarInMeaningWithoutMatchingSearchWords
         {
           interaction.selectedSearchMatchIdentifier = first.id
           Task { await model.open(first) }
@@ -749,8 +750,8 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
   }
 
   private var scrubberResultSummary: String {
-    guard !model.searchMatches.isEmpty else { return "" }
-    let total = max(UInt64(model.searchMatches.count), model.totalMatchedRecordCount)
+    let total = model.totalMatchedRecordCount
+    guard total > 0 else { return "" }
     if model.totalMatchedCountIsLowerBound {
       return "at least \(total.formatted()) results"
     }

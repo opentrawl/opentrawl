@@ -362,7 +362,9 @@ extension Trawl_Federation_FederatedSearchMatch {
     return SearchMatch(
       trawlLink: globallyRoutableTrawlLink,
       recordAnchor: matchingRecordAnchorIdentifier,
-      searchMatchPresentation: searchMatchPresentation.decodedSearchMatchPresentation())
+      searchMatchPresentation: searchMatchPresentation.decodedSearchMatchPresentation(),
+      recordIsSimilarInMeaningWithoutMatchingSearchWords:
+        recordIsSimilarInMeaningWithoutMatchingSearchWords)
   }
 }
 
