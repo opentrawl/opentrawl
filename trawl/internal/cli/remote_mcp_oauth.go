@@ -522,7 +522,7 @@ func (server *remoteMCPOAuthServer) handleAuthorizeGet(response http.ResponseWri
 		writeOAuthJSONError(response, http.StatusBadRequest, "invalid_client", err.Error())
 		return
 	}
-	if !slices.Contains(clientRecord.RedirectURIs, redirectURI) {
+	if !slices.ContainsFunc(clientRecord.RedirectURIs, func(registeredURI string) bool { return redirectURIMatchesRegisteredURI(redirectURI, registeredURI) }) {
 		writeOAuthJSONError(response, http.StatusBadRequest, "invalid_redirect_uri", "redirect_uri is not registered for this client")
 		return
 	}
@@ -914,7 +914,13 @@ func (server *remoteMCPOAuthServer) handleRefreshTokenGrant(response http.Respon
 			return nil
 		}
 		active, err := isAgentAccessTokenIdentifierActive(server.stateRoot, matched.AgentAccessTokenIdentifier)
-		if err != nil || !active {
+		if err != nil {
+			oauthErrStatus = http.StatusInternalServerError
+			oauthErrCode = "server_error"
+			oauthErrDesc = "could not read access token store"
+			return nil
+		}
+		if !active {
 			oauthErrCode = "invalid_grant"
 			oauthErrDesc = "grant was revoked"
 			return nil
@@ -941,8 +947,9 @@ func (server *remoteMCPOAuthServer) handleRefreshTokenGrant(response http.Respon
 		accessExpiry := now.Add(remoteMCPOAuthAccessTokenLifetime)
 		_, rotatedAccessToken, err := replaceActiveAgentAccessTokenSecretLocked(server.stateRoot, matched.AgentAccessTokenIdentifier, now, accessExpiry)
 		if err != nil {
-			oauthErrCode = "invalid_grant"
-			oauthErrDesc = "grant is no longer active"
+			oauthErrStatus = http.StatusInternalServerError
+			oauthErrCode = "server_error"
+			oauthErrDesc = "could not save rotated access token"
 			return nil
 		}
 		if err := server.saveRefreshTokensLocked(records); err != nil {
@@ -1304,16 +1311,31 @@ func validateOAuthRedirectURI(rawURI string) error {
 	if parsed.Scheme == "https" {
 		return nil
 	}
-	if parsed.Scheme == "http" {
-		host := parsed.Hostname()
-		if strings.EqualFold(host, "localhost") {
-			return nil
-		}
-		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-			return nil
-		}
+	if isLoopbackHTTPURL(parsed) {
+		return nil
 	}
 	return errors.New("redirect_uri must use https or loopback http")
+}
+
+func isLoopbackHTTPURL(parsed *url.URL) bool {
+	ip := net.ParseIP(parsed.Hostname())
+	return parsed.Scheme == "http" && (strings.EqualFold(parsed.Hostname(), "localhost") || ip != nil && ip.IsLoopback())
+}
+
+// redirectURIMatchesRegisteredURI compares addresses exactly, except for the
+// port of a loopback address. A program that listens for its sign-in on this
+// computer gets whatever port is free (RFC 8252, section 7.3).
+func redirectURIMatchesRegisteredURI(redirectURI, registeredURI string) bool {
+	if redirectURI == registeredURI {
+		return true
+	}
+	requested, requestedErr := url.Parse(redirectURI)
+	registered, registeredErr := url.Parse(registeredURI)
+	if requestedErr != nil || registeredErr != nil || !isLoopbackHTTPURL(requested) || !isLoopbackHTTPURL(registered) {
+		return false
+	}
+	requested.Host, registered.Host = requested.Hostname(), registered.Hostname()
+	return requested.String() == registered.String()
 }
 
 func verifyPKCES256(codeVerifier, expectedChallenge string) bool {
