@@ -125,13 +125,10 @@ func (output TrawlCommandOutput) WriteExternalPluginInstalled(installed External
 	}})
 }
 
-// WriteExternalPluginRemoved renders the outcome of removing a staged plugin.
-func (output TrawlCommandOutput) WriteExternalPluginRemoved(pluginIdentifier string, removed bool) error {
+// WriteExternalPluginRemoved confirms that a staged plugin is gone.
+func (output TrawlCommandOutput) WriteExternalPluginRemoved(pluginIdentifier string) error {
 	writer := output.standardOutput
 	id := strings.TrimSpace(pluginIdentifier)
-	if !removed {
-		return writeLine(writer, "No staged plugin named "+id+" was installed.")
-	}
 	return writeLine(writer, "Removed staged plugin "+id+". Its local archive was kept.")
 }
 

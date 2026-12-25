@@ -347,6 +347,12 @@ func NoTrawlersAreAvailable() CommandFailure {
 	return archiveOrOperationFailed("No trawlers are available.")
 }
 
+func NoArchiveIsIndexedYet() CommandFailure {
+	failure := archiveOrOperationFailed("No archive has been indexed yet.")
+	failure.nextCommandsAfterFailure = []NextCommand{nextCommandWithLabel(nextCommandLabelUpdateArchive, "update")}
+	return failure
+}
+
 // CommandFailureFromTrawler keeps the sentence a trawler wrote for its own
 // failure, under the kind its error code names.
 func CommandFailureFromTrawler(kind CommandFailureKind, trawlerSentence string) CommandFailure {

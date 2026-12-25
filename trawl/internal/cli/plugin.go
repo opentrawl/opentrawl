@@ -88,7 +88,10 @@ func (c *PluginRemoveCmd) Run(r *Runtime) error {
 	if err != nil {
 		return render.ExternalPluginOperationFailed(err.Error())
 	}
-	return r.output.WriteExternalPluginRemoved(c.Plugin, removed)
+	if !removed {
+		return render.ExternalPluginCommandUsageFailed("No staged plugin is named " + c.Plugin + "; see trawl plugin list")
+	}
+	return r.output.WriteExternalPluginRemoved(c.Plugin)
 }
 
 func reservedFirstPartyTrawlerIdentitySet() map[string]struct{} {

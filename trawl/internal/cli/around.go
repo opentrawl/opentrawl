@@ -48,10 +48,7 @@ func (c *AroundCmd) execute(r *Runtime) (unifiedindex.AroundResult, error) {
 		return unifiedindex.AroundResult{}, err
 	}
 	if indexStore == nil {
-		return unifiedindex.AroundResult{}, render.CommandFailureFromTrawler(
-			render.CommandFailureKindArchiveOrOperationFailed,
-			"Unified index has not been built yet; run `trawl index rebuild`.",
-		)
+		return unifiedindex.AroundResult{}, render.NoArchiveIsIndexedYet()
 	}
 	defer func() { _ = indexStore.Close() }()
 
