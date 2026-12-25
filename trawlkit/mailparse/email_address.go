@@ -66,7 +66,13 @@ func parseWellFormedEmailAddressList(headerValue string) ([]EmailAddress, bool) 
 	return addresses, true
 }
 
-// FormatEmailAddress writes "Name <address>", or whichever part exists.
+// quotedDisplayNameEscaper escapes the characters that end or alter a quoted
+// name in an address header.
+var quotedDisplayNameEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
+// FormatEmailAddress writes "Name" <address>, or whichever part exists. A
+// person reads and searches this text, so the name stays in its own letters:
+// mail.Address would write Jörg as =?utf-8?q?J=C3=B6rg?=.
 func FormatEmailAddress(address EmailAddress) string {
 	switch {
 	case address.NormalizedEmailAddress == "":
@@ -74,7 +80,8 @@ func FormatEmailAddress(address EmailAddress) string {
 	case address.DisplayName == "":
 		return string(address.NormalizedEmailAddress)
 	default:
-		return (&mail.Address{Name: address.DisplayName, Address: string(address.NormalizedEmailAddress)}).String()
+		return `"` + quotedDisplayNameEscaper.Replace(address.DisplayName) + `" ` +
+			(&mail.Address{Address: string(address.NormalizedEmailAddress)}).String()
 	}
 }
 
