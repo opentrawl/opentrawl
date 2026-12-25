@@ -23,7 +23,7 @@ func (s *Store) ExportArchiveIndexChanges(
 	).Scan(&count, &maxUpdated); err != nil {
 		return fmt.Errorf("read contacts index cursor state: %w", err)
 	}
-	nextCursor := fmt.Sprintf("contacts:%d:%s", count, maxUpdated)
+	nextCursor := fmt.Sprintf("people:%d:%s", count, maxUpdated)
 	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
 		return nil
 	}
