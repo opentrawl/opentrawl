@@ -56,4 +56,4 @@ request_timeout_seconds = 15
 max_message_pages_per_chat = 0
 ```
 
-When you cannot use the macOS Data Protection Keychain (for example in an unsigned local development build), you may pass `--allow-read-path <path>` at install time and set `token_file = "<path>"` in `config.toml` or pass `--file <path>` to `trawl update beeper`.
+When you cannot use the macOS Data Protection Keychain (for example in an unsigned local development build), you may pass `--allow-read-path <path>` at install time and set `token_file = "<path>"` in `config.toml`.

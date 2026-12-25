@@ -22,7 +22,6 @@ const (
 )
 
 type beeperUpdateFlagValues struct {
-	tokenFile       string
 	includeNetworks string
 	excludeNetworks string
 	fullBackfill    bool
@@ -31,7 +30,6 @@ type beeperUpdateFlagValues struct {
 
 func (t *BeeperTrawler) bindUpdateFlags(fs *flag.FlagSet) {
 	t.updateFlags = beeperUpdateFlagValues{}
-	fs.StringVar(&t.updateFlags.tokenFile, "file", "", "Read the Beeper Desktop read-only Bearer token from a local file")
 	fs.StringVar(&t.updateFlags.includeNetworks, "include-network", "", "Comma-separated Beeper networks to archive for this update")
 	fs.StringVar(&t.updateFlags.excludeNetworks, "exclude-network", "", "Comma-separated Beeper networks to skip for this update")
 	fs.BoolVar(&t.updateFlags.fullBackfill, "full", false, "Read every conversation again, down to its oldest message")
@@ -45,7 +43,7 @@ func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommand
 		return nil, usageFailure(render.OptionMustNotBeNegative("max-pages-per-chat"))
 	}
 
-	token, err := t.resolveBeeperAccessToken(req, t.updateFlags.tokenFile)
+	token, err := t.resolveBeeperAccessToken(req)
 	if err != nil {
 		return nil, err
 	}

@@ -115,14 +115,9 @@ func resolveTokenFromConnectFlags(flags beeperConnectFlagValues) (string, error)
 	return token, nil
 }
 
-func (t *BeeperTrawler) resolveBeeperAccessToken(req *trawlkit.TrawlerCommandExecutionRequest, explicitFilePath string) (string, error) {
-	if req != nil {
-		if brokered := strings.TrimSpace(string(req.BrokeredSecrets[beeperAccessTokenSecretKey])); brokered != "" {
-			return brokered, nil
-		}
-	}
-	if trimmedFile := strings.TrimSpace(explicitFilePath); trimmedFile != "" {
-		return readTokenFile(trimmedFile)
+func (t *BeeperTrawler) resolveBeeperAccessToken(req *trawlkit.TrawlerCommandExecutionRequest) (string, error) {
+	if brokered := strings.TrimSpace(string(req.BrokeredSecrets[beeperAccessTokenSecretKey])); brokered != "" {
+		return brokered, nil
 	}
 	if configuredFile := strings.TrimSpace(t.cfg.TokenFile); configuredFile != "" {
 		return readTokenFile(configuredFile)
