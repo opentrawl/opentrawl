@@ -150,8 +150,12 @@ func parseMailCursor(cursor string) (int64, int64, int64, bool) {
 // that header names only the message it answers.
 func deriveMailConversationID(id int64, rfcID, inReplyTo, references string) string {
 	for _, messageIdentifiers := range []string{references, inReplyTo, rfcID} {
-		if fields := strings.Fields(messageIdentifiers); len(fields) > 0 {
-			return "mail:thread/" + strings.Trim(fields[0], "<>")
+		fields := strings.Fields(messageIdentifiers)
+		if len(fields) == 0 {
+			continue
+		}
+		if threadStarter := strings.Trim(fields[0], "<>"); threadStarter != "" {
+			return "mail:thread/" + threadStarter
 		}
 	}
 	return MailMessageRecordReference(ArchivedMailMessageIdentifier(id))
