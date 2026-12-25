@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/netip"
 	"os/exec"
 	"strings"
 	"time"
@@ -19,19 +20,14 @@ type agentArchiveService struct {
 	stateRoot                                      string
 	registeredTrawlerManifestSnapshotAtServerStart registeredTrawlerManifestSnapshot
 	installedTrawlersDiscoveredAtServerStart       []InstalledTrawler
-	tailscaleMagicDNSHostName                      string
-	tailscaleIPv4Address                           string
 }
 
 func newAgentArchiveService(ctx context.Context, stateRoot string) *agentArchiveService {
 	snapshot := buildRegisteredTrawlerManifestSnapshotForContext(ctx, stateRoot)
-	dnsName, ipv4 := detectTailscaleIdentity(ctx)
 	return &agentArchiveService{
 		stateRoot: stateRoot,
 		registeredTrawlerManifestSnapshotAtServerStart: snapshot,
 		installedTrawlersDiscoveredAtServerStart:       snapshot.installedTrawlers,
-		tailscaleMagicDNSHostName:                      dnsName,
-		tailscaleIPv4Address:                           ipv4,
 	}
 }
 
@@ -59,12 +55,7 @@ func (service *agentArchiveService) newAgentRequestRuntime(ctx context.Context, 
 	}
 }
 
-// detectTailscaleMagicDNSHostName returns this machine's MagicDNS name, such
-// as mac-mini.tailnet.ts.net, or "" when Tailscale is not running.
-func detectTailscaleMagicDNSHostName(ctx context.Context) string {
-	dnsName, _ := detectTailscaleIdentity(ctx)
-	return dnsName
-}
+var tailscaleIPv4Prefix = netip.MustParsePrefix("100.64.0.0/10")
 
 // detectTailscaleIdentity returns this machine's Tailscale MagicDNS host name
 // and its Tailscale CGNAT IPv4 address (100.64.0.0/10), or empty strings when
@@ -97,7 +88,7 @@ func detectTailscaleIdentity(ctx context.Context) (string, string) {
 		dnsName := strings.TrimSuffix(tailscaleStatus.Self.DNSName, ".")
 		var tailscaleIPv4 string
 		for _, rawIP := range tailscaleStatus.Self.TailscaleIPs {
-			if isTailscaleCGNATIPv4String(rawIP) {
+			if address, err := netip.ParseAddr(rawIP); err == nil && tailscaleIPv4Prefix.Contains(address) {
 				tailscaleIPv4 = rawIP
 				break
 			}
@@ -107,29 +98,4 @@ func detectTailscaleIdentity(ctx context.Context) (string, string) {
 		}
 	}
 	return "", ""
-}
-
-func isTailscaleCGNATIPv4String(raw string) bool {
-	parts := strings.Split(strings.TrimSpace(raw), ".")
-	if len(parts) != 4 {
-		return false
-	}
-	var octets [4]int
-	for i, part := range parts {
-		if len(part) == 0 || len(part) > 3 {
-			return false
-		}
-		value := 0
-		for _, r := range part {
-			if r < '0' || r > '9' {
-				return false
-			}
-			value = value*10 + int(r-'0')
-		}
-		if value > 255 {
-			return false
-		}
-		octets[i] = value
-	}
-	return octets[0] == 100 && octets[1] >= 64 && octets[1] <= 127
 }

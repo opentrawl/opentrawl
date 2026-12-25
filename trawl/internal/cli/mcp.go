@@ -464,19 +464,20 @@ func (c *McpCmd) runHTTP(r *Runtime) error {
 	useTLS := tlsCertPath != ""
 
 	service := newAgentArchiveService(r.ctx, r.stateRoot)
+	tailscaleHostName, tailscaleIPv4 := detectTailscaleIdentity(r.ctx)
 	listenAddress := strings.TrimSpace(c.Listen)
 	if c.Tailscale {
-		if service.tailscaleIPv4Address == "" {
+		if tailscaleIPv4 == "" {
 			return render.AgentAccessOperationFailed("Tailscale is not running on this machine; start Tailscale or omit --tailscale to listen on 127.0.0.1")
 		}
 		_, port, err := net.SplitHostPort(listenAddress)
 		if err != nil || port == "" {
 			port = "7391"
 		}
-		listenAddress = net.JoinHostPort(service.tailscaleIPv4Address, port)
+		listenAddress = net.JoinHostPort(tailscaleIPv4, port)
 	}
 	if !useTLS {
-		if err := validatePlainHTTPListenAddress(listenAddress, service.tailscaleIPv4Address); err != nil {
+		if err := validatePlainHTTPListenAddress(listenAddress, tailscaleIPv4); err != nil {
 			return render.AgentAccessCommandIsWrong(err.Error())
 		}
 	}
@@ -494,10 +495,10 @@ func (c *McpCmd) runHTTP(r *Runtime) error {
 	listenIP, port, _ := net.SplitHostPort(listener.Addr().String())
 	advertisedHost := listenIP
 	if parsedIP := net.ParseIP(listenIP); parsedIP == nil || !parsedIP.IsLoopback() {
-		if service.tailscaleMagicDNSHostName != "" {
-			advertisedHost = service.tailscaleMagicDNSHostName
-		} else if service.tailscaleIPv4Address != "" {
-			advertisedHost = service.tailscaleIPv4Address
+		if tailscaleHostName != "" {
+			advertisedHost = tailscaleHostName
+		} else if tailscaleIPv4 != "" {
+			advertisedHost = tailscaleIPv4
 		}
 	}
 	remoteArchiveBaseURL := scheme + "://" + net.JoinHostPort(advertisedHost, port)

@@ -111,7 +111,6 @@ func (c *ConnectCmd) Run(r *Runtime) error {
 	includeSkill := c.Skill || includeSkillByTarget
 
 	trawlExecutable := resolveTrawlExecutableForMCPConfig()
-	serverURL, hostSource := resolveConnectHTTPServerURL(r.ctx, c.Port)
 	skillPath := canonicalOpenTrawlSkillPath(home)
 
 	facts := []render.FieldValueRow{
@@ -119,9 +118,12 @@ func (c *ConnectCmd) Run(r *Runtime) error {
 		{FieldLabel: "sources", FieldValue: allowedSourcesDisplayText(allSourcesAllowed, allowedSourceIdentities)},
 		{FieldLabel: "mode", FieldValue: connectModeLabel(c.Write)},
 	}
+	serverURL := ""
 	if c.Transport == "stdio" {
 		facts = append(facts, render.FieldValueRow{FieldLabel: "command", FieldValue: trawlExecutable + " mcp"})
 	} else {
+		var hostSource string
+		serverURL, hostSource = resolveConnectHTTPServerURL(r.ctx, c.Port)
 		startCommand := "trawl mcp --http --listen 127.0.0.1:" + strconv.Itoa(c.Port)
 		if hostSource == "Tailscale MagicDNS" {
 			if c.Port == 7391 {
@@ -365,7 +367,7 @@ func resolveTrawlExecutableForMCPConfig() string {
 func resolveConnectHTTPServerURL(ctx context.Context, port int) (string, string) {
 	host := "127.0.0.1"
 	hostSource := "loopback"
-	if tailscaleHost := detectTailscaleMagicDNSHostName(ctx); tailscaleHost != "" {
+	if tailscaleHost, _ := detectTailscaleIdentity(ctx); tailscaleHost != "" {
 		host = tailscaleHost
 		hostSource = "Tailscale MagicDNS"
 	}
