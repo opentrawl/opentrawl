@@ -39,7 +39,7 @@ func (s *Store) ExportArchiveIndexChanges(
 
 	query := `
 		select id, apple_mail_mailbox_name, time_unix, from_name, from_address, to_address, cc_address,
-		       subject, body, rfc5322_message_identifier, in_reply_to_message_identifiers, deleted_from_source_at
+		       subject, body, rfc5322_message_identifier, in_reply_to_message_identifiers, referenced_message_identifiers, deleted_from_source_at
 		from messages
 		where id > ?
 		order by id
@@ -82,10 +82,10 @@ func (s *Store) ExportArchiveIndexChanges(
 
 	for rows.Next() {
 		var id, timeUnix int64
-		var mailbox, fromName, fromAddr, toAddr, ccAddr, subject, body, rfcID, inReplyTo, deletedAt string
+		var mailbox, fromName, fromAddr, toAddr, ccAddr, subject, body, rfcID, inReplyTo, references, deletedAt string
 		if err := rows.Scan(
 			&id, &mailbox, &timeUnix, &fromName, &fromAddr, &toAddr, &ccAddr,
-			&subject, &body, &rfcID, &inReplyTo, &deletedAt,
+			&subject, &body, &rfcID, &inReplyTo, &references, &deletedAt,
 		); err != nil {
 			return fmt.Errorf("scan mail message for unified index: %w", err)
 		}
@@ -98,7 +98,7 @@ func (s *Store) ExportArchiveIndexChanges(
 			})
 			continue
 		}
-		threadID := deriveMailConversationID(id, rfcID, inReplyTo)
+		threadID := deriveMailConversationID(id, rfcID, inReplyTo, references)
 		var labels []string
 		if mb := strings.TrimSpace(mailbox); mb != "" {
 			labels = []string{mb}
@@ -145,14 +145,14 @@ func parseMailCursor(cursor string) (int64, int64, int64, bool) {
 	return maxID, active, total, true
 }
 
-func deriveMailConversationID(id int64, rfcID, inReplyTo string) string {
-	if fields := strings.Fields(inReplyTo); len(fields) > 0 {
-		if parent := strings.Trim(fields[0], "<>"); parent != "" {
-			return "mail:thread/" + parent
+// deriveMailConversationID names a thread by the message that started it. The
+// References header lists a thread from its first message on; a reply without
+// that header names only the message it answers.
+func deriveMailConversationID(id int64, rfcID, inReplyTo, references string) string {
+	for _, messageIdentifiers := range []string{references, inReplyTo, rfcID} {
+		if fields := strings.Fields(messageIdentifiers); len(fields) > 0 {
+			return "mail:thread/" + strings.Trim(fields[0], "<>")
 		}
-	}
-	if self := strings.Trim(strings.TrimSpace(rfcID), "<>"); self != "" {
-		return "mail:thread/" + self
 	}
 	return MailMessageRecordReference(ArchivedMailMessageIdentifier(id))
 }
