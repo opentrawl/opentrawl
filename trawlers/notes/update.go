@@ -42,10 +42,10 @@ func (c *Crawler) updateSource(ctx context.Context, req *trawlkit.TrawlerCommand
 	start := time.Now().UTC()
 	snap, err := notesdb.SnapshotPath(ctx, "")
 	if err != nil {
-		return archive.UpdateStats{}, sourceErr(err)
+		return archive.UpdateStats{}, fmt.Errorf("read the Apple Notes database: %w", err)
 	}
 	defer func() { _ = snap.Close() }()
-	st, err := archive.Use(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+	st, err := archive.Use(ctx, req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return archive.UpdateStats{}, err
 	}
@@ -88,12 +88,10 @@ func updateSnapshot(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRe
 		return archive.UpdateStats{}, err
 	}
 	backfillBodyTitles(replayed.bodies, replayed.noteTitles)
-	bodyReads := len(replayed.bodies)
 	bodies := dedupeBodyObservations(replayed.bodies)
 	withBody := noteIDsWithBody(bodies)
 	realNotes, skipped := splitBodilessNotes(replayed.final.Notes, withBody)
 	notes := archiveNotes(realNotes)
-	state := updateState(snap.SourcePath, source, detail, len(walData), len(walOffsets), start)
 	groupContainerDir := filepath.Dir(snap.SourcePath)
 	archiveBaseDir := filepath.Dir(req.TrawlerArchivePaths.TrawlerArchivePath)
 	attachmentInserts, err := resolveAttachments(replayed.attachments, groupContainerDir, archiveBaseDir)
@@ -105,7 +103,6 @@ func updateSnapshot(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRe
 		Bodies:              bodies,
 		Attachments:         attachmentInserts,
 		TableData:           tableInserts(replayed.tableData, start),
-		UpdateState:         state,
 		LastSeenAt:          archivetime.FormatFixedNanosecondRFC3339UTC(start),
 		RefreshNoteMetadata: refreshNoteMetadata,
 	})
@@ -113,15 +110,9 @@ func updateSnapshot(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRe
 		return archive.UpdateStats{}, err
 	}
 	stats.Notes = len(notes)
-	stats.BodyReads = bodyReads
-	stats.SkippedNoBody = len(skipped)
-	stats.SkipWarnings = skipWarnings(skipped)
 	if req.TrawlerCommandLog != nil && len(skipped) > 0 {
 		_ = req.TrawlerCommandLog.Info("notes_skipped_no_body", strings.Join(skipWarnings(skipped), "; "))
 	}
-	stats.WALBytes = int64(len(walData))
-	stats.WALCommits = len(walOffsets)
-	stats.SourcePath = archive.SourcePathHint(snap.SourcePath)
 	if req.ReportTrawlerCommandProgress != nil {
 		req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: "archive", Done: int64(len(bodies)), Total: int64(len(bodies)), Message: "wrote Notes archive"})
 	}
@@ -406,17 +397,6 @@ func skipWarnings(skipped []notesdb.Note) []string {
 	return out
 }
 
-func updateState(sourcePath, source, label string, walBytes, walCommits int, updatedAt time.Time) map[string]string {
-	return map[string]string{
-		"last_update_at":   archivetime.FormatFixedNanosecondRFC3339UTC(updatedAt),
-		"source":           source,
-		"source_label":     label,
-		"source_path_hint": archive.SourcePathHint(sourcePath),
-		"wal_bytes":        strconv.Itoa(walBytes),
-		"wal_commits":      strconv.Itoa(walCommits),
-	}
-}
-
 func allChanged(index map[string]string) map[string]bool {
 	out := map[string]bool{}
 	for id := range index {
@@ -429,10 +409,6 @@ func sequenceFromDescription(value string) int {
 	value = strings.TrimPrefix(value, "wal-commit-")
 	n, _ := strconv.Atoi(value)
 	return n
-}
-
-func sourceErr(err error) error {
-	return commandErr("source_unreadable", "Apple Notes store could not be read", err)
 }
 
 func reportLogProgress(progress *cklog.Progress, done int64, message string) {

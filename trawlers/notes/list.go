@@ -9,6 +9,7 @@ import (
 	"github.com/opentrawl/opentrawl/trawlers/notes/internal/archive"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	ckflags "github.com/opentrawl/opentrawl/trawlkit/flags"
+	"github.com/opentrawl/opentrawl/trawlkit/output"
 	command "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/command"
 	note "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/note"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
@@ -17,32 +18,29 @@ import (
 func (c *Crawler) runList(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
 	limit, err := ckflags.Limit(c.listLimit, true)
 	if err != nil {
-		return nil, usageError(err)
+		return nil, output.UsageError{Err: err}
 	}
 	var afterTime, beforeTime time.Time
 	if afterText := strings.TrimSpace(c.listAfter); afterText != "" {
 		afterTime, err = ckflags.Date(afterText)
 		if err != nil {
-			return nil, usageError(render.DateOptionNeedsTime("after"))
+			return nil, output.UsageError{Err: render.DateOptionNeedsTime("after")}
 		}
 	}
 	if beforeText := strings.TrimSpace(c.listBefore); beforeText != "" {
 		beforeTime, err = ckflags.ParseDateOrTimeThroughEndOfEnteredPrecision(beforeText)
 		if err != nil {
-			return nil, usageError(render.DateOptionNeedsTime("before"))
+			return nil, output.UsageError{Err: render.DateOptionNeedsTime("before")}
 		}
 	}
 	if !afterTime.IsZero() && !beforeTime.IsZero() && afterTime.After(beforeTime) {
-		return nil, usageError(render.AfterMustNotBeLaterThanBefore())
+		return nil, output.UsageError{Err: render.AfterMustNotBeLaterThanBefore()}
 	}
 	folder := ""
 	if len(req.TrawlerCommandPositionalArguments) == 1 {
 		folder = strings.TrimSpace(req.TrawlerCommandPositionalArguments[0])
 	}
-	archiveStore, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	archiveStore := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	if folder != "" {
 		if err := checkKnownFolder(ctx, archiveStore, folder); err != nil {
 			return nil, err
@@ -81,10 +79,7 @@ func (c *Crawler) runList(ctx context.Context, req *trawlkit.TrawlerCommandExecu
 }
 
 func (c *Crawler) runFolders(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
-	archiveStore, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	archiveStore := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	folders, err := archiveStore.FolderCounts(ctx, "")
 	if err != nil {
 		return nil, err
@@ -116,7 +111,7 @@ func checkKnownFolder(ctx context.Context, archiveStore *archive.Store, folder s
 			return nil
 		}
 	}
-	return commandErr("not_found", render.NoArchiveRecordHasThatName(render.ArchiveRecordKindNounNoteFolder).Error(), nil)
+	return render.NoArchiveRecordHasThatName(render.ArchiveRecordKindNounNoteFolder)
 }
 
 func noteListDisplayName(title string) string {

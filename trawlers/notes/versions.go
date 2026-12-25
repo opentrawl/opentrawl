@@ -2,13 +2,13 @@ package notes
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlers/notes/internal/archive"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/archivetime"
 	ckflags "github.com/opentrawl/opentrawl/trawlkit/flags"
+	"github.com/opentrawl/opentrawl/trawlkit/output"
 	command "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/command"
 	notecontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/note"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
@@ -18,19 +18,16 @@ import (
 func (c *Crawler) runVersions(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
 	limit, err := ckflags.Limit(c.versionListLimit, true)
 	if err != nil {
-		return nil, usageError(err)
+		return nil, output.UsageError{Err: err}
 	}
-	archiveStore, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	archiveStore := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	inputReference, err := resolveInputRef(ctx, req, req.TrawlerCommandPositionalArguments[0])
 	if err != nil {
 		return nil, err
 	}
 	note, err := archiveStore.ResolveNote(ctx, inputReference)
 	if err != nil {
-		return nil, noteLookupErrorForTrawlerCommand(err)
+		return nil, noteLookupError(err)
 	}
 	versions, err := archiveStore.Versions(ctx, note.ID)
 	if err != nil {
@@ -39,7 +36,7 @@ func (c *Crawler) runVersions(ctx context.Context, req *trawlkit.TrawlerCommandE
 	if requestedTimeText := strings.TrimSpace(c.versionAtOrBeforeTime); requestedTimeText != "" {
 		requestedTime, err := ckflags.ParseDateOrTimeThroughEndOfEnteredPrecision(requestedTimeText)
 		if err != nil {
-			return nil, usageError(render.DateOptionNeedsTime("at"))
+			return nil, output.UsageError{Err: render.DateOptionNeedsTime("at")}
 		}
 		requestedArchiveTime := archivetime.FormatFixedNanosecondRFC3339UTC(requestedTime)
 		for versionIndex, version := range versions {

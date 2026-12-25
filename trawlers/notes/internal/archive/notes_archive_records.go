@@ -92,7 +92,6 @@ type UpdateBatch struct {
 	Bodies      []BodyInsert
 	Attachments []AttachmentInsert
 	TableData   []TableDataInsert
-	UpdateState map[string]string
 	LastSeenAt  string
 	// RefreshNoteMetadata lets a current source observation update metadata for
 	// notes it contains. Unobserved archive rows are always preserved.
@@ -100,34 +99,16 @@ type UpdateBatch struct {
 }
 
 type UpdateStats struct {
-	Notes              int
-	BodyReads          int
-	NewVersions        int
-	Observations       int
-	AttachmentsCopied  int
-	AttachmentsMissing int
-	AttachmentsNoFile  int
-	WALBytes           int64
-	WALCommits         int
-	ArchivePath        string
-	SourcePath         string
-	UpdatedAt          string
-	// SkippedNoBody counts source notes omitted from the current observation
-	// because they carry no readable body. SkipWarnings names why; a previously
-	// archived copy remains available.
-	SkippedNoBody int      `json:"skipped_no_body,omitempty"`
-	SkipWarnings  []string `json:"skip_warnings,omitempty"`
+	Notes        int
+	NewVersions  int
+	Observations int
 }
 
 type Status struct {
-	ArchivePath        string
-	ArchiveBytes       int64
-	LastUpdateAt       string
-	NewestNoteAt       string
-	Notes              int64
-	Versions           int64
-	SourceModifiedAt   string
-	LastSourcePathHint string
+	LastUpdateAt string
+	NewestNoteAt string
+	Notes        int64
+	Versions     int64
 }
 
 type SearchResult struct {
@@ -135,8 +116,6 @@ type SearchResult struct {
 	Time    string
 	Title   string
 	Folder  string
-	Snippet string
-	NoteID  string
 	Matches []SearchMatch
 }
 

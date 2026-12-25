@@ -8,7 +8,6 @@ import (
 	"github.com/opentrawl/opentrawl/trawlers/notes/internal/archive"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/control"
-	"github.com/opentrawl/opentrawl/trawlkit/output"
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
 	plugincontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/plugin"
@@ -73,10 +72,7 @@ func (c *Crawler) ExportArchiveIndexChanges(
 	sinceOpaqueCursor string,
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return archiveErr(err)
-	}
+	st := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	return st.ExportArchiveIndexChanges(ctx, sinceOpaqueCursor, emit)
 }
 
@@ -144,10 +140,7 @@ func (c *Crawler) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	if req.OpenedTrawlerArchiveStore == nil {
 		return response, nil
 	}
-	archiveStore, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return response, nil
-	}
+	archiveStore := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	archiveStatus, err := archiveStore.Status(ctx)
 	if err != nil {
 		return response, nil
@@ -164,33 +157,4 @@ func (c *Crawler) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	}
 	trawlerArchiveStatus.TrawlerArchiveCanAnswerCurrentCommands = true
 	return response, nil
-}
-
-func commandErr(code, message string, err error) error {
-	return crawlerError{code: code, message: message, err: err}
-}
-
-type crawlerError struct {
-	code    string
-	message string
-	err     error
-}
-
-func (e crawlerError) Error() string {
-	if e.err != nil {
-		return e.err.Error()
-	}
-	return e.message
-}
-
-func (e crawlerError) Unwrap() error {
-	return e.err
-}
-
-func (e crawlerError) ErrorDescription() output.ErrorDescription {
-	return output.ErrorDescription{Code: e.code, Message: e.message}
-}
-
-func usageError(err error) error {
-	return output.UsageError{Err: err}
 }

@@ -15,10 +15,7 @@ import (
 )
 
 func (c *Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, query trawlkit.Query) (*search.TrawlerSearchResponse, error) {
-	archiveStore, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	archiveStore := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	archiveSearchResults, totalSearchMatches, err := archiveStore.Search(ctx, query.Text, archive.SearchOptions{
 		Limit:  query.Limit,
 		After:  query.After,
@@ -147,8 +144,4 @@ func parseNotesArchiveTimeForPresentation(storedTime string) time.Time {
 		}
 	}
 	return time.Time{}
-}
-
-func archiveErr(err error) error {
-	return commandErr("archive_unreadable", "Notes archive could not be read", err)
 }

@@ -3,7 +3,6 @@ package notes
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlers/notes/internal/archive"
@@ -16,14 +15,11 @@ func (c *Crawler) loadOpenNote(
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	canonicalRecordReference *trawlkit.CanonicalArchiveRecordReference,
 ) (openedNoteValuesLoadedFromNotesArchive, error) {
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return openedNoteValuesLoadedFromNotesArchive{}, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	st := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	resolvedRef := trawlkit.CanonicalArchiveRecordReferenceText(canonicalRecordReference)
 	note, body, err := resolveOpen(ctx, st, resolvedRef)
 	if err != nil {
-		return openedNoteValuesLoadedFromNotesArchive{}, noteLookupErrorForOpen(err)
+		return openedNoteValuesLoadedFromNotesArchive{}, noteLookupError(err)
 	}
 	if body.Title == "" {
 		body.Title = note.Title
@@ -56,12 +52,9 @@ func resolveInputRef(ctx context.Context, req *trawlkit.TrawlerCommandExecutionR
 	matches, err := req.ResolveShortReference(ctx, trawlkit.NewLocalTrawlerShortReference(ref))
 	if errors.Is(err, trawlkit.ErrUnknownShortRef) {
 		if inputWasGloballyRoutableTrawlLinkForNotes {
-			return "", noteLookupErrorForTrawlerCommand(archive.ErrNoteNotFound)
+			return "", noteLookupError(archive.ErrNoteNotFound)
 		}
 		return ref, nil
-	}
-	if errors.Is(err, trawlkit.ErrAmbiguousShortRef) {
-		return "", commandErr("ambiguous_short_ref", render.SeveralArchiveRecordsHaveLink(render.ArchiveRecordKindNounNoteVersion).Error(), err)
 	}
 	if err != nil {
 		return "", err
@@ -87,20 +80,13 @@ func resolveOpen(ctx context.Context, st *archive.Store, ref string) (archive.No
 	return note, body, err
 }
 
-func noteLookupErrorForTrawlerCommand(err error) error {
+func noteLookupError(err error) error {
 	switch {
 	case errors.Is(err, archive.ErrNoteNotFound):
-		return commandErr("not_found", render.NoArchiveRecordMatched(render.ArchiveRecordKindNounNote).Error(), err)
+		return render.NoArchiveRecordMatched(render.ArchiveRecordKindNounNote)
 	case errors.Is(err, archive.ErrNoteAmbiguous):
-		return commandErr("ambiguous", render.SeveralArchiveRecordsMatched(render.ArchiveRecordKindNounNote).Error(), err)
+		return render.SeveralArchiveRecordsMatched(render.ArchiveRecordKindNounNote)
 	default:
 		return err
 	}
-}
-
-func noteLookupErrorForOpen(err error) error {
-	if errors.Is(err, archive.ErrNoteAmbiguous) {
-		return commandErr("invalid_input", render.SeveralArchiveRecordsMatched(render.ArchiveRecordKindNounNote).Error(), err)
-	}
-	return noteLookupErrorForTrawlerCommand(err)
 }

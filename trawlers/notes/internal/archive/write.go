@@ -9,12 +9,7 @@ import (
 )
 
 func (s *Store) ApplyUpdate(ctx context.Context, batch UpdateBatch) (UpdateStats, error) {
-	stats := UpdateStats{
-		Notes:       len(batch.Notes),
-		BodyReads:   len(batch.Bodies),
-		ArchivePath: s.path,
-		UpdatedAt:   batch.LastSeenAt,
-	}
+	stats := UpdateStats{Notes: len(batch.Notes)}
 	err := s.store.WithTx(ctx, func(tx *sql.Tx) error {
 		for _, note := range batch.Notes {
 			var err error
@@ -53,21 +48,8 @@ func (s *Store) ApplyUpdate(ctx context.Context, batch UpdateBatch) (UpdateStats
 			if err := upsertAttachment(ctx, tx, att, batch.LastSeenAt); err != nil {
 				return err
 			}
-			switch att.Status {
-			case AttachmentStatusCopied:
-				stats.AttachmentsCopied++
-			case AttachmentStatusMissing:
-				stats.AttachmentsMissing++
-			case AttachmentStatusNoFile:
-				stats.AttachmentsNoFile++
-			}
 		}
-		for key, value := range batch.UpdateState {
-			if err := upsertUpdateState(ctx, tx, key, value); err != nil {
-				return err
-			}
-		}
-		return nil
+		return setLastUpdateTime(ctx, tx, batch.LastSeenAt)
 	})
 	return stats, err
 }
@@ -188,11 +170,11 @@ values (?, ?, ?, ?, ?, ?, ?)`,
 	return err
 }
 
-func upsertUpdateState(ctx context.Context, tx *sql.Tx, key, value string) error {
+func setLastUpdateTime(ctx context.Context, tx *sql.Tx, lastUpdateTime string) error {
 	_, err := tx.ExecContext(ctx, `
 insert into update_state (key, value)
-values (?, ?)
-on conflict(key) do update set value = excluded.value`, key, value)
+values ('last_update_at', ?)
+on conflict(key) do update set value = excluded.value`, lastUpdateTime)
 	return err
 }
 
@@ -221,18 +203,4 @@ func tableResolverFromQueryer(ctx context.Context, queryer tableDataQueryer) pro
 		}
 		return zdata, true
 	}
-}
-
-func SourcePathHint(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return ""
-	}
-	if strings.Contains(path, "Group Containers") && strings.Contains(path, "group.com.apple.notes") {
-		return "apple_notes_group_container"
-	}
-	if strings.Contains(path, "NoteStore.sqlite") {
-		return "notestore_sqlite_copy"
-	}
-	return "explicit_local_store"
 }

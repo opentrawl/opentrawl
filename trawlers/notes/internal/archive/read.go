@@ -20,7 +20,7 @@ var (
 )
 
 func (s *Store) Status(ctx context.Context) (Status, error) {
-	out := Status{ArchivePath: s.path, ArchiveBytes: fileSize(s.path)}
+	out := Status{}
 	db := s.store.DB()
 	var err error
 	// Notes counts the same population list and search browse: real notes
@@ -41,13 +41,9 @@ func (s *Store) Status(ctx context.Context) (Status, error) {
 	if out.Versions, err = countTable(ctx, db, "note_versions"); err != nil {
 		return Status{}, err
 	}
-	state, err := s.UpdateState(ctx)
-	if err != nil {
+	if err := db.QueryRowContext(ctx, `select value from update_state where key = 'last_update_at'`).Scan(&out.LastUpdateAt); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Status{}, err
 	}
-	out.LastUpdateAt = state["last_update_at"]
-	out.SourceModifiedAt = state["source_modified_at"]
-	out.LastSourcePathHint = state["source_path_hint"]
 	return out, nil
 }
 
@@ -229,7 +225,7 @@ left join notes n on n.note_id = notes_fts.note_id
 	rows, err := s.store.DB().QueryContext(ctx, `
 select notes_fts.note_id,
        coalesce(n.title, ''), coalesce(n.folder, ''),
-       coalesce(n.modified_at, ''), v.text,
+       coalesce(n.modified_at, ''),
        `+store.FTS5MarkedSearchResultSnippetSQLExpression("notes_fts", 2)+`,
        `+store.FTS5MarkedSearchResultSnippetSQLExpression("notes_fts", 3)+`
 from notes_fts
@@ -244,8 +240,8 @@ order by rank, coalesce(nullif(v.source_modified_at, ''), v.first_observed_at) d
 	results := []SearchResult{}
 	seen := map[string]bool{}
 	for rows.Next() {
-		var noteID, title, folder, noteModifiedTime, text, titleMatch, bodyMatch string
-		if err := rows.Scan(&noteID, &title, &folder, &noteModifiedTime, &text, &titleMatch, &bodyMatch); err != nil {
+		var noteID, title, folder, noteModifiedTime, titleMatch, bodyMatch string
+		if err := rows.Scan(&noteID, &title, &folder, &noteModifiedTime, &titleMatch, &bodyMatch); err != nil {
 			return nil, 0, err
 		}
 		if seen[noteID] {
@@ -257,8 +253,6 @@ order by rank, coalesce(nullif(v.source_modified_at, ''), v.first_observed_at) d
 			Time:    noteModifiedTime,
 			Title:   title,
 			Folder:  folder,
-			Snippet: store.FTS5Snippet(text, query),
-			NoteID:  noteID,
 			Matches: noteSearchMatches(titleMatch, bodyMatch),
 		})
 	}
@@ -300,7 +294,6 @@ func (s *Store) searchNotesMatchingDateFilters(ctx context.Context, options Sear
 			Time:   noteListItem.ModifiedAt,
 			Title:  noteListItem.Title,
 			Folder: noteListItem.Folder,
-			NoteID: noteListItem.NoteID,
 		})
 	}
 	return searchResultsNewestFirst, totalDateFilteredSearchMatches, nil
@@ -334,23 +327,6 @@ func searchWhere(ftsQuery string, after, before time.Time) (string, []any) {
 	args := []any{ftsQuery}
 	archivetime.NewInclusiveTimeRange(after, before).AppendRFC3339UTCSQLClauses("n.modified_at", &parts, &args)
 	return "where " + strings.Join(parts, " and "), args
-}
-
-func (s *Store) UpdateState(ctx context.Context) (map[string]string, error) {
-	rows, err := s.store.DB().QueryContext(ctx, "select key, value from update_state order by key")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := map[string]string{}
-	for rows.Next() {
-		var key, value string
-		if err := rows.Scan(&key, &value); err != nil {
-			return nil, err
-		}
-		out[key] = value
-	}
-	return out, rows.Err()
 }
 
 func (s *Store) resolveDeletedNote(ctx context.Context, value string) (Note, error) {
