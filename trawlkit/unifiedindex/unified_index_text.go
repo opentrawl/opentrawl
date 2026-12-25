@@ -17,7 +17,6 @@ var (
 	htmlTagPattern        = regexp.MustCompile(`<[^>]+>`)
 	urlPattern            = regexp.MustCompile(`https?://[^\s<>"')]+`)
 	emailDomainPattern    = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@([A-Za-z0-9.\-]+\.[A-Za-z]{2,})`)
-	currencyAmountPattern = regexp.MustCompile(`(?i)(?:€|\$|£|¥|EUR|USD|GBP|CNY|CHF|CAD|AUD)\s*([0-9]{1,6}(?:[.,][0-9]{3})*[.,][0-9]{2})\b|\b([0-9]{1,6}(?:[.,][0-9]{3})*[.,][0-9]{2})\s*(?:€|\$|£|EUR|USD|GBP)\b`)
 	nonWordCleanupPattern = regexp.MustCompile(`[^\p{L}\p{N}]+`)
 	ignoredGenericDomains = map[string]struct{}{
 		"gmail.com": {}, "googlemail.com": {}, "icloud.com": {}, "me.com": {},
@@ -146,32 +145,39 @@ func NormalizeRegistrableDomain(host string) string {
 	return lastTwo
 }
 
+// Go's \s is ASCII only, and mail often holds a no-break space before "€".
+const (
+	currencyAmountDigits               = `([0-9]{1,6}(?:[.,][0-9]{3})*[.,][0-9]{2})`
+	spaceBetweenCurrencySymbolAndDigit = `[\s\x{00a0}\x{202f}]*`
+)
+
+// The symbol stands before or after the amount. In "10.00 $ 5.00" one pattern
+// for both forms would let one amount hide the other.
+var currencyAmountPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(?:€|\$|£|¥|EUR|USD|GBP|CNY|CHF|CAD|AUD)` + spaceBetweenCurrencySymbolAndDigit + currencyAmountDigits + `\b`),
+	regexp.MustCompile(`(?i)\b` + currencyAmountDigits + spaceBetweenCurrencySymbolAndDigit + `(?:€|\$|£|(?:EUR|USD|GBP)\b)`),
+}
+
 // ExtractMonetaryAmountMinorUnits parses explicit currency-annotated amounts
 // into positive minor units (cents) for exact mechanical joins.
 func ExtractMonetaryAmountMinorUnits(text string) []int64 {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	matches := currencyAmountPattern.FindAllStringSubmatch(text, 12)
-	if len(matches) == 0 {
-		return nil
-	}
-	seen := make(map[int64]struct{}, len(matches))
+	seen := make(map[int64]struct{})
 	var out []int64
-	for _, m := range matches {
-		raw := m[1]
-		if raw == "" {
-			raw = m[2]
+	for _, pattern := range currencyAmountPatterns {
+		for _, match := range pattern.FindAllStringSubmatch(text, 12) {
+			minor, ok := ParseAmountStringToMinorUnits(match[1])
+			if !ok || minor <= 0 {
+				continue
+			}
+			if _, dup := seen[minor]; dup {
+				continue
+			}
+			seen[minor] = struct{}{}
+			out = append(out, minor)
 		}
-		minor, ok := ParseAmountStringToMinorUnits(raw)
-		if !ok || minor <= 0 {
-			continue
-		}
-		if _, dup := seen[minor]; dup {
-			continue
-		}
-		seen[minor] = struct{}{}
-		out = append(out, minor)
 	}
 	return out
 }
