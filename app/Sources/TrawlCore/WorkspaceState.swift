@@ -89,7 +89,7 @@ public struct AppOperabilityState: Sendable, Equatable {
   ]
 
   public static func resolve(
-    trawler: RestingTrawler,
+    trawler: RegisteredTrawlerCatalogEntry,
     status: TrawlerStatus?,
     updateProgress: TrawlerArchiveUpdateProgressState?,
     operationFailure: TrawlerOperationFailure?,

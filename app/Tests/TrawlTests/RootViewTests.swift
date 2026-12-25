@@ -460,11 +460,11 @@ struct RootViewTests {
       archiveLiveSyncCredentialStatus: .notApplicable,
       firstConsecutiveArchiveUpdateFailureTime: failedSince
     )
-    let unconnectedGmailTrawler = TrawlerRestingCopy.trawlers(
-      from: [unconnectedGmailStatus],
-      failures: [],
-      trawlersSkippedFromOperation: []
-    )[0]
+    let unconnectedGmailTrawler = RegisteredTrawlerCatalogEntry(
+      registeredTrawlerManifest: unconnectedGmailStatus.registeredTrawlerManifest,
+      registeredTrawlerReleaseState: .available,
+      registeredTrawlerIsEnabled: true
+    )
 
     let localUnconnected = AppOperabilityState.resolve(
       trawler: unconnectedGmailTrawler,
@@ -504,11 +504,11 @@ struct RootViewTests {
       archiveLiveSyncCredentialStatus: .available,
       firstConsecutiveArchiveUpdateFailureTime: failedSince
     )
-    let workingFailingTrawler = TrawlerRestingCopy.trawlers(
-      from: [workingFailingStatus],
-      failures: [],
-      trawlersSkippedFromOperation: []
-    )[0]
+    let workingFailingTrawler = RegisteredTrawlerCatalogEntry(
+      registeredTrawlerManifest: workingFailingStatus.registeredTrawlerManifest,
+      registeredTrawlerReleaseState: .available,
+      registeredTrawlerIsEnabled: true
+    )
 
     let localFailing = AppOperabilityState.resolve(
       trawler: workingFailingTrawler,
@@ -553,11 +553,11 @@ struct RootViewTests {
       archiveLiveSyncCredentialStatus: .notApplicable,
       firstConsecutiveArchiveUpdateFailureTime: failedSince
     )
-    let closedAppTrawler = TrawlerRestingCopy.trawlers(
-      from: [closedAppStatus],
-      failures: [],
-      trawlersSkippedFromOperation: []
-    )[0]
+    let closedAppTrawler = RegisteredTrawlerCatalogEntry(
+      registeredTrawlerManifest: closedAppStatus.registeredTrawlerManifest,
+      registeredTrawlerReleaseState: .available,
+      registeredTrawlerIsEnabled: true
+    )
     let remoteClosed = AppOperabilityState.resolve(
       trawler: closedAppTrawler,
       status: closedAppStatus,

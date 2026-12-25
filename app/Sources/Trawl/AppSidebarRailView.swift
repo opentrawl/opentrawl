@@ -17,7 +17,7 @@ struct AppSidebarRailView: View {
 
   @Binding var selection: ArchiveSidebarSelection?
   let isSearching: Bool
-  let trawlers: [RestingTrawler]
+  let trawlers: [RegisteredTrawlerCatalogEntry]
   let operabilityByID: [RegisteredTrawlerIdentity: AppOperabilityState]
   let allItemsCount: UInt64
   let searchMatchCountByID: [RegisteredTrawlerIdentity: AppSearchMatchCount]
@@ -78,7 +78,7 @@ struct AppSidebarRailView: View {
     }
   }
 
-  private func appRow(for trawler: RestingTrawler) -> some View {
+  private func appRow(for trawler: RegisteredTrawlerCatalogEntry) -> some View {
     let operability = operabilityByID[trawler.id]
     let isUndatedExcluded =
       isSearching

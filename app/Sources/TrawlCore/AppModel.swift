@@ -32,7 +32,6 @@ public final class AppModel {
   public private(set) var registeredTrawlerCatalog: [RegisteredTrawlerCatalogEntry] = []
   public private(set) var keepSourceAppsRunningForAutomaticUpdates = false
   public private(set) var statusOperationFailures: [TrawlerOperationFailure] = []
-  public private(set) var trawlersSkippedFromStatus: [TrawlerSkippedFromOperation] = []
   public private(set) var statusRefreshFailure: String?
   public private(set) var isUpdating = false
   public private(set) var lastSuccessfullyCompletedArchiveUpdateTime: Date?
@@ -48,23 +47,6 @@ public final class AppModel {
   private var runningUpdateRequest: Task<FederatedTrawlerArchiveUpdateOperation, Error>?
   private var updateStartTimes: [RegisteredTrawlerIdentity: ContinuousClock.Instant] = [:]
   private let defaults: UserDefaults
-
-  public var restingTrawlers: [RestingTrawler] {
-    let runtimeTrawlers = TrawlerRestingCopy.trawlers(
-      from: trawlerStatuses,
-      failures: statusOperationFailures,
-      trawlersSkippedFromOperation: trawlersSkippedFromStatus
-    )
-    let byID = Dictionary(
-      runtimeTrawlers.map { ($0.id, $0) },
-      uniquingKeysWith: { _, latest in latest }
-    )
-    return displayedTrawlers.compactMap { byID[$0] }
-  }
-
-  public var displayedTrawlers: [RegisteredTrawlerIdentity] {
-    registeredTrawlerCatalog.map(\.id)
-  }
 
   /// The apps an update copies: every app the helper offers, except those not
   /// installed on this Mac and the ones the person left out of Full Disk Access.
@@ -128,7 +110,7 @@ public final class AppModel {
   }
 
   public var blockingFailureMessage: String? {
-    guard restingTrawlers.isEmpty else { return nil }
+    guard registeredTrawlerCatalog.isEmpty else { return nil }
     switch phase {
     case .failed(let message):
       return message
@@ -161,7 +143,6 @@ public final class AppModel {
     registeredTrawlerCatalog = []
     keepSourceAppsRunningForAutomaticUpdates = false
     statusOperationFailures = []
-    trawlersSkippedFromStatus = []
     statusRefreshFailure = nil
     lastSuccessfullyCompletedArchiveUpdateTime = nil
     trawlerArchiveUpdateResults = []
@@ -189,7 +170,6 @@ public final class AppModel {
       trawlerStatuses = []
       registeredTrawlerCatalog = []
       statusOperationFailures = []
-      trawlersSkippedFromStatus = []
       statusRefreshFailure = message
       phase = .failed(message)
     } catch TrawlClientError.timedOut {
@@ -209,7 +189,6 @@ public final class AppModel {
     registeredTrawlerCatalog = response.registeredTrawlerCatalog
     keepSourceAppsRunningForAutomaticUpdates = response.keepSourceAppsRunningForAutomaticUpdates
     statusOperationFailures = response.operationFailures
-    trawlersSkippedFromStatus = response.trawlersSkippedFromOperation
     statusRefreshFailure = nil
     if response.outcome == .failed, !response.operationFailures.isEmpty,
       response.operationFailures.allSatisfy({ $0.failureCode == .timeout })

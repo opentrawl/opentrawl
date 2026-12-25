@@ -208,7 +208,7 @@ struct OpenTrawlSettingsView: View {
       }
 
       Section("Built-in apps") {
-        ForEach(model.restingTrawlers) { trawler in
+        ForEach(model.registeredTrawlerCatalog) { trawler in
           let state = AppOperabilityState.resolve(
             trawler: trawler,
             status: statusesByID[trawler.id],
@@ -239,7 +239,7 @@ struct OpenTrawlSettingsView: View {
   }
 
   private func settingsAppRow(
-    trawler: RestingTrawler,
+    trawler: RegisteredTrawlerCatalogEntry,
     state: AppOperabilityState,
     status: TrawlerStatus?
   ) -> some View {

@@ -204,8 +204,6 @@ extension Trawl_Federation_FederatedTrawlerStatusOperation {
       trawlerStatuses: trawlerStatuses,
       operationFailures:
         try operationFailures.map { try $0.decodedTrawlerOperationFailure() },
-      trawlersSkippedFromOperation:
-        trawlersSkippedFromOperation.map { $0.decodedTrawlerSkippedFromOperation() },
       outcome: try outcome.decodedOperationOutcome(),
       registeredTrawlerCatalog: registeredTrawlerCatalog,
       keepSourceAppsRunningForAutomaticUpdates: keepSourceAppsRunningForAutomaticUpdates)

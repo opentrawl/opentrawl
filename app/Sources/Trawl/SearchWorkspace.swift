@@ -10,7 +10,7 @@ enum SearchFocus: Hashable {
 /// `.listStyle(.sidebar)`, and toolbar `.searchable`.
 struct ArchiveWorkspaceView<DetailBanners: View>: View {
   let client: any TrawlClient
-  let trawlers: [RestingTrawler]
+  let trawlers: [RegisteredTrawlerCatalogEntry]
   let trawlerStatuses: [TrawlerStatus]
   let operabilityByID: [RegisteredTrawlerIdentity: AppOperabilityState]
   let hostDisplayName: String
@@ -46,7 +46,7 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
 
   init(
     client: any TrawlClient,
-    trawlers: [RestingTrawler],
+    trawlers: [RegisteredTrawlerCatalogEntry],
     trawlerStatuses: [TrawlerStatus],
     operabilityByID: [RegisteredTrawlerIdentity: AppOperabilityState],
     hostDisplayName: String,
@@ -95,7 +95,7 @@ struct ArchiveWorkspaceView<DetailBanners: View>: View {
     Dictionary(trawlerStatuses.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
   }
 
-  private var selectedScopeTrawler: RestingTrawler? {
+  private var selectedScopeTrawler: RegisteredTrawlerCatalogEntry? {
     guard let registeredTrawler = interaction.registeredTrawler else { return nil }
     return trawlers.first(where: { $0.id == registeredTrawler })
   }

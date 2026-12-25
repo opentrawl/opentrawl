@@ -141,7 +141,7 @@ struct OnboardingView: View {
   }
 
   private var reportedTrawlers: [RegisteredTrawlerIdentity] {
-    appModel.displayedTrawlers
+    appModel.registeredTrawlerCatalog.map(\.id)
   }
 
   private func refreshedTrawlersToUpdate() -> [RegisteredTrawlerIdentity] {

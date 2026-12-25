@@ -34,7 +34,7 @@ private struct ConstellationAnchorPreferenceKey: PreferenceKey {
 struct ArchiveOverviewView: View {
   @Environment(TrawlerIconStore.self) private var iconStore
 
-  let trawlers: [RestingTrawler]
+  let trawlers: [RegisteredTrawlerCatalogEntry]
   let statusesByID: [RegisteredTrawlerIdentity: TrawlerStatus]
   let operabilityByID: [RegisteredTrawlerIdentity: AppOperabilityState]
   let allItemsCount: UInt64
@@ -57,7 +57,7 @@ struct ArchiveOverviewView: View {
   @State private var hoveredWeek: HoveredTimelineWeek?
   @State private var dragRange: TimelineDragSelection?
 
-  private var datedTrawlers: [RestingTrawler] {
+  private var datedTrawlers: [RegisteredTrawlerCatalogEntry] {
     trawlers.filter { $0.id.registeredTrawlerIdentity != "contacts" }
   }
 
@@ -276,7 +276,7 @@ struct ArchiveOverviewView: View {
     .frame(maxWidth: .infinity)
   }
 
-  private func sourceAppChip(for trawler: RestingTrawler) -> some View {
+  private func sourceAppChip(for trawler: RegisteredTrawlerCatalogEntry) -> some View {
     let op = operabilityByID[trawler.id]
     let needsAttention = op?.needsAttention == true
     let archivedItemCount = op?.archivedItemCount ?? 0
@@ -352,7 +352,7 @@ struct ArchiveOverviewView: View {
     }
   }
 
-  private func compactSourceChip(for trawler: RestingTrawler, iconSize: CGFloat) -> some View {
+  private func compactSourceChip(for trawler: RegisteredTrawlerCatalogEntry, iconSize: CGFloat) -> some View {
     let op = operabilityByID[trawler.id]
     return Button {
       onBrowseApp(trawler.id)
@@ -809,7 +809,7 @@ struct ArchiveOverviewView: View {
   }
 
   private func weeklyAppRow(
-    for trawler: RestingTrawler,
+    for trawler: RegisteredTrawlerCatalogEntry,
     axis: ArchiveTimelineTimeAxis
   ) -> some View {
     let status = statusesByID[trawler.id]

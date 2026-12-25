@@ -56,7 +56,7 @@ struct BuildStep: View {
 
   /// The build was stopped, or it copied nothing.
   private var canRetryBuild: Bool {
-    !appModel.isUpdating && !canFinishSetup && !appModel.displayedTrawlers.isEmpty
+    !appModel.isUpdating && !canFinishSetup && !appModel.registeredTrawlerCatalog.isEmpty
   }
 
   private var archiveIsReady: Bool {
@@ -123,7 +123,7 @@ private struct ArchiveBuildStatus: View {
   let onOpenSourceApp: ((String) -> Void)?
 
   var body: some View {
-    if appModel.blockingFailureMessage != nil, appModel.displayedTrawlers.isEmpty {
+    if appModel.blockingFailureMessage != nil {
       InitialLoadRecovery(action: onRetryInitialLoad)
     } else {
       VStack(alignment: .leading, spacing: 12) {
@@ -170,7 +170,7 @@ private struct ArchiveTrawlerSummary: View {
   }
 
   private var searchableCount: Int {
-    appModel.restingTrawlers.count { trawler in
+    appModel.registeredTrawlerCatalog.count { trawler in
       let op = operability(for: trawler)
       return op.archivedItemCount > 0 && !op.needsAttention
     }
@@ -186,7 +186,7 @@ private struct ArchiveTrawlerSummary: View {
           String(
             format: HumanCopy.ArchiveBuild.progressFormat,
             searchableCount,
-            appModel.restingTrawlers.count
+            appModel.registeredTrawlerCatalog.count
           )
         )
         .trawlText(.meta)
@@ -195,7 +195,7 @@ private struct ArchiveTrawlerSummary: View {
 
       ScrollView {
         VStack(spacing: 0) {
-          ForEach(Array(appModel.restingTrawlers.enumerated()), id: \.element.id) { index, trawler in
+          ForEach(Array(appModel.registeredTrawlerCatalog.enumerated()), id: \.element.id) { index, trawler in
             let state = operability(for: trawler)
             ArchiveBuildRow(
               trawler: trawler,
@@ -205,7 +205,7 @@ private struct ArchiveTrawlerSummary: View {
                 perform(action, for: trawler.id)
               }
             )
-            if index < appModel.restingTrawlers.count - 1 {
+            if index < appModel.registeredTrawlerCatalog.count - 1 {
               Divider()
             }
           }
@@ -223,7 +223,7 @@ private struct ArchiveTrawlerSummary: View {
     }
   }
 
-  private func operability(for trawler: RestingTrawler) -> AppOperabilityState {
+  private func operability(for trawler: RegisteredTrawlerCatalogEntry) -> AppOperabilityState {
     AppOperabilityState.resolve(
       trawler: trawler,
       status: statusesByID[trawler.id],
@@ -258,7 +258,7 @@ private struct ArchiveTrawlerSummary: View {
 }
 
 private struct ArchiveBuildRow: View {
-  let trawler: RestingTrawler
+  let trawler: RegisteredTrawlerCatalogEntry
   let state: AppOperabilityState
   let isUpdating: Bool
   let onAction: (AppAttentionAction) -> Void

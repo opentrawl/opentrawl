@@ -252,7 +252,7 @@ struct RootView: View {
       uniquingKeysWith: { _, latest in latest }
     )
     return Dictionary(
-      model.restingTrawlers.map { trawler in
+      model.registeredTrawlerCatalog.map { trawler in
         (
           trawler.id,
           AppOperabilityState.resolve(
@@ -320,7 +320,7 @@ struct RootView: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     } else if !connectionStore.isRemote, model.needsFullDiskAccessRecovery,
-      model.restingTrawlers.isEmpty
+      model.registeredTrawlerCatalog.isEmpty
     {
       VStack(spacing: 0) {
         statusBanners
@@ -342,7 +342,7 @@ struct RootView: View {
     } else {
       ArchiveWorkspaceView(
         client: client,
-        trawlers: model.restingTrawlers,
+        trawlers: model.registeredTrawlerCatalog,
         trawlerStatuses: model.trawlerStatuses,
         operabilityByID: operabilityByID,
         hostDisplayName: connectionStore.activeHostShortDisplayName,

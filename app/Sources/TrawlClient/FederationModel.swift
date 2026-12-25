@@ -71,6 +71,10 @@ public struct RegisteredTrawlerCatalogEntry: Sendable, Equatable, Identifiable {
   public var id: RegisteredTrawlerIdentity {
     registeredTrawlerManifest.registeredTrawler
   }
+
+  public var registeredTrawlerDisplayName: String {
+    registeredTrawlerManifest.registeredTrawlerDisplayName
+  }
 }
 
 public struct ArchiveContentCountAfterLastSuccessfullyCompletedUpdate: Sendable, Equatable {
@@ -170,7 +174,6 @@ public struct TrawlerStatus: Sendable, Equatable, Identifiable {
 public struct FederatedTrawlerStatusOperation: Sendable, Equatable {
   public let trawlerStatuses: [TrawlerStatus]
   public let operationFailures: [TrawlerOperationFailure]
-  public let trawlersSkippedFromOperation: [TrawlerSkippedFromOperation]
   public let outcome: OperationOutcome
   public let registeredTrawlerCatalog: [RegisteredTrawlerCatalogEntry]
   public let keepSourceAppsRunningForAutomaticUpdates: Bool
