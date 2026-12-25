@@ -27,7 +27,7 @@ func (r *Runtime) startLogRun(command string) error {
 		StateRoot: stateRoot,
 		LogOwner:  cklog.NewCentralTrawlCommandLogOwner(),
 		FileName:  trawlLogFileName,
-		Command:   logCommandName(command),
+		Command:   command,
 		Version:   Version,
 		Platform:  goruntime.GOOS + "/" + goruntime.GOARCH,
 		Verbosity: r.verbosity(),
@@ -92,41 +92,6 @@ func (r *Runtime) verbosity() int {
 		return 0
 	}
 	return r.root.Verbose
-}
-
-func commandName(args []string) string {
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		switch arg {
-		case "status", "update", "search", "who", "conversations", "messages", "open":
-			return arg
-		}
-	}
-	return "help"
-}
-
-func logCommandName(command string) string {
-	command = strings.TrimSpace(command)
-	if command == "" {
-		return "command"
-	}
-	var b strings.Builder
-	for i, char := range command {
-		switch {
-		case char >= 'a' && char <= 'z', char >= '0' && char <= '9' && i > 0:
-			b.WriteRune(char)
-		case char >= 'A' && char <= 'Z':
-			b.WriteRune(char + ('a' - 'A'))
-		case char == '_' || char == '-' || char == '.':
-			b.WriteRune(char)
-		}
-	}
-	if b.Len() == 0 {
-		return "command"
-	}
-	return b.String()
 }
 
 type trawlerTimeoutError struct {

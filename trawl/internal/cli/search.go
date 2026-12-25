@@ -128,6 +128,7 @@ func (c *SearchCmd) execute(r *Runtime) (searchCommandExecution, error) {
 			resolvedPersonMatchFactsFromTrawlers,
 		)
 	}
+	r.logFederationOutcomes(response.GetOperationFailures(), response.GetTrawlersSkippedFromOperation())
 	if searchWasExplicitlyScopedToOneTrawler {
 		if err := userInputErrorFromFederatedTrawlerOperationFailures(response.GetOperationFailures()); err != nil {
 			return searchCommandExecution{}, err
@@ -180,7 +181,7 @@ func (c *SearchCmd) Run(r *Runtime) error {
 			return err
 		}
 	}
-	if err := r.reportFederationOutcomes(response.GetOperationFailures(), response.GetTrawlersSkippedFromOperation()); err != nil {
+	if err := r.output.WriteTrawlerOperationFailures(response.GetOperationFailures(), response.GetTrawlersSkippedFromOperation(), false); err != nil {
 		return err
 	}
 	return outcomeExit(response.GetOutcome())

@@ -63,6 +63,7 @@ func (r *Runtime) canonicalStatus(trawlers []InstalledTrawler) *federationcontra
 	response := federation.Status(r.ctx, adapters)
 	response.KeepSourceAppsRunningForAutomaticUpdates = r.keepSourceAppsRunningForAutomaticUpdates()
 	r.attachIndexedWeeklyHistoriesToStatus(r.ctx, response)
+	r.logFederationOutcomes(response.GetOperationFailures(), response.GetTrawlersSkippedFromOperation())
 	if r.canonicalObserver != nil {
 		r.canonicalObserver.observeStatus(adapters, response)
 	}
@@ -121,6 +122,7 @@ func (r *Runtime) canonicalOpen(
 ) *open.OpenResponse {
 	response := federation.Open(r.ctx, trawlers, selectedTrawler, localShortReference, nil)
 	response.RequestedTrawlLink = requestedTrawlLink
+	r.logOpenFailure(response)
 	if r.canonicalObserver != nil {
 		r.canonicalObserver.observeOpen(trawlers, selectedTrawler, localShortReference, response)
 	}
@@ -152,6 +154,10 @@ func (r *Runtime) logFederationOutcomes(
 			"reason="+logQuote(skip.GetSkipReason()),
 		), " "))
 	}
+}
+
+func (r *Runtime) logOpenFailure(response *open.OpenResponse) {
+	r.logFederationOutcomes([]*federationcontract.TrawlerOperationFailure{response.GetFailure()}, nil)
 }
 
 // reportFederationOutcomes logs trawler failures and shows them.

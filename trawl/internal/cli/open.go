@@ -224,7 +224,6 @@ func (r *Runtime) unambiguousPersonTrawlLinkForConversationParticipant(
 
 func (r *Runtime) renderOpenResponse(response *open.OpenResponse) error {
 	if failure := response.GetFailure(); failure != nil {
-		r.logInfo("open_failed", "error="+logQuote(failure.GetFailureMessage()))
 		trawlerDisplayName := firstNonEmpty(
 			strings.TrimSpace(failure.GetRegisteredTrawlerDisplayName()),
 			trawlkit.RegisteredTrawlerIdentityText(failure.GetFailedTrawler()),

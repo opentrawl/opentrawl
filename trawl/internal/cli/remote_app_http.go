@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -102,15 +103,17 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppSearch(
 	}
 
 	agentRuntime := handler.service.newAgentRequestRuntime(request.Context(), scope)
+	_ = agentRuntime.startLogRun("remote-search")
+	defer func() { _ = agentRuntime.finishLogRun(nil) }()
 	trawlers := discoverInstalledTrawlers(agentRuntime.ctx)
 	if requestedTrawlerID != "" {
 		if !scope.allowsSource(requestedTrawlerID) {
-			writeMCPHTTPError(response, http.StatusForbidden, "source is not allowed by this access token")
+			agentRuntime.failRemoteAppRequest(response, http.StatusForbidden, "source is not allowed by this access token")
 			return
 		}
 		selected, found := findInstalledTrawler(trawlers, requestedTrawlerID)
 		if !found {
-			writeMCPHTTPError(response, http.StatusNotFound, "requested source was not found")
+			agentRuntime.failRemoteAppRequest(response, http.StatusNotFound, "requested source was not found")
 			return
 		}
 		trawlers = []InstalledTrawler{selected}
@@ -121,7 +124,7 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppSearch(
 		requestedTrawlerID != "",
 	)
 	if err != nil {
-		writeMCPHTTPError(response, http.StatusBadRequest, err.Error())
+		agentRuntime.failRemoteAppRequest(response, http.StatusBadRequest, err.Error())
 		return
 	}
 	canonicalSearchQuery.SearchTotalIsLowerBoundWhenResultLimitIsReached = true
@@ -131,6 +134,7 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppSearch(
 		canonicalSearchQuery,
 		normalizedLimit,
 	)
+	_ = agentRuntime.finishLogRun(outcomeExit(searchResponse.GetOutcome()))
 	writeAppProtobufHTTPResponse(response, searchResponse)
 }
 
@@ -159,6 +163,8 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppOpen(
 	}
 
 	agentRuntime := handler.service.newAgentRequestRuntime(request.Context(), scope)
+	_ = agentRuntime.startLogRun("remote-open")
+	defer func() { _ = agentRuntime.finishLogRun(nil) }()
 	installedTrawlers := discoverInstalledTrawlers(agentRuntime.ctx)
 	if selectedTrawler, found := findInstalledTrawler(installedTrawlers, targetTrawlerIdentity); found {
 		if _, err := trawlersForSharedOperation(
@@ -166,7 +172,7 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppOpen(
 			federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN,
 			true,
 		); err != nil {
-			writeMCPHTTPError(response, http.StatusBadRequest, err.Error())
+			agentRuntime.failRemoteAppRequest(response, http.StatusBadRequest, err.Error())
 			return
 		}
 	}
@@ -183,12 +189,19 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppOpen(
 		openResponse.GetRecord().GetPersonRecord(),
 		installedTrawlerCommandNames(installedTrawlers),
 	); err != nil {
-		writeMCPHTTPError(response, http.StatusForbidden, "source is not allowed by this access token")
+		agentRuntime.failRemoteAppRequest(response, http.StatusForbidden, "source is not allowed by this access token")
 		return
 	}
 	stripServerLocalPicturePathFromRemoteAppOpenResponse(openResponse)
 	openResponse.RequestedTrawlLink = requestedTrawlLink
+	_ = agentRuntime.finishLogRun(outcomeExit(openResponse.GetOutcome()))
 	writeAppProtobufHTTPResponse(response, openResponse)
+}
+
+// failRemoteAppRequest ends the request's log run with the reason it sends.
+func (r *Runtime) failRemoteAppRequest(response http.ResponseWriter, statusCode int, message string) {
+	_ = r.finishLogRun(errors.New(message))
+	writeMCPHTTPError(response, statusCode, message)
 }
 
 func stripServerLocalPicturePathFromRemoteAppOpenResponse(openResponse *open.OpenResponse) {
@@ -249,10 +262,12 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppPhoto(
 	}
 
 	agentRuntime := handler.service.newAgentRequestRuntime(request.Context(), scope)
+	_ = agentRuntime.startLogRun("remote-photo")
+	defer func() { _ = agentRuntime.finishLogRun(nil) }()
 	installedTrawlers := discoverInstalledTrawlers(agentRuntime.ctx)
 	selectedTrawler, found := findInstalledTrawler(installedTrawlers, "photos")
 	if !found {
-		writeMCPHTTPError(response, http.StatusNotFound, "photos source is not available")
+		agentRuntime.failRemoteAppRequest(response, http.StatusNotFound, "photos source is not available")
 		return
 	}
 	if _, err := trawlersForSharedOperation(
@@ -260,7 +275,7 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppPhoto(
 		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN,
 		true,
 	); err != nil {
-		writeMCPHTTPError(response, http.StatusNotFound, "photos source cannot open records")
+		agentRuntime.failRemoteAppRequest(response, http.StatusNotFound, "photos source cannot open records")
 		return
 	}
 
@@ -272,7 +287,7 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppPhoto(
 	)
 	if failure := openResponse.GetFailure(); failure != nil {
 		statusCode, errorMessage := remoteAppPhotoOpenFailureError(failure)
-		writeMCPHTTPError(response, statusCode, errorMessage)
+		agentRuntime.failRemoteAppRequest(response, statusCode, errorMessage)
 		return
 	}
 	openedPhoto := openResponse.GetRecord().GetOpenedPhotoRecord()
@@ -280,7 +295,7 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppPhoto(
 	photoFile, info, err := openVerifiedCachedPhoto(handler.service.stateRoot, cachedPath)
 	if err != nil {
 		statusCode, errorMessage := remoteAppPhotoUnavailableError(openedPhoto)
-		writeMCPHTTPError(response, statusCode, errorMessage)
+		agentRuntime.failRemoteAppRequest(response, statusCode, errorMessage)
 		return
 	}
 	defer func() { _ = photoFile.Close() }()

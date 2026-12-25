@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 
 	federationcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
@@ -44,7 +46,22 @@ func (service *agentArchiveService) executeMCPToolCall(
 	toolName string,
 	arguments mcpToolArguments,
 ) (mcpToolCallResult, bool) {
+	if !slices.ContainsFunc(mcpToolDefinitions(), func(tool mcpToolDefinition) bool { return tool.Name == toolName }) {
+		return mcpToolCallResult{}, false
+	}
 	r := service.newAgentRequestRuntime(ctx, scope)
+	_ = r.startLogRun("mcp-" + strings.TrimPrefix(toolName, "trawl_"))
+	result, err := r.runMCPTool(toolName, arguments)
+	if err != nil {
+		result = mcpErrorToolCallResult(mcpErrorMessageText(err))
+	} else if result.IsError {
+		err = commandOutcomeAlreadyShown{processExitCode: processExitCodeForFailedCommandAlreadyShown}
+	}
+	_ = r.finishLogRun(err)
+	return result, true
+}
+
+func (r *Runtime) runMCPTool(toolName string, arguments mcpToolArguments) (mcpToolCallResult, error) {
 	limitOrDefault := func(defaultLimit int) int {
 		limit := defaultLimit
 		if arguments.Limit > 0 {
@@ -60,12 +77,12 @@ func (service *agentArchiveService) executeMCPToolCall(
 		cmd := &StatusCmd{Trawler: strings.TrimSpace(arguments.Trawler)}
 		response, err := cmd.execute(r)
 		if err != nil {
-			return mcpErrorToolCallResult(mcpErrorMessageText(err)), true
+			return mcpToolCallResult{}, err
 		}
 		encoded, marshalErr := marshalMCPProtoJSON(response)
 		failed := response.GetOutcome() == federationcontract.OperationOutcome_OPERATION_OUTCOME_FAILED &&
 			len(response.GetTrawlerStatusResults()) == 0
-		return mcpToolResultFromOutcome(encoded, failed, marshalErr), true
+		return mcpToolResultFromOutcome(encoded, failed, marshalErr), nil
 
 	case "trawl_search":
 		cmd := &SearchCmd{
@@ -78,26 +95,26 @@ func (service *agentArchiveService) executeMCPToolCall(
 		}
 		executed, err := cmd.execute(r)
 		if err != nil {
-			return mcpErrorToolCallResult(mcpErrorMessageText(err)), true
+			return mcpToolCallResult{}, err
 		}
 		projected := projectFederatedSearchOperationForMCP(executed.response)
 		encoded, marshalErr := marshalMCPProtoJSON(projected)
 		failed := projected.GetOutcome() == federationcontract.OperationOutcome_OPERATION_OUTCOME_FAILED &&
 			len(projected.GetSearchMatchesInDisplayOrder()) == 0
-		return mcpToolResultFromOutcome(encoded, failed, marshalErr), true
+		return mcpToolResultFromOutcome(encoded, failed, marshalErr), nil
 
 	case "trawl_open":
 		cmd := &OpenCmd{Link: strings.TrimSpace(arguments.Link)}
 		response, _, err := cmd.execute(r)
 		if err != nil {
-			return mcpErrorToolCallResult(mcpErrorMessageText(err)), true
+			return mcpToolCallResult{}, err
 		}
 		cachedPhotoPath := response.GetRecord().GetOpenedPhotoRecord().GetCachedPictureFilePath()
 		encoded, marshalErr := marshalMCPProtoJSON(response)
 		failed := response.GetFailure() != nil || response.GetRecord() == nil
 		result := mcpToolResultFromOutcome(encoded, failed, marshalErr)
 		if !result.IsError && cachedPhotoPath != "" {
-			if encodedJPEG, encodeErr := encodePhotoForMCPImageBlock(service.stateRoot, cachedPhotoPath); encodeErr == nil {
+			if encodedJPEG, encodeErr := encodePhotoForMCPImageBlock(r.stateRoot, cachedPhotoPath); encodeErr == nil {
 				result.Content = append(result.Content, mcpToolContentBlock{
 					Type:     "image",
 					Data:     encodedJPEG,
@@ -105,7 +122,7 @@ func (service *agentArchiveService) executeMCPToolCall(
 				})
 			}
 		}
-		return result, true
+		return result, nil
 
 	case "trawl_who":
 		cmd := &WhoCmd{
@@ -114,12 +131,12 @@ func (service *agentArchiveService) executeMCPToolCall(
 		}
 		executed, err := cmd.execute(r)
 		if err != nil {
-			return mcpErrorToolCallResult(mcpErrorMessageText(err)), true
+			return mcpToolCallResult{}, err
 		}
 		encoded, marshalErr := marshalMCPProtoJSON(executed.operation)
 		failed := len(executed.operation.GetOperationFailures()) > 0 &&
 			len(executed.operation.GetPersonMatchCandidates()) == 0
-		return mcpToolResultFromOutcome(encoded, failed, marshalErr), true
+		return mcpToolResultFromOutcome(encoded, failed, marshalErr), nil
 
 	case "trawl_around":
 		cmd := &AroundCmd{
@@ -131,7 +148,7 @@ func (service *agentArchiveService) executeMCPToolCall(
 		}
 		result, err := cmd.execute(r)
 		if err != nil {
-			return mcpErrorToolCallResult(mcpErrorMessageText(err)), true
+			return mcpToolCallResult{}, err
 		}
 		matches := make([]mcpAroundMatchJSON, 0, len(result.Matches))
 		for _, match := range result.Matches {
@@ -156,10 +173,10 @@ func (service *agentArchiveService) executeMCPToolCall(
 			payload.WindowEnd = result.WindowEnd.Local().Format("2006-01-02T15:04:05-07:00")
 		}
 		encoded, marshalErr := json.MarshalIndent(payload, "", "  ")
-		return mcpToolResultFromOutcome(encoded, false, marshalErr), true
+		return mcpToolResultFromOutcome(encoded, false, marshalErr), nil
 
 	default:
-		return mcpToolCallResult{}, false
+		return mcpToolCallResult{}, errors.New("unknown tool " + toolName)
 	}
 }
 

@@ -45,18 +45,25 @@ func executeAppWire(
 		ctx: context.Background(), output: output, machineReadableProtocolOutputStream: machineReadableProtocolOutputStream,
 		root: &CLI{}, now: time.Now, timeout: timeout, stateRoot: stateRoot,
 	}
-	switch args[1] {
-	case "status":
+	if args[1] == "status" {
+		// The app asks for status all the time, so it leaves no log lines.
 		return runtime.runAppStatus()
+	}
+	_ = runtime.startLogRun("app-" + args[1])
+	return runtime.finishLogRun(runtime.runAppOperation(args))
+}
+
+func (r *Runtime) runAppOperation(args []string) error {
+	switch args[1] {
 	case "update":
-		if outputFile, ok := machineReadableProtocolOutputStream.(*os.File); ok && outputFile.Fd() == uintptr(syscall.Stdout) {
-			return runtime.runAppUpdateUntilParentExits(args[2:])
+		if outputFile, ok := r.machineReadableProtocolOutputStream.(*os.File); ok && outputFile.Fd() == uintptr(syscall.Stdout) {
+			return r.runAppUpdateUntilParentExits(args[2:])
 		}
-		return runtime.runAppUpdate(args[2:])
+		return r.runAppUpdate(args[2:])
 	case "search":
-		return runtime.runAppSearch(args[2:])
+		return r.runAppSearch(args[2:])
 	case "open":
-		return runtime.runAppOpen(args[2:])
+		return r.runAppOpen(args[2:])
 	default:
 		return fmt.Errorf("usage: trawl %s status|update|search|open", appWireCommand)
 	}

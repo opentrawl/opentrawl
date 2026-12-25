@@ -59,6 +59,7 @@ func (r *Runtime) appSearchResponse(
 		"",
 		nil,
 	)
+	r.logFederationOutcomes(response.GetOperationFailures(), response.GetTrawlersSkippedFromOperation())
 	for _, match := range response.GetSearchMatchesInDisplayOrder() {
 		render.PrepareSearchMatchMonetaryAmountForApp(match.GetSearchMatchPresentation())
 		if presentation := match.GetSearchMatchPresentation(); presentation != nil && presentation.GetAppleLibraryPhotoFacts() != nil {
@@ -83,6 +84,7 @@ func (r *Runtime) appOpenResponse(
 		recordAnchor,
 	)
 	response.RequestedTrawlLink = requestedTrawlLink
+	r.logOpenFailure(response)
 	if record := response.GetRecord(); record != nil && record.GetOpenedPhotoRecord() != nil {
 		record.TypedOpenedRecord = &open.OpenRecord_TrawlerSpecificOpenedRecordPresentation{
 			TrawlerSpecificOpenedRecordPresentation: render.PhotoOpenedRecordPresentation(record.GetOpenedPhotoRecord()),

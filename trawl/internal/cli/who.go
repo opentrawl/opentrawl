@@ -54,6 +54,7 @@ func (c *WhoCmd) execute(r *Runtime) (whoCommandExecution, error) {
 	resolution.OperationFailures = append(resolution.OperationFailures,
 		r.readPersonMessageCountsFromTrawlers(installed, resolution.Candidates)...)
 	operation := federatedPersonMatchOperation(resolution, trawlerDisplayNamesByIdentity(installed))
+	r.logFederationOutcomes(operation.GetOperationFailures(), operation.GetTrawlersSkippedFromOperation())
 	totalFound := len(operation.GetPersonMatchCandidates())
 	if totalFound > c.Limit {
 		operation.PersonMatchCandidates = operation.GetPersonMatchCandidates()[:c.Limit]
@@ -73,7 +74,6 @@ func (c *WhoCmd) Run(r *Runtime) error {
 		return err
 	}
 	operation := executed.operation
-	r.logFederationOutcomes(operation.GetOperationFailures(), operation.GetTrawlersSkippedFromOperation())
 	if executed.totalFound == 0 && len(operation.GetOperationFailures()) == 0 {
 		return unknownPersonFailure(executed.query, executed.resolution, trawlerDisplayNamesByIdentity(executed.installed), func(personLink string) []string {
 			return []string{"who", personLink}

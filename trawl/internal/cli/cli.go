@@ -250,7 +250,7 @@ func execute(
 		stateRoot:                           stateRoot,
 	}
 	if !commandServesAgents(args) && firstNonFlag(args) != "skill" {
-		_ = runtime.startLogRun(commandName(args))
+		_ = runtime.startLogRun(firstNonFlag(args))
 	}
 	defer func() {
 		err = runtime.finishLogRun(err)
@@ -277,7 +277,6 @@ func (c *StatusCmd) Run(r *Runtime) error {
 	if err != nil {
 		return err
 	}
-	r.logFederationOutcomes(response.GetOperationFailures(), response.GetTrawlersSkippedFromOperation())
 	if err := r.output.WriteStatus(response); err != nil {
 		return err
 	}
