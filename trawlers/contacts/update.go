@@ -17,6 +17,11 @@ import (
 )
 
 func (a *App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*update.TrawlerArchiveUpdateReport, error) {
+	// The tables come first, so that status can say that a first update failed.
+	st, err := archive.Use(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+	if err != nil {
+		return nil, archiveErr(fmt.Errorf("open Contacts archive: %w", err))
+	}
 	reportContactProgress(req, "Reading Apple Contacts", 0, 0)
 	read := a.readApple
 	if read == nil {
@@ -26,7 +31,7 @@ func (a *App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionR
 	if err != nil {
 		return nil, apple.ActionableReadError(err)
 	}
-	return a.reconcileContacts(ctx, req, "apple", apple.ToSourceContacts(contacts, false))
+	return a.reconcileContacts(ctx, req, st, "apple", apple.ToSourceContacts(contacts, false))
 }
 
 // ReconcilePeopleSnapshot lets the root CLI add another crawler's current
@@ -88,15 +93,15 @@ func (a *App) ReconcilePeopleSnapshot(
 			MessageCountInvolvingPersonInSourceArchive:            personIdentity.GetMessageCountInvolvingPersonInTrawlerArchive(),
 		})
 	}
-	return a.reconcileContacts(ctx, req, source, contacts)
-}
-
-func (a *App) reconcileContacts(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, source string, contacts []model.SourceContact) (*update.TrawlerArchiveUpdateReport, error) {
-	reportContactProgress(req, "Updating People", 0, int64(len(contacts)))
 	st, err := archive.Use(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
 	if err != nil {
 		return nil, archiveErr(fmt.Errorf("open Contacts archive: %w", err))
 	}
+	return a.reconcileContacts(ctx, req, st, source, contacts)
+}
+
+func (a *App) reconcileContacts(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, st *archive.Store, source string, contacts []model.SourceContact) (*update.TrawlerArchiveUpdateReport, error) {
+	reportContactProgress(req, "Updating People", 0, int64(len(contacts)))
 	stats, err := st.UpdateContactSnapshot(ctx, source, contacts, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("update People from %s: %w", strings.TrimSpace(source), err)
