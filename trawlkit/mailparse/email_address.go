@@ -30,17 +30,13 @@ func ParseEmailAddress(headerValue string) EmailAddress {
 }
 
 func ParseEmailAddressList(headerValue string) []EmailAddress {
-	headerValue = strings.TrimSpace(DecodeEmailHeaderText(headerValue))
-	if headerValue == "" {
-		return nil
+	// The list is read before its names are decoded, because a decoded name
+	// such as "Müller, Hans" holds a comma that separates nothing.
+	if addresses, ok := parseWellFormedEmailAddressList(headerValue); ok {
+		return addresses
 	}
-	if parsedAddresses, err := mail.ParseAddressList(headerValue); err == nil {
-		addresses := make([]EmailAddress, 0, len(parsedAddresses))
-		for _, parsedAddress := range parsedAddresses {
-			if address, ok := newEmailAddress(parsedAddress.Name, parsedAddress.Address); ok {
-				addresses = append(addresses, address)
-			}
-		}
+	headerValue = DecodeEmailHeaderText(headerValue)
+	if addresses, ok := parseWellFormedEmailAddressList(headerValue); ok {
 		return addresses
 	}
 	var addresses []EmailAddress
@@ -50,6 +46,24 @@ func ParseEmailAddressList(headerValue string) []EmailAddress {
 		}
 	}
 	return addresses
+}
+
+func parseWellFormedEmailAddressList(headerValue string) ([]EmailAddress, bool) {
+	addressParser := mail.AddressParser{WordDecoder: &emailHeaderWordDecoder}
+	parsedAddresses, err := addressParser.ParseList(headerValue)
+	if err != nil {
+		return nil, false
+	}
+	addresses := make([]EmailAddress, 0, len(parsedAddresses))
+	for _, parsedAddress := range parsedAddresses {
+		// Some senders put an encoded name inside quotes, where it is not
+		// decoded while the list is read.
+		displayName := DecodeEmailHeaderText(parsedAddress.Name)
+		if address, ok := newEmailAddress(displayName, parsedAddress.Address); ok {
+			addresses = append(addresses, address)
+		}
+	}
+	return addresses, true
 }
 
 // FormatEmailAddress writes "Name <address>", or whichever part exists.

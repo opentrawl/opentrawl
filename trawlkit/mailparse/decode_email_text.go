@@ -1,7 +1,7 @@
 package mailparse
 
 import (
-	"bytes"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"mime"
@@ -107,53 +107,38 @@ func decodeWindows1252Text(data []byte) string {
 
 // decodeResidualQuotedPrintableText handles the sender bug class where a
 // part declares 7bit or US-ASCII but carries quoted-printable escapes. It
-// runs after charset conversion, so it keeps the original unless the decoded
-// result is valid UTF-8 with fewer escapes.
+// runs after charset conversion.
 func decodeResidualQuotedPrintableText(text string) string {
-	data := []byte(text)
-	hexEscapes, distinctHexEscapes := quotedPrintableHexEscapeCounts(data)
-	hasSoftLineBreak := bytes.Contains(data, []byte("=\r\n")) || bytes.Contains(data, []byte("=\n"))
-	if !hasSoftLineBreak && distinctHexEscapes < 3 {
+	if !textIsStillQuotedPrintable(text) {
 		return text
 	}
-	decoded, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(data)))
+	decoded, err := io.ReadAll(quotedprintable.NewReader(strings.NewReader(text)))
 	if err != nil || !utf8.Valid(decoded) {
-		return text
-	}
-	if decodedHexEscapes, _ := quotedPrintableHexEscapeCounts(decoded); decodedHexEscapes >= hexEscapes {
 		return text
 	}
 	return string(decoded)
 }
 
-func quotedPrintableHexEscapeCounts(data []byte) (int, int) {
-	var seen [256]bool
-	total, distinct := 0, 0
-	for index := 0; index+2 < len(data); index++ {
-		if data[index] != '=' || !isHexDigit(data[index+1]) || !isHexDigit(data[index+2]) {
+// textIsStillQuotedPrintable tells quoted-printable text from text with links.
+// In quoted-printable text every "=" starts an escape or ends a line, because
+// the sender writes a real "=" as "=3D". A link such as
+// "?order=12345&item=6789" can meet that by chance, so the text must also hold
+// something a link does not: an escaped non-ASCII byte, two broken lines, or
+// one broken line and an escaped space or "=".
+func textIsStillQuotedPrintable(text string) bool {
+	softLineBreaks := 0
+	hasEscapedNonASCIIByte, hasEscapedSpaceOrEqualsSign := false, false
+	for _, afterEqualsSign := range strings.Split(text, "=")[1:] {
+		if strings.HasPrefix(afterEqualsSign, "\n") || strings.HasPrefix(afterEqualsSign, "\r\n") {
+			softLineBreaks++
 			continue
 		}
-		total++
-		value := hexDigitValue(data[index+1])<<4 | hexDigitValue(data[index+2])
-		if !seen[value] {
-			seen[value] = true
-			distinct++
+		escapedByte, err := hex.DecodeString(afterEqualsSign[:min(2, len(afterEqualsSign))])
+		if err != nil || len(escapedByte) != 1 {
+			return false
 		}
+		hasEscapedNonASCIIByte = hasEscapedNonASCIIByte || escapedByte[0] >= utf8.RuneSelf
+		hasEscapedSpaceOrEqualsSign = hasEscapedSpaceOrEqualsSign || escapedByte[0] == ' ' || escapedByte[0] == '='
 	}
-	return total, distinct
-}
-
-func isHexDigit(character byte) bool {
-	return (character >= '0' && character <= '9') || (character >= 'A' && character <= 'F') || (character >= 'a' && character <= 'f')
-}
-
-func hexDigitValue(character byte) byte {
-	switch {
-	case character >= '0' && character <= '9':
-		return character - '0'
-	case character >= 'A' && character <= 'F':
-		return character - 'A' + 10
-	default:
-		return character - 'a' + 10
-	}
+	return hasEscapedNonASCIIByte || softLineBreaks > 1 || softLineBreaks == 1 && hasEscapedSpaceOrEqualsSign
 }

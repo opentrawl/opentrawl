@@ -21,7 +21,7 @@ import (
 // EmailParserRevision names this parser's output. A trawler that keeps raw
 // originals stores it beside each parsed message and parses the original
 // again when it changes. Change it whenever parsed output changes.
-const EmailParserRevision = "2026-11-22.2"
+const EmailParserRevision = "2026-12-25.2"
 
 // EmailMessageIdentifier is one RFC 5322 msg-id without its angle brackets.
 type EmailMessageIdentifier string
