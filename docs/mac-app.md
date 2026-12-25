@@ -9,11 +9,6 @@ the `trawl` CLI. Both surfaces preserve source identities, match semantics,
 record refs and failure meanings; they differ only in presentation and
 interaction.
 
-The Mac process client currently invokes `status`, `update`, `search` and
-`open`. The CLI also invokes trawler-specific commands. The protobuf contract
-defines their closed list and detail responses, but the Mac app does not
-currently invoke those commands.
-
 ## Product promise
 
 Search your local digital life from one calm Mac workspace. Recognise the right
@@ -22,13 +17,15 @@ place.
 
 ## Product model
 
-The constellation is the home and source map. The central diamond searches all
-available sources; a source control scopes the same search to that source.
+A sidebar holds Overview, All items and each source app. Overview is the home.
+Its constellation draws the source apps, this Mac, and the AI and other Macs
+that can read the archive. Below it, a chart counts each app's items by the
+week they are dated.
 
 Search is a stable workspace:
 
 ```text
-constellation -> query -> matching row -> source-owned record at the match
+query -> matching row -> source-owned record at the match
 ```
 
 There is no intermediate evidence page. A row helps someone recognise a
@@ -42,7 +39,7 @@ facts needed to recognise it.
 
 The source owns those meanings. Federation validates, combines and orders the
 matches without rewriting them. The protobuf boundary and Swift client preserve
-the same facts, and the app renders them without switching on a source ID.
+the same facts.
 
 Evidence is exact provenance with a resolvable anchor. It may be message text,
 an email passage, a calendar field, a contact field, OCR, an attachment name or
@@ -50,10 +47,11 @@ another source-native fact. It is not an invented ranking explanation.
 
 ## Opened records
 
-An opened record is one shared typed message, conversation, person or calendar
-event, or one bounded trawler-specific detail. A trawler-specific detail has a
-name, ordered fields and an optional text body. Its field values are limited to
-text, an unsigned count, a time or calendar date, and a Trawl link.
+An opened record is one shared typed message, conversation, person, calendar
+event, calendar or note, or one bounded trawler-specific detail. A
+trawler-specific detail has a name, ordered fields and an optional text body.
+Its field values are limited to text, an unsigned count, a time or calendar
+date, an amount of money, and a Trawl link.
 
 Long conversations and histories open around the matched target and say when
 more exists. The app never hides an unbounded dump behind a click.
@@ -66,8 +64,6 @@ more exists. The app never hides an unbounded dump behind a click.
   results are never presented as the answer to a new draft query.
 - A wide window keeps the result list and opened record together. A narrow
   window drills into the record and returns to the unchanged list.
-- Escape cancels the current edit or returns focus; it does not discard the
-  search.
 - Keyboard and VoiceOver users can reach every source, result, selected state,
   record action and failure meaning.
 
@@ -81,25 +77,22 @@ not archive machinery.
 - Conversations show their people and recent activity.
 - People show names, contact methods and contributing trawlers.
 - Calendar events show their title, time, calendar, place, people and details.
-- Other opened records use the closed trawler-specific detail contract.
+- Notes show their folder, times and text.
+- Other opened records, including photos and email, use the closed
+  trawler-specific detail contract. The app shows a photo's detail beside its
+  picture.
 
-The app renders these shared records and bounded details. It does not consume
-an arbitrary document grammar or switch on a trawler identity to select a
-bespoke record schema.
+The app does not consume an arbitrary document grammar.
 
 ## Constellation
 
-- Source controls have equal visual and interaction weight.
-- Positions are deterministic, balanced and spatially stable. The graph is a
-  connected network around the diamond, not a status dashboard.
-- Each control makes its action and source contents visible without hover.
-- Healthy sources stay quiet. A problem replaces normal supporting text only
-  when the person can act on it.
-- Ambient motion is decorative. Search or update activity uses a distinct and
-  truthful state. Reduce Motion produces a static composition.
+- Choosing a source app shows its items.
+- Source apps keep a fixed order.
+- Healthy sources stay quiet: they show a name and a count. A problem adds a
+  dot, or a button in place of the count when the person can act on it there.
+- This Mac shows when the archive was last updated.
 
-The app does not show green health dots, routine last-update labels, unexplained
-spinners, global warning banners or `Needs update` housekeeping.
+The app does not show green health dots or `Needs update` housekeeping.
 
 ## Honest states
 
