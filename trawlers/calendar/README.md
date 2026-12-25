@@ -46,7 +46,8 @@ Canonical provider record references remain internal typed and storage values.
 recurrence state.
 
 During an update, Calendar contributes participants who have a name and an email
-address, phone number or account of their own to the shared People index.
+address, phone number or account to the shared People index. An address stands
+for one person, under the name used most often.
 
 ## Limits and privacy
 

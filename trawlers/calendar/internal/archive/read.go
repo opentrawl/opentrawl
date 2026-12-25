@@ -293,11 +293,11 @@ func (s *Store) ExportContacts(ctx context.Context) ([]*person.TrawlerPersonIden
 		personDisplayName := strings.Join(strings.Fields(personWithCalendarActivity.Who), " ")
 		if personDisplayName == "" ||
 			whomatch.IsIdentifierLike(personDisplayName, personWithCalendarActivity.Identifiers) ||
-			len(personWithCalendarActivity.filterIdentifiers) == 0 {
+			len(personWithCalendarActivity.Identifiers) == 0 {
 			continue
 		}
 		personIdentifierWithinTrawlerArchive := calendarPersonIdentifierWithinTrawlerArchive(
-			personWithCalendarActivity.filterIdentifiers[0],
+			personWithCalendarActivity.Identifiers[0],
 		)
 		if personIdentifierWithinTrawlerArchive == "" {
 			continue

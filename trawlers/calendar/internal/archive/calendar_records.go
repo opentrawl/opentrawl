@@ -69,10 +69,6 @@ type WhoCandidate struct {
 	personEmailAddresses             []string
 	personPhoneNumbers               []string
 	calendarPersonAccountIdentifiers []string
-	// filterIdentifiers are the identifiers that belong to exactly this
-	// entity. A shared mailbox stays in Identifiers for display and query
-	// matching, but it does not say which of the entities it fronts this is.
-	filterIdentifiers []string
 }
 
 type Location struct {
