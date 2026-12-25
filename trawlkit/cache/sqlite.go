@@ -15,7 +15,6 @@ type SQLiteSnapshotOptions struct {
 	SourcePath     string
 	DestinationDir string
 	Name           string
-	MaxFileBytes   int64
 	// PreserveWAL keeps copied WAL frames beside the snapshot. It is only for
 	// callers whose data contract reads WAL frames as source data, such as the
 	// Notes version extractor. Other callers use the default checkpointed
@@ -24,10 +23,7 @@ type SQLiteSnapshotOptions struct {
 }
 
 type SQLiteSnapshot struct {
-	SourcePath string   `json:"source_path"`
-	Path       string   `json:"path"`
-	Files      []string `json:"files"`
-	SizeBytes  int64    `json:"size_bytes"`
+	Path string
 }
 
 // SnapshotSQLite writes one SQLite snapshot and returns a consistent
@@ -36,10 +32,6 @@ type SQLiteSnapshot struct {
 // The caller owns DestinationDir and decides whether snapshots are temporary
 // or retained.
 func SnapshotSQLite(ctx context.Context, opts SQLiteSnapshotOptions) (SQLiteSnapshot, error) {
-	return snapshotSQLite(ctx, opts, nil)
-}
-
-func snapshotSQLite(ctx context.Context, opts SQLiteSnapshotOptions, afterCopy func(attempt int, path string)) (SQLiteSnapshot, error) {
 	source := strings.TrimSpace(opts.SourcePath)
 	if source == "" {
 		return SQLiteSnapshot{}, errors.New("sqlite source path is required")
@@ -54,9 +46,6 @@ func snapshotSQLite(ctx context.Context, opts SQLiteSnapshotOptions, afterCopy f
 	}
 	if !info.Mode().IsRegular() {
 		return SQLiteSnapshot{}, fmt.Errorf("sqlite source is not a regular file: %s", source)
-	}
-	if opts.MaxFileBytes > 0 && info.Size() > opts.MaxFileBytes {
-		return SQLiteSnapshot{}, fmt.Errorf("sqlite source file %s is %d bytes, exceeds limit %d", source, info.Size(), opts.MaxFileBytes)
 	}
 	name := strings.TrimSpace(opts.Name)
 	if name == "" {
@@ -80,7 +69,7 @@ func snapshotSQLite(ctx context.Context, opts SQLiteSnapshotOptions, afterCopy f
 		if err := ctx.Err(); err != nil {
 			return SQLiteSnapshot{}, err
 		}
-		snapshot, err := snapshotSQLiteAttempt(ctx, opts, attempt, afterCopy)
+		snapshot, err := snapshotSQLiteAttempt(ctx, opts, attempt)
 		if err == nil {
 			return snapshot, nil
 		}
@@ -93,7 +82,7 @@ const sqliteSnapshotAttempts = 3
 
 var errSQLiteSourceChanged = errors.New("sqlite source changed during copy")
 
-var sqliteCopyChunkBytes int64 = 1024 * 1024
+const sqliteCopyChunkBytes = 1024 * 1024
 
 type sqliteFamilyFingerprint map[string]sqliteFileFingerprint
 
@@ -102,108 +91,68 @@ type sqliteFileFingerprint struct {
 	modTime time.Time
 }
 
-func snapshotSQLiteAttempt(ctx context.Context, opts SQLiteSnapshotOptions, attempt int, afterCopy func(attempt int, path string)) (SQLiteSnapshot, error) {
-	source := opts.SourcePath
-	destination := opts.DestinationDir
-	name := opts.Name
-	target := filepath.Join(destination, name)
-	maxBytes := opts.MaxFileBytes
-
-	workDir, err := os.MkdirTemp(destination, "."+name+".work-")
+func snapshotSQLiteAttempt(ctx context.Context, opts SQLiteSnapshotOptions, attempt int) (SQLiteSnapshot, error) {
+	workDir, err := os.MkdirTemp(opts.DestinationDir, "."+opts.Name+".work-")
 	if err != nil {
 		return SQLiteSnapshot{}, fmt.Errorf("create sqlite snapshot work dir: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(workDir) }()
 
-	workPath := filepath.Join(workDir, name)
-	before, err := fingerprintSQLiteFamily(source)
+	workPath := filepath.Join(workDir, opts.Name)
+	before, err := fingerprintSQLiteFamily(opts.SourcePath)
 	if err != nil {
 		return SQLiteSnapshot{}, err
 	}
-	suffixes, _, err := copySQLiteFamily(ctx, source, workPath, maxBytes)
+	copiedSuffixes, err := copySQLiteFamily(ctx, opts.SourcePath, workPath)
 	if err != nil {
 		return SQLiteSnapshot{}, err
 	}
-	after, err := fingerprintSQLiteFamily(source)
+	after, err := fingerprintSQLiteFamily(opts.SourcePath)
 	if err != nil {
 		return SQLiteSnapshot{}, err
 	}
-	sourceChanged := !before.Equal(after)
-	if afterCopy != nil {
-		afterCopy(attempt, workPath)
-	}
-	if sourceChanged && attempt < sqliteSnapshotAttempts {
+	if !before.Equal(after) && attempt < sqliteSnapshotAttempts {
 		return SQLiteSnapshot{}, errSQLiteSourceChanged
 	}
+
+	snapshotSuffixes := copiedSuffixes
 	if opts.PreserveWAL {
-		if err := prepareOwnedSQLiteFamily(ctx, workPath); err != nil {
-			return SQLiteSnapshot{}, err
-		}
-		return commitSQLiteFamily(ctx, source, workPath, target, suffixes, maxBytes)
+		err = checkCopiedSQLiteFamily(ctx, workPath)
+	} else {
+		err = mergeCopiedSQLiteFamilyIntoOneFile(ctx, workPath)
+		snapshotSuffixes = []string{""}
+	}
+	if err != nil {
+		return SQLiteSnapshot{}, err
 	}
 
-	tmp, err := os.CreateTemp(destination, "."+name+".tmp-")
-	if err != nil {
-		return SQLiteSnapshot{}, fmt.Errorf("create sqlite snapshot: %w", err)
+	target := filepath.Join(opts.DestinationDir, opts.Name)
+	if err := removeSQLiteSnapshotFiles(target); err != nil {
+		return SQLiteSnapshot{}, err
 	}
-	tmpPath := tmp.Name()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = removeSQLiteSnapshotFiles(tmpPath)
-		return SQLiteSnapshot{}, fmt.Errorf("chmod sqlite snapshot: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = removeSQLiteSnapshotFiles(tmpPath)
-		return SQLiteSnapshot{}, fmt.Errorf("close sqlite snapshot: %w", err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = removeSQLiteSnapshotFiles(tmpPath)
+	for _, suffix := range snapshotSuffixes {
+		if err := os.Rename(workPath+suffix, target+suffix); err != nil {
+			return SQLiteSnapshot{}, fmt.Errorf("commit sqlite snapshot: %w", err)
 		}
-	}()
-
-	if err := prepareOwnedSQLiteSnapshot(ctx, workPath, tmpPath); err != nil {
-		return SQLiteSnapshot{}, err
 	}
-	info, err := os.Stat(tmpPath)
-	if err != nil {
-		return SQLiteSnapshot{}, fmt.Errorf("stat sqlite snapshot: %w", err)
-	}
-	if maxBytes > 0 && info.Size() > maxBytes {
-		return SQLiteSnapshot{}, fmt.Errorf("sqlite snapshot file %s is %d bytes, exceeds limit %d", source, info.Size(), maxBytes)
-	}
-	if err := syncFile(tmpPath); err != nil {
-		return SQLiteSnapshot{}, err
-	}
-	if err := removeSQLiteSidecars(target); err != nil {
-		return SQLiteSnapshot{}, err
-	}
-	if err := os.Rename(tmpPath, target); err != nil {
-		return SQLiteSnapshot{}, fmt.Errorf("commit sqlite snapshot: %w", err)
-	}
-	committed = true
-	return SQLiteSnapshot{SourcePath: source, Path: target, Files: []string{target}, SizeBytes: info.Size()}, nil
+	return SQLiteSnapshot{Path: target}, nil
 }
 
-func copySQLiteFamily(ctx context.Context, source, target string, maxBytes int64) ([]string, int64, error) {
-	var total int64
-	var suffixes []string
+// copySQLiteFamily copies the database and the files SQLite keeps beside it.
+// It returns the suffixes of the files that exist.
+func copySQLiteFamily(ctx context.Context, source, target string) ([]string, error) {
+	var copiedSuffixes []string
 	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if err := ctx.Err(); err != nil {
-			return nil, 0, err
+		err := copySQLiteFile(ctx, source+suffix, target+suffix)
+		if suffix != "" && errors.Is(err, os.ErrNotExist) {
+			continue
 		}
-		required := suffix == ""
-		size, copied, err := copySQLiteFile(ctx, source+suffix, target+suffix, maxBytes, required)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
-		if copied {
-			suffixes = append(suffixes, suffix)
-			total += size
-		}
+		copiedSuffixes = append(copiedSuffixes, suffix)
 	}
-	return suffixes, total, nil
+	return copiedSuffixes, nil
 }
 
 func fingerprintSQLiteFamily(source string) (sqliteFamilyFingerprint, error) {
@@ -244,90 +193,32 @@ func (f sqliteFamilyFingerprint) Equal(other sqliteFamilyFingerprint) bool {
 	return true
 }
 
-func copySQLiteFile(ctx context.Context, source, target string, maxBytes int64, required bool) (int64, bool, error) {
+func copySQLiteFile(ctx context.Context, source, target string) error {
 	in, err := os.Open(source) // #nosec G304 -- caller explicitly selects the local SQLite source.
 	if err != nil {
-		if !required && errors.Is(err, os.ErrNotExist) {
-			return 0, false, nil
-		}
-		return 0, false, fmt.Errorf("open sqlite snapshot source: %w", err)
+		return fmt.Errorf("open sqlite snapshot source: %w", err)
 	}
 	defer func() { _ = in.Close() }()
-	info, err := in.Stat()
+	out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- caller owns the snapshot directory.
 	if err != nil {
-		return 0, false, fmt.Errorf("stat sqlite snapshot source: %w", err)
+		return fmt.Errorf("create sqlite snapshot: %w", err)
 	}
-	if !info.Mode().IsRegular() {
-		return 0, false, fmt.Errorf("sqlite snapshot source is not a regular file: %s", source)
+	if err := copySQLiteBytes(ctx, out, in); err != nil {
+		_ = out.Close()
+		return fmt.Errorf("copy sqlite snapshot source: %w", err)
 	}
-	if maxBytes > 0 && info.Size() > maxBytes {
-		return 0, false, fmt.Errorf("sqlite snapshot file %s is %d bytes, exceeds limit %d", source, info.Size(), maxBytes)
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".tmp-")
-	if err != nil {
-		return 0, false, fmt.Errorf("create sqlite snapshot: %w", err)
-	}
-	tmpPath := tmp.Name()
-	committed := false
-	defer func() {
-		if !committed {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return 0, false, err
-	}
-	copied, err := copySQLiteBytes(ctx, tmp, in, source, maxBytes)
-	if err != nil {
-		_ = tmp.Close()
-		return 0, false, err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return 0, false, err
-	}
-	if err := tmp.Close(); err != nil {
-		return 0, false, err
-	}
-	if err := os.Rename(tmpPath, target); err != nil {
-		return 0, false, fmt.Errorf("commit sqlite snapshot: %w", err)
-	}
-	committed = true
-	return copied, true, nil
+	return out.Close()
 }
 
-func copySQLiteBytes(ctx context.Context, dst io.Writer, src io.Reader, source string, maxBytes int64) (int64, error) {
-	chunkBytes := sqliteCopyChunkBytes
-	if chunkBytes <= 0 {
-		chunkBytes = 1024 * 1024
-	}
-	var copied int64
+func copySQLiteBytes(ctx context.Context, dst io.Writer, src io.Reader) error {
 	for {
 		if err := ctx.Err(); err != nil {
-			return copied, err
+			return err
 		}
-		limit := chunkBytes
-		if maxBytes > 0 {
-			remaining := maxBytes + 1 - copied
-			if remaining <= 0 {
-				return copied, fmt.Errorf("sqlite snapshot file %s exceeds limit %d", source, maxBytes)
-			}
-			if remaining < limit {
-				limit = remaining
-			}
+		if _, err := io.CopyN(dst, src, sqliteCopyChunkBytes); errors.Is(err, io.EOF) {
+			return nil
+		} else if err != nil {
+			return err
 		}
-		n, err := io.CopyN(dst, src, limit)
-		copied += n
-		if maxBytes > 0 && copied > maxBytes {
-			return copied, fmt.Errorf("sqlite snapshot file %s exceeds limit %d", source, maxBytes)
-		}
-		if err == nil {
-			continue
-		}
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return copied, nil
-		}
-		return copied, err
 	}
 }

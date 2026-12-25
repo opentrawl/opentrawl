@@ -17,7 +17,6 @@ func TestSnapshotSQLiteValidation(t *testing.T) {
 		{},
 		{SourcePath: source},
 		{SourcePath: source, DestinationDir: filepath.Join(dir, "out"), Name: "../escape.db"},
-		{SourcePath: source, DestinationDir: filepath.Join(dir, "out"), MaxFileBytes: 1},
 	} {
 		if _, err := SnapshotSQLite(context.Background(), opts); err == nil {
 			t.Fatalf("expected validation error for %+v", opts)

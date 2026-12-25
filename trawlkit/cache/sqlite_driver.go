@@ -14,132 +14,44 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-func prepareOwnedSQLiteSnapshot(ctx context.Context, source, target string) error {
-	sourceDB, err := sql.Open("sqlite3", sqliteSnapshotDSN(source,
-		sqliteParam{"mode", "rw"},
-		sqliteParam{"_busy_timeout", "5000"},
-	))
-	if err != nil {
-		return fmt.Errorf("open sqlite snapshot source copy: %w", err)
-	}
-	defer func() { _ = sourceDB.Close() }()
-	sourceDB.SetMaxOpenConns(1)
-	sourceDB.SetMaxIdleConns(1)
-	if err := checkpointSQLite(ctx, sourceDB); err != nil {
-		return err
-	}
-	if err := checkSQLiteIntegrity(ctx, sourceDB); err != nil {
-		return err
-	}
-
-	targetDB, err := sql.Open("sqlite3", sqliteSnapshotDSN(target,
-		sqliteParam{"mode", "rw"},
-		sqliteParam{"_busy_timeout", "5000"},
-	))
-	if err != nil {
-		return fmt.Errorf("open sqlite snapshot target: %w", err)
-	}
-	defer func() { _ = targetDB.Close() }()
-	targetDB.SetMaxOpenConns(1)
-	targetDB.SetMaxIdleConns(1)
-	if err := backupSQLiteDatabase(ctx, targetDB, sourceDB); err != nil {
-		return fmt.Errorf("backup sqlite snapshot: %w", err)
-	}
-	if err := useRollbackJournal(ctx, targetDB); err != nil {
-		return err
-	}
-	if err := checkSQLiteIntegrity(ctx, targetDB); err != nil {
-		return err
-	}
-	return nil
+// mergeCopiedSQLiteFamilyIntoOneFile leaves path as one file that no reader
+// needs a write-ahead log for.
+func mergeCopiedSQLiteFamilyIntoOneFile(ctx context.Context, path string) error {
+	return withCopiedSQLiteDatabase(path, []sqliteParam{{"mode", "rw"}}, func(db *sql.DB) error {
+		if err := checkpointSQLite(ctx, db); err != nil {
+			return err
+		}
+		if err := useRollbackJournal(ctx, db); err != nil {
+			return err
+		}
+		return checkSQLiteIntegrity(ctx, db)
+	})
 }
 
-func prepareOwnedSQLiteFamily(ctx context.Context, source string) error {
-	sourceDB, err := sql.Open("sqlite3", sqliteSnapshotDSN(source,
-		sqliteParam{"mode", "ro"},
-		sqliteParam{"_query_only", "1"},
-		sqliteParam{"_busy_timeout", "5000"},
-	))
-	if err != nil {
-		return fmt.Errorf("open sqlite snapshot source copy: %w", err)
-	}
-	defer func() { _ = sourceDB.Close() }()
-	sourceDB.SetMaxOpenConns(1)
-	sourceDB.SetMaxIdleConns(1)
-	if err := checkSQLiteIntegrity(ctx, sourceDB); err != nil {
-		return err
-	}
-
-	probe, err := os.CreateTemp(filepath.Dir(source), "."+filepath.Base(source)+".backup-")
-	if err != nil {
-		return fmt.Errorf("create sqlite snapshot probe: %w", err)
-	}
-	probePath := probe.Name()
-	if err := probe.Chmod(0o600); err != nil {
-		_ = probe.Close()
-		_ = removeSQLiteSnapshotFiles(probePath)
-		return fmt.Errorf("chmod sqlite snapshot probe: %w", err)
-	}
-	if err := probe.Close(); err != nil {
-		_ = removeSQLiteSnapshotFiles(probePath)
-		return fmt.Errorf("close sqlite snapshot probe: %w", err)
-	}
-	defer func() { _ = removeSQLiteSnapshotFiles(probePath) }()
-
-	targetDB, err := sql.Open("sqlite3", sqliteSnapshotDSN(probePath,
-		sqliteParam{"mode", "rw"},
-		sqliteParam{"_busy_timeout", "5000"},
-	))
-	if err != nil {
-		return fmt.Errorf("open sqlite snapshot probe: %w", err)
-	}
-	defer func() { _ = targetDB.Close() }()
-	targetDB.SetMaxOpenConns(1)
-	targetDB.SetMaxIdleConns(1)
-	if err := backupSQLiteDatabase(ctx, targetDB, sourceDB); err != nil {
-		return fmt.Errorf("backup sqlite snapshot probe: %w", err)
-	}
-	if err := useRollbackJournal(ctx, targetDB); err != nil {
-		return err
-	}
-	if err := checkSQLiteIntegrity(ctx, targetDB); err != nil {
-		return err
-	}
-	return nil
+// checkCopiedSQLiteFamily opens the copy read-only, because a writer that
+// closes the database would merge its write-ahead log.
+func checkCopiedSQLiteFamily(ctx context.Context, path string) error {
+	return withCopiedSQLiteDatabase(path, []sqliteParam{{"mode", "ro"}, {"_query_only", "1"}}, func(db *sql.DB) error {
+		return checkSQLiteIntegrity(ctx, db)
+	})
 }
 
-func commitSQLiteFamily(ctx context.Context, source, workPath, target string, suffixes []string, maxBytes int64) (SQLiteSnapshot, error) {
-	if err := removeSQLiteSnapshotFiles(target); err != nil {
-		return SQLiteSnapshot{}, err
+func withCopiedSQLiteDatabase(path string, params []sqliteParam, use func(*sql.DB) error) error {
+	db, err := sql.Open("sqlite3", sqliteSnapshotDSN(path, append(params, sqliteParam{"_busy_timeout", "5000"})...))
+	if err != nil {
+		return fmt.Errorf("open sqlite snapshot copy: %w", err)
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = removeSQLiteSnapshotFiles(target)
-		}
-	}()
-	result := SQLiteSnapshot{SourcePath: source, Path: target}
-	for _, suffix := range suffixes {
-		size, copied, err := copySQLiteFile(ctx, workPath+suffix, target+suffix, maxBytes, true)
-		if err != nil {
-			return SQLiteSnapshot{}, err
-		}
-		if copied {
-			result.Files = append(result.Files, target+suffix)
-			result.SizeBytes += size
-		}
-	}
-	committed = true
-	return result, nil
+	db.SetMaxOpenConns(1)
+	return errors.Join(use(db), db.Close())
 }
 
 func checkpointSQLite(ctx context.Context, db *sql.DB) error {
 	var busy, logFrames, checkpointed int
 	if err := db.QueryRowContext(ctx, "pragma wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &checkpointed); err != nil {
-		return fmt.Errorf("checkpoint sqlite snapshot source copy: %w", err)
+		return fmt.Errorf("checkpoint sqlite snapshot copy: %w", err)
 	}
 	if busy != 0 {
-		return fmt.Errorf("checkpoint sqlite snapshot source copy: busy")
+		return fmt.Errorf("checkpoint sqlite snapshot copy: busy")
 	}
 	return nil
 }
@@ -201,27 +113,8 @@ func sqliteSnapshotDSN(path string, params ...sqliteParam) string {
 	return u.String()
 }
 
-func syncFile(path string) error {
-	file, err := os.Open(path) // #nosec G304 -- caller owns the just-created snapshot path.
-	if err != nil {
-		return fmt.Errorf("open sqlite snapshot for sync: %w", err)
-	}
-	defer func() { _ = file.Close() }()
-	if err := file.Sync(); err != nil {
-		return fmt.Errorf("sync sqlite snapshot: %w", err)
-	}
-	return nil
-}
-
 func removeSQLiteSnapshotFiles(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return removeSQLiteSidecars(path)
-}
-
-func removeSQLiteSidecars(path string) error {
-	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 		if err := os.Remove(path + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
