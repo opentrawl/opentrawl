@@ -73,11 +73,13 @@ func (s *Store) ExportArchiveIndexChanges(
 
 	upserts := make([]*indexcontract.IndexedArchiveRecordUpsert, 0, telegramIndexBatchSize)
 	shortRefOnly := chatShortRefs
+	var withoutText []*trawlkit.CanonicalArchiveRecordReference
 	firstBatch := true
 	flush := func(isFinal bool) error {
 		batch := &indexcontract.ArchiveIndexChangeBatch{
 			Upserts:                     upserts,
 			ShortReferenceOnlyEntries:   shortRefOnly,
+			DeletedRecordReferences:     withoutText,
 			CompleteSnapshotReplacement: !incremental && firstBatch,
 		}
 		firstBatch = false
@@ -93,6 +95,7 @@ func (s *Store) ExportArchiveIndexChanges(
 			upserts = make([]*indexcontract.IndexedArchiveRecordUpsert, 0, telegramIndexBatchSize)
 		}
 		shortRefOnly = nil
+		withoutText = nil
 		return nil
 	}
 
@@ -109,6 +112,11 @@ func (s *Store) ExportArchiveIndexChanges(
 				StableRecordReference:   canonical,
 				ResolvedRecordReference: canonical,
 			})
+			// An edit can take away the text that the index got before. The
+			// message keeps its link, because it is in shortRefOnly as well.
+			if incremental {
+				withoutText = append(withoutText, canonical)
+			}
 			continue
 		}
 		role := indexcontract.ObservedArchiveRecordRole_OBSERVED_ARCHIVE_RECORD_ROLE_RECEIVED
