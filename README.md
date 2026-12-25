@@ -95,3 +95,7 @@ Read [AGENTS.md](AGENTS.md) before editing this repository. This repo is public:
 ## Licence
 
 MIT; see [LICENSE](LICENSE). Forked source directories retain their upstream licences and copyright notices.
+
+---
+
+[For AI agents](https://jjpcodes.com/agents/opentrawl/)
