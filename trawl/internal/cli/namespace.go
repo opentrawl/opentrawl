@@ -267,7 +267,7 @@ func commandFailureFromTrawlerError(trawler InstalledTrawler, err error) render.
 	if failure, worded := render.AsCommandFailure(err); worded {
 		return failure
 	}
-	description := ckoutput.ErrorDescriptionFor(err)
+	description := trawlkit.TrawlerOperationErrorDescription(err)
 	switch description.Code {
 	case "usage":
 		return render.CommandFailureFromTrawler(render.CommandFailureKindCommandIsWrong, description.Message)
