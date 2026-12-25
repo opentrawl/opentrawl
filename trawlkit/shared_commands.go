@@ -189,8 +189,8 @@ func unsupportedSharedTrawlerCommandInterface(trawler Trawler, operation federat
 		}
 	case federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN:
 		_, implementsCanonicalOpener := trawler.(CanonicalRecordOpener)
-		_, implementsLegacyOpener := trawler.(RecordOpener)
-		if !implementsCanonicalOpener && !implementsLegacyOpener {
+		_, implementsRecordOpener := trawler.(RecordOpener)
+		if !implementsCanonicalOpener && !implementsRecordOpener {
 			return "CanonicalRecordOpener"
 		}
 	case federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_WHO:

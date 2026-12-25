@@ -20,10 +20,9 @@ const (
 	coreShortReferenceStoreReadOnlyWithoutWritingFilesIfPresent
 )
 
-// openCoreShortReferenceStore opens the host-owned unified index database
-// (<stateRoot>/index.db) and ensures any pre-existing short references for the
-// selected trawler (from Wave B's shortrefs/<id>.db or legacy archive DBs) are
-// migrated verbatim on first read-write open.
+// openCoreShortReferenceStore opens <stateRoot>/index.db. The first time it is
+// opened for writing, links that an older trawl kept in shortrefs/<id>.db or in
+// the trawler's own archive are copied into it, so that they still open.
 func openCoreShortReferenceStore(
 	ctx context.Context,
 	paths resolvedTrawlerArchivePaths,

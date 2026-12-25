@@ -59,9 +59,9 @@ func OpenUnifiedIndexReadOnly(ctx context.Context, stateRoot string, writesNoFil
 	return st, err
 }
 
-// EnsureTrawlerShortReferencesMigratedVerbatim copies any existing short
-// references (including tombstones) from Wave B's <stateRoot>/shortrefs/<trawler>.db
-// or legacy <legacyArchivePath> verbatim into index.db on first access.
+// EnsureTrawlerShortReferencesMigratedVerbatim copies once, into index.db, the
+// short references (tombstones included) that an older trawl kept in
+// <stateRoot>/shortrefs/<trawler>.db or in the trawler's own archive.
 func EnsureTrawlerShortReferencesMigratedVerbatim(
 	ctx context.Context,
 	db *sql.DB,

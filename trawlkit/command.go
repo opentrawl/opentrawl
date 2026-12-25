@@ -19,7 +19,9 @@ type TrawlerCommand struct {
 	RegisterTrawlerCommandFlags           func(fs *flag.FlagSet)
 	TrawlerCommandChangesArchive          bool
 	TrawlerCommandDiscoveryPlacement      TrawlerCommandDiscoveryPlacement
-	// Store declares archive access. TrawlerCommandArchiveAccessDefault keeps the runner default.
+	// Only a trawler's own commands may set another access than the default,
+	// which opens the archive for writing when the command changes it and
+	// read-only when it does not.
 	TrawlerCommandArchiveAccess              TrawlerCommandArchiveAccess
 	TrawlerCommandArchiveAccessWithoutWrites func(positionalArguments []string) (TrawlerCommandArchiveAccess, bool)
 	TrawlerCommandMaximumExecutionTime       time.Duration

@@ -16,12 +16,9 @@ messages and opening a record. [`proto/trawl`](proto/trawl) defines the typed
 records and command results used by `trawl`, TrawlKit and the Mac app. Go
 owns execution. Protobuf owns the shared record and transport contracts.
 
-The shared record language has four record types used across trawlers:
-
-- `MessageRecord`;
-- `ConversationRecord`;
-- `PersonRecord`; and
-- `CalendarEventRecord`.
+The shared record language has record types for messages, conversations,
+people, calendars and their events, notes, photos and email.
+[`docs/contract.md`](../docs/contract.md) lists them.
 
 Each trawler owns protobuf records for complete meaning that applies only to
 that provider. Those records stay inside the trawler. Shared concepts cross the

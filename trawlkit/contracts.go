@@ -57,6 +57,9 @@ type TrawlerMessageLister interface {
 	) (*message.MessageListResponse, error)
 }
 
+// RecordOpener receives what the person typed instead of a canonical record
+// reference. Photos needs it, because `trawl open` also accepts an Apple photo
+// UUID. An external plugin implements CanonicalRecordOpener.
 type RecordOpener interface {
 	OpenRecord(
 		ctx context.Context,

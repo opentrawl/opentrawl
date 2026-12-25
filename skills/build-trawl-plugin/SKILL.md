@@ -12,7 +12,7 @@ Build a standalone out-of-process plugin in its own repository or directory so t
 Read these files in `github.com/opentrawl/opentrawl` before writing code so your plugin matches the exact current interfaces:
 
 - [`trawlkit/contracts.go`](../../trawlkit/contracts.go): Go interfaces (`Trawler`, `Updater`, `Searcher`, `CanonicalRecordOpener`, `ArchiveIndexChangeExporter`, and optional messaging/people interfaces).
-- [`trawlkit/request.go`](../../trawlkit/request.go): `TrawlerCommandExecutionRequest` fields injected by the host (`TrawlerArchivePaths`, `PluginHTTPClient`, `BrokeredSecrets`, `RecordSecretMutation`, `RequestOpenBrowserURL`).
+- [`trawlkit/request.go`](../../trawlkit/request.go): `TrawlerCommandExecutionRequest` fields injected by the host (`TrawlerArchivePaths`, `PluginHTTPClient`, `BrokeredSecrets`, `RecordSecretMutation`, `RequestOpenBrowserURL`). In a command that changes the archive, write to `TrawlerCommandLog` why something was skipped or refused: `trawl -v` shows it, and it is kept in `~/.opentrawl/<name>/logs/current.log`.
 - [`trawlkit/external_plugin_contract.go`](../../trawlkit/external_plugin_contract.go): `PluginCapabilityDeclarator` and how OpenTrawl builds your plugin's manifest.
 - [`trawlkit/proto/trawl/plugin/plugin.proto`](../../trawlkit/proto/trawl/plugin/plugin.proto): length-delimited binary protobuf wire protocol over stdin and stdout (use this directly if writing a plugin in a language other than Go).
 - [`trawlkit/pluginruntime/plugin_executable_server.go`](../../trawlkit/pluginruntime/plugin_executable_server.go): `pluginruntime.ServePluginExecutable` entrypoint and invocation dispatch.

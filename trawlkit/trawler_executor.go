@@ -181,7 +181,6 @@ func (operation *executeTrawlerOpenRecordOperation) execute(ctx context.Context,
 			return err
 		}
 	} else if opener, ok := trawler.(RecordOpener); ok {
-		// Temporary fallback for trawlers not yet migrated to CanonicalRecordOpener.
 		req.RequestedRecordAnchor = operation.recordAnchor
 		record, err = opener.OpenRecord(ctx, req, operation.localShortReference)
 		if err != nil {
