@@ -26,7 +26,6 @@ import (
 	update "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
 	"github.com/opentrawl/opentrawl/trawlkit/secrets"
-	"github.com/opentrawl/opentrawl/trawlkit/store"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -754,13 +753,6 @@ func (p *ExternalPluginTrawler) invokeReadOnlyOperation(
 	paths, _, err := p.archivePaths(opts.StateRoot)
 	if err != nil {
 		return pluginInvocationOutcome{}, err
-	}
-	if _, statErr := os.Stat(paths.TrawlerArchivePath); statErr == nil {
-		sharedLock, lockErr := store.AcquireSharedTrawlerArchiveFileSetLock(paths.TrawlerArchivePath)
-		if lockErr != nil {
-			return pluginInvocationOutcome{}, lockErr
-		}
-		defer func() { _ = sharedLock.Close() }()
 	}
 
 	req.ArchiveDirectoryPath = paths.TrawlerArchiveDirectoryPath

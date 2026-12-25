@@ -194,8 +194,8 @@ func OpenExternalPluginArchiveStore(ctx context.Context, archivePath string, acc
 		return nil, fmt.Errorf("unknown archive store access requirement %d", access)
 	}
 	if mode == storeOptional || mode == storeRead {
-		// Inside a read-only sandbox the host already holds the shared archive
-		// file-set lock; open read-only without creating lock/WAL sidecars.
+		// The sandbox of a read-only operation denies writes, so SQLite must
+		// not create the files it keeps beside a database.
 		opened, err := store.OpenReadOnlyWithoutWritingFiles(ctx, archivePath)
 		if errors.Is(err, os.ErrNotExist) {
 			if mode == storeOptional {

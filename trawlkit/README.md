@@ -42,7 +42,7 @@ TrawlKit organizes provider-neutral mechanics by concern so every trawler, CLI c
 
 - **`archivetime`** — RFC3339 / fixed-nanosecond UTC formatting and parsing, and `InclusiveTimeRange` inclusive date/time bounds (in-memory, Unix SQL, and chronological RFC3339 SQL).
 - **`flags`** — Shared CLI flag and user-entered date/time parsing (`--after`, `--before`, `--limit`).
-- **`store`** — SQLite archive storage hygiene, WAL management, archive locks, FTS5 tokenizing/quoting/East-Asian character-pair helpers, FTS5 marked snippets, and symmetric surrounding chat context windows (`ReadSurroundingMessageContextWindow`, `SQLKeysetBeforeAfterClause`).
+- **`store`** — SQLite archive storage hygiene, WAL management, FTS5 tokenizing/quoting/East-Asian character-pair helpers, FTS5 marked snippets, and symmetric surrounding chat context windows (`ReadSurroundingMessageContextWindow`, `SQLKeysetBeforeAfterClause`).
 - **`cache`** — Safe read-only copies and snapshots of live application databases.
 - **`state`** & **`config`** — Durable sync cursor/state storage and state-root configuration paths.
 - **`shortref`** — Globally routable links and compact per-trawler short references.

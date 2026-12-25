@@ -25,10 +25,8 @@ type Options struct {
 }
 
 type Store struct {
-	db                                                         *sql.DB
-	path                                                       string
-	sharedTrawlerArchiveFileSetReadLock                        *TrawlerArchiveFileSetLock
-	exclusiveTrawlerArchiveFileSetLockRetainedDuringRecreation *TrawlerArchiveFileSetLock
+	db   *sql.DB
+	path string
 }
 
 func Open(ctx context.Context, opts Options) (*Store, error) {
@@ -122,19 +120,6 @@ func openReadOnly(ctx context.Context, path string, opensWithoutWritingFiles boo
 	return &Store{db: db, path: path}, nil
 }
 
-func OpenReadOnlyWithSharedTrawlerArchiveFileSetLock(ctx context.Context, path string) (*Store, error) {
-	sharedTrawlerArchiveFileSetReadLock, err := acquireSharedTrawlerArchiveFileSetLock(path)
-	if err != nil {
-		return nil, err
-	}
-	openedStore, err := OpenReadOnly(ctx, path)
-	if err != nil {
-		return nil, errors.Join(err, sharedTrawlerArchiveFileSetReadLock.Close())
-	}
-	openedStore.sharedTrawlerArchiveFileSetReadLock = sharedTrawlerArchiveFileSetReadLock
-	return openedStore, nil
-}
-
 // OpenForeignReadOnly opens a static SQLite database file this trawler does
 // not own. The file must be quiescent; snapshot live app stores before calling.
 func OpenForeignReadOnly(ctx context.Context, path string) (*Store, error) {
@@ -165,72 +150,10 @@ func OpenForeignReadOnly(ctx context.Context, path string) (*Store, error) {
 }
 
 func (s *Store) Close() error {
-	if s == nil {
+	if s == nil || s.db == nil {
 		return nil
 	}
-	var closeDatabaseError error
-	if s.db != nil {
-		closeDatabaseError = s.db.Close()
-	}
-	var releaseSharedTrawlerArchiveFileSetReadLockError error
-	if s.sharedTrawlerArchiveFileSetReadLock != nil {
-		releaseSharedTrawlerArchiveFileSetReadLockError = s.sharedTrawlerArchiveFileSetReadLock.Close()
-		s.sharedTrawlerArchiveFileSetReadLock = nil
-	}
-	var releaseExclusiveTrawlerArchiveFileSetLockError error
-	if s.exclusiveTrawlerArchiveFileSetLockRetainedDuringRecreation != nil {
-		releaseExclusiveTrawlerArchiveFileSetLockError = s.exclusiveTrawlerArchiveFileSetLockRetainedDuringRecreation.Close()
-		s.exclusiveTrawlerArchiveFileSetLockRetainedDuringRecreation = nil
-	}
-	return errors.Join(
-		closeDatabaseError,
-		releaseSharedTrawlerArchiveFileSetReadLockError,
-		releaseExclusiveTrawlerArchiveFileSetLockError,
-	)
-}
-
-func (s *Store) RecreateEmptyTrawlerArchiveDatabase(ctx context.Context) error {
-	if s == nil || s.db == nil {
-		return errors.New("trawler archive store is not open")
-	}
-	trawlerArchivePath := strings.TrimSpace(s.path)
-	if trawlerArchivePath == "" || trawlerArchivePath == ":memory:" || strings.HasPrefix(trawlerArchivePath, "file:") {
-		return errors.New("trawler archive file path is required")
-	}
-	exclusiveTrawlerArchiveFileSetLock, err := AcquireExclusiveTrawlerArchiveFileSetLock(trawlerArchivePath)
-	if err != nil {
-		return err
-	}
-	if err := s.db.Close(); err != nil {
-		return errors.Join(
-			fmt.Errorf("close trawler archive database before recreation: %w", err),
-			exclusiveTrawlerArchiveFileSetLock.Close(),
-		)
-	}
-	s.db = nil
-	for _, trawlerArchiveDatabasePath := range []string{
-		trawlerArchivePath,
-		trawlerArchivePath + "-wal",
-		trawlerArchivePath + "-shm",
-	} {
-		if err := os.Remove(trawlerArchiveDatabasePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return errors.Join(
-				fmt.Errorf("remove derived trawler archive database file %s: %w", trawlerArchiveDatabasePath, err),
-				exclusiveTrawlerArchiveFileSetLock.Close(),
-			)
-		}
-	}
-	reopenedStore, err := Open(ctx, Options{Path: trawlerArchivePath})
-	if err != nil {
-		return errors.Join(
-			fmt.Errorf("reopen recreated trawler archive database: %w", err),
-			exclusiveTrawlerArchiveFileSetLock.Close(),
-		)
-	}
-	s.db = reopenedStore.db
-	reopenedStore.db = nil
-	s.exclusiveTrawlerArchiveFileSetLockRetainedDuringRecreation = exclusiveTrawlerArchiveFileSetLock
-	return nil
+	return s.db.Close()
 }
 
 func (s *Store) DB() *sql.DB {
