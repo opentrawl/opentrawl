@@ -347,6 +347,31 @@ func sortWhoCandidatesByMessageActivity(candidates []WhoCandidate) {
 	})
 }
 
+// PeopleMeantByName keeps the one person called exactly name, or else everyone
+// it matches other than by a close spelling. Someone called Alex Smith also
+// matches Alex exactly when Telegram stores the first name by itself.
+func PeopleMeantByName(name string, candidates []WhoCandidate) []WhoCandidate {
+	var called, matchedExactly, matchedDirectly []WhoCandidate
+	for _, candidate := range candidates {
+		if whomatch.Normalize(candidate.Who) == whomatch.Normalize(name) {
+			called = append(called, candidate)
+		}
+		if candidate.matchRank == int(whomatch.RankExact) {
+			matchedExactly = append(matchedExactly, candidate)
+		}
+		if !candidate.MatchedOnlyByCloseSpelling() {
+			matchedDirectly = append(matchedDirectly, candidate)
+		}
+	}
+	if len(called) == 1 {
+		return called
+	}
+	if len(matchedExactly) == 1 {
+		return matchedExactly
+	}
+	return matchedDirectly
+}
+
 func (candidate WhoCandidate) MatchedOnlyByCloseSpelling() bool {
 	return candidate.matchRank == int(whomatch.RankCloseSpelling)
 }

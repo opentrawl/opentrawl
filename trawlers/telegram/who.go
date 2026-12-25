@@ -5,6 +5,7 @@ import (
 
 	"github.com/opentrawl/opentrawl/trawlers/telegram/internal/store"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -56,7 +57,7 @@ func whoMatchCandidates(candidates []store.WhoCandidate) []*person.TrawlerPerson
 	return out
 }
 
-// restrictMessagesToPersonNamed fails unless exactly one person has the name,
+// restrictMessagesToPersonNamed fails unless the name means exactly one person,
 // so that a name with no or several owners does not look like someone without
 // messages.
 func restrictMessagesToPersonNamed(ctx context.Context, archiveStore *store.Store, name string, filter *store.MessageFilter) error {
@@ -64,13 +65,29 @@ func restrictMessagesToPersonNamed(ctx context.Context, archiveStore *store.Stor
 	if err != nil {
 		return err
 	}
-	if len(candidates) > 1 {
-		return render.SeveralPeopleMatched(name, nil, nil)
-	}
 	if len(candidates) == 0 || candidates[0].MatchedOnlyByCloseSpelling() {
-		return render.NoPersonMatched(name, nil, nil)
+		return render.NoPersonMatched(name, possiblyMeantPeople(candidates), nil)
 	}
-	filter.ResolvedPersonFilterParticipants = candidates[0].Participants
+	peopleMeant := store.PeopleMeantByName(name, candidates)
+	if len(peopleMeant) > 1 {
+		return render.SeveralPeopleMatched(name, possiblyMeantPeople(peopleMeant), nil)
+	}
+	filter.ResolvedPersonFilterParticipants = peopleMeant[0].Participants
 	filter.PersonFilterWasResolvedToParticipants = true
 	return nil
+}
+
+func possiblyMeantPeople(candidates []store.WhoCandidate) []*federation.FederatedPersonMatchCandidate {
+	people := make([]*federation.FederatedPersonMatchCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		people = append(people, &federation.FederatedPersonMatchCandidate{
+			PersonDisplayName:                         candidate.Who,
+			MessageCountInvolvingPersonAcrossTrawlers: uint64(max(candidate.Messages, 0)),
+			PersonMatchFactsFromTrawlers: []*person.PersonMatchFactsFromTrawler{{
+				RegisteredTrawler:            trawlkit.NewRegisteredTrawlerIdentity(appID),
+				RegisteredTrawlerDisplayName: "Telegram",
+			}},
+		})
+	}
+	return people
 }

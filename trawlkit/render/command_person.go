@@ -2,6 +2,7 @@ package render
 
 import (
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
@@ -141,10 +142,12 @@ func personListColumnsAndRows(
 			AlignRight: true,
 		})
 	}
-	columns = append(columns,
-		TableColumn{Header: columnHeaderApps, Wrap: true, MaximumWrappedLines: 2},
-		TableColumn{Header: columnHeaderLink, NeverTruncateCellValues: true},
-	)
+	columns = append(columns, TableColumn{Header: columnHeaderApps, Wrap: true, MaximumWrappedLines: 2})
+	// A trawler that lists its own people has no links to them.
+	showLinks := slices.ContainsFunc(rows, func(row personListRowFacts) bool { return row.globallyRoutableTrawlLink != "" })
+	if showLinks {
+		columns = append(columns, TableColumn{Header: columnHeaderLink, NeverTruncateCellValues: true})
+	}
 	tableRows := make([][]string, 0, len(rows))
 	for _, row := range rows {
 		tableRow := []string{row.personDisplayName}
@@ -157,11 +160,10 @@ func personListColumnsAndRows(
 				personMessageCountForApp(row.apps, app.registeredTrawler),
 			))
 		}
-		tableRow = append(
-			tableRow,
-			strings.Join(personAppDisplayNamesInAlphabeticalOrder(row.apps), ", "),
-			row.globallyRoutableTrawlLink,
-		)
+		tableRow = append(tableRow, strings.Join(personAppDisplayNamesInAlphabeticalOrder(row.apps), ", "))
+		if showLinks {
+			tableRow = append(tableRow, row.globallyRoutableTrawlLink)
+		}
 		tableRows = append(tableRows, tableRow)
 	}
 	return columns, tableRows
