@@ -118,21 +118,6 @@ func storeModeForTrawlerCommand(command TrawlerCommand) (storeMode, error) {
 	}
 }
 
-func trawlerCommandArchiveAccessName(access TrawlerCommandArchiveAccess) string {
-	switch access {
-	case TrawlerCommandArchiveAccessDefault:
-		return "TrawlerCommandArchiveAccessDefault"
-	case TrawlerCommandArchiveAccessNone:
-		return "TrawlerCommandArchiveAccessNone"
-	case TrawlerCommandArchiveAccessOptional:
-		return "TrawlerCommandArchiveAccessOptional"
-	case TrawlerCommandArchiveAccessRequired:
-		return "TrawlerCommandArchiveAccessRequired"
-	default:
-		return fmt.Sprintf("TrawlerCommandArchiveAccess(%d)", access)
-	}
-}
-
 func trawlerCommandDisplayName(command TrawlerCommand) string {
 	if sharedCommandName := sharedTrawlerOperationCommandName(command.SharedTrawlerOperation); sharedCommandName != "" {
 		return sharedCommandName

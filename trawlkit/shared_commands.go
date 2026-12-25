@@ -90,9 +90,6 @@ func validateSharedTrawlerCommand(
 	if collisions := sharedTrawlerCommandFlagCollisions(operation, declaredFlagNames(command)); len(collisions) > 0 {
 		return sharedTrawlerCommandFlagCollisionError(commandName, collisions)
 	}
-	if err := validateSharedTrawlerCommandArchiveAccess(operation, command.TrawlerCommandArchiveAccess); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -105,22 +102,7 @@ func unsupportedSharedTrawlerCommandError(trawler Trawler, operation federation.
 
 func invalidSharedTrawlerCommandFieldsError(key string, fields []string) sharedTrawlerCommandError {
 	return sharedTrawlerCommandError{
-		message: fmt.Sprintf("invalid %s TrawlerCommand declaration: shared command declarations may only set SharedTrawlerOperation, RegisterTrawlerCommandFlags, TrawlerCommandArchiveAccess, and TrawlerCommandDiscoveryPlacement", key),
-	}
-}
-
-func invalidSharedTrawlerCommandArchiveAccessError(
-	operation federation.SharedTrawlerOperation,
-	declared TrawlerCommandArchiveAccess,
-) sharedTrawlerCommandError {
-	commandName := sharedTrawlerOperationCommandName(operation)
-	return sharedTrawlerCommandError{
-		message: fmt.Sprintf(
-			"invalid %s TrawlerCommand declaration: %s is not valid; %s",
-			commandName,
-			trawlerCommandArchiveAccessName(declared),
-			sharedTrawlerCommandArchiveAccessAllowance(operation),
-		),
+		message: fmt.Sprintf("invalid %s TrawlerCommand declaration: shared command declarations may only set SharedTrawlerOperation, RegisterTrawlerCommandFlags, and TrawlerCommandDiscoveryPlacement", key),
 	}
 }
 
@@ -183,6 +165,9 @@ func invalidSharedTrawlerCommandFields(command TrawlerCommand) []string {
 	if command.TrawlerCommandMaximumExecutionTime != 0 {
 		fields = append(fields, "TrawlerCommandMaximumExecutionTime")
 	}
+	if command.TrawlerCommandArchiveAccess != TrawlerCommandArchiveAccessDefault {
+		fields = append(fields, "TrawlerCommandArchiveAccess")
+	}
 	if len(command.TrawlerCommandPositionalArgumentNames) > 0 {
 		fields = append(fields, "TrawlerCommandPositionalArgumentNames")
 	}
@@ -225,39 +210,7 @@ func unsupportedSharedTrawlerCommandInterface(trawler Trawler, operation federat
 	return ""
 }
 
-func validateSharedTrawlerCommandArchiveAccess(operation federation.SharedTrawlerOperation, declared TrawlerCommandArchiveAccess) error {
-	if declared == TrawlerCommandArchiveAccessDefault {
-		return nil
-	}
-	switch defaultSharedTrawlerCommandArchiveAccessMode(operation) {
-	case storeRead:
-		if declared == TrawlerCommandArchiveAccessNone || declared == TrawlerCommandArchiveAccessOptional {
-			return nil
-		}
-	case storeOptional:
-		if declared == TrawlerCommandArchiveAccessNone {
-			return nil
-		}
-	default:
-	}
-	return invalidSharedTrawlerCommandArchiveAccessError(operation, declared)
-}
-
-func sharedTrawlerCommandArchiveAccessMode(operation federation.SharedTrawlerOperation, command *TrawlerCommand) storeMode {
-	if command == nil || command.TrawlerCommandArchiveAccess == TrawlerCommandArchiveAccessDefault {
-		return defaultSharedTrawlerCommandArchiveAccessMode(operation)
-	}
-	switch command.TrawlerCommandArchiveAccess {
-	case TrawlerCommandArchiveAccessNone:
-		return storeNone
-	case TrawlerCommandArchiveAccessOptional:
-		return storeOptional
-	default:
-		return defaultSharedTrawlerCommandArchiveAccessMode(operation)
-	}
-}
-
-func defaultSharedTrawlerCommandArchiveAccessMode(operation federation.SharedTrawlerOperation) storeMode {
+func sharedTrawlerCommandArchiveAccessMode(operation federation.SharedTrawlerOperation) storeMode {
 	switch operation {
 	case federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_METADATA:
 		return storeNone
@@ -273,20 +226,6 @@ func defaultSharedTrawlerCommandArchiveAccessMode(operation federation.SharedTra
 		return storeRead
 	default:
 		return storeRead
-	}
-}
-
-func sharedTrawlerCommandArchiveAccessAllowance(operation federation.SharedTrawlerOperation) string {
-	commandName := sharedTrawlerOperationCommandName(operation)
-	switch defaultSharedTrawlerCommandArchiveAccessMode(operation) {
-	case storeRead:
-		return "use TrawlerCommandArchiveAccessNone or TrawlerCommandArchiveAccessOptional"
-	case storeOptional:
-		return "use TrawlerCommandArchiveAccessNone"
-	case storeWrite:
-		return commandName + " always writes the archive"
-	default:
-		return "remove TrawlerCommandArchiveAccess"
 	}
 }
 
@@ -320,16 +259,6 @@ func sharedTrawlerCommandFlagCollisions(operation federation.SharedTrawlerOperat
 
 func runnerOwnedSharedTrawlerCommandFlags(operation federation.SharedTrawlerOperation) map[string]struct{} {
 	owned := runnerOwnedGlobalFlagNames()
-	if operation == federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_SEARCH {
-		for name := range runnerOwnedSearchFlagNames() {
-			owned[name] = struct{}{}
-		}
-	}
-	if operation == federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_CONVERSATIONS {
-		for name := range runnerOwnedConversationFlagNames() {
-			owned[name] = struct{}{}
-		}
-	}
 	if operation == federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_MESSAGES {
 		for name := range runnerOwnedTrawlerMessageListFlagNames() {
 			owned[name] = struct{}{}
@@ -342,7 +271,6 @@ func parseSharedTrawlerCommandFlags(
 	operation federation.SharedTrawlerOperation,
 	command *TrawlerCommand,
 	args []string,
-	keepDelimiter bool,
 ) ([]string, error) {
 	if command == nil || command.RegisterTrawlerCommandFlags == nil {
 		remainingArguments := append([]string(nil), args...)
@@ -354,7 +282,7 @@ func parseSharedTrawlerCommandFlags(
 	fs := flag.NewFlagSet(command.TrawlerCommandName, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	command.RegisterTrawlerCommandFlags(fs)
-	flagArgs, rest, err := sharedTrawlerCommandFlagArguments(fs, args, keepDelimiter)
+	flagArgs, rest, err := sharedTrawlerCommandFlagArguments(fs, args)
 	if err != nil {
 		return nil, err
 	}
@@ -382,17 +310,13 @@ func validateArchiveUpdateHasNoUnusedArguments(
 	return output.UsageError{Err: render.CommandHasTooManyArguments()}
 }
 
-func sharedTrawlerCommandFlagArguments(fs *flag.FlagSet, args []string, keepDelimiter bool) ([]string, []string, error) {
+func sharedTrawlerCommandFlagArguments(fs *flag.FlagSet, args []string) ([]string, []string, error) {
 	var flagArgs []string
 	var rest []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
-			if keepDelimiter {
-				rest = append(rest, args[i:]...)
-			} else {
-				rest = append(rest, args[i+1:]...)
-			}
+			rest = append(rest, args[i+1:]...)
 			break
 		}
 		if !strings.HasPrefix(arg, "-") {

@@ -75,7 +75,7 @@ func prepareTargetTrawlerCommand(
 	if err != nil {
 		return targetTrawlerCommand{}, resolvedTrawlerArchivePaths{}, err
 	}
-	paths, err := resolveTrawlerArchivePaths(globals.stateRoot, trawler.RegisteredTrawlerDeclaration())
+	paths, err := resolveTrawlerArchivePaths(globals.stateRoot, trawler.RegisteredTrawlerDeclaration().RegisteredTrawler)
 	if err != nil {
 		return targetTrawlerCommand{}, resolvedTrawlerArchivePaths{}, err
 	}
@@ -86,7 +86,6 @@ func prepareTargetTrawlerCommand(
 			parsedCommand.sharedOperation,
 			parsedCommand.shared,
 			parsedCommand.args,
-			parsedCommand.sharedOperation == federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_SEARCH,
 		)
 		if err != nil {
 			return targetTrawlerCommand{}, resolvedTrawlerArchivePaths{}, err

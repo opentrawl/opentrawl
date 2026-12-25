@@ -872,14 +872,7 @@ func (p *ExternalPluginTrawler) archivePaths(stateRoot string) (trawlkit.Trawler
 	if p.trustRecord != nil {
 		archiveDirOverride = strings.TrimSpace(p.trustRecord.GetApprovedArchiveDirectoryOverride())
 	}
-	paths, baseDir, err := trawlkit.ResolveExternalPluginArchivePathLayout(stateRoot, p.pluginIdentifier, archiveDirOverride)
-	if err != nil {
-		return trawlkit.TrawlerArchivePaths{}, "", err
-	}
-	if archiveDirOverride != "" {
-		paths.TrawlerArchivePath = filepath.Join(paths.TrawlerArchiveDirectoryPath, p.pluginIdentifier+".db")
-	}
-	return paths, baseDir, nil
+	return trawlkit.ResolveExternalPluginArchivePathLayout(stateRoot, p.pluginIdentifier, archiveDirOverride)
 }
 
 func (p *ExternalPluginTrawler) displayName() string {

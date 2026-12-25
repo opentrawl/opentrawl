@@ -118,7 +118,7 @@ func SyncTrawlerArchiveIndex(
 		return false, nil
 	}
 	decl := trawler.RegisteredTrawlerDeclaration()
-	paths, err := resolveTrawlerArchivePaths(stateRoot, decl)
+	paths, err := resolveTrawlerArchivePaths(stateRoot, decl.RegisteredTrawler)
 	if err != nil {
 		return false, err
 	}

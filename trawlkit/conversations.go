@@ -1,8 +1,6 @@
 package trawlkit
 
 import (
-	"errors"
-
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 )
 
@@ -15,6 +13,3 @@ type ConversationQuery struct {
 	Unread                                                bool
 	PersonConversationFilterResolvedAcrossTrawlerArchives *person.PersonConversationFilterResolvedAcrossTrawlerArchives
 }
-
-// ErrConversationsNoReadState reports that the archive does not contain read state.
-var ErrConversationsNoReadState = errors.New("conversations: archive holds no read state")

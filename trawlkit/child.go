@@ -166,7 +166,7 @@ func (r runner) runWireChildCommand(ctx context.Context, argv []string, trawlers
 }
 
 func (r runner) runChild(ctx context.Context, trawler Trawler, command targetTrawlerCommand, globals globalOptions) executionResult {
-	paths, err := resolveTrawlerArchivePaths(globals.stateRoot, trawler.RegisteredTrawlerDeclaration())
+	paths, err := resolveTrawlerArchivePaths(globals.stateRoot, trawler.RegisteredTrawlerDeclaration().RegisteredTrawler)
 	if err != nil {
 		return executionResult{err: err}
 	}

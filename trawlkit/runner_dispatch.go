@@ -127,7 +127,7 @@ func resolveTrawlerCommand(trawler Trawler, args []string) (targetTrawlerCommand
 			mutates:         sharedOperation == federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE,
 			sharedOperation: sharedOperation,
 			shared:          declaration,
-			storeMode:       sharedTrawlerCommandArchiveAccessMode(sharedOperation, declaration),
+			storeMode:       sharedTrawlerCommandArchiveAccessMode(sharedOperation),
 		}, nil
 	}
 	for _, command := range trawler.TrawlerCommands() {

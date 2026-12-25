@@ -40,20 +40,14 @@ type RegisteredTrawlerDeclaration struct {
 	RegisteredTrawlerBranding               *federation.TrawlerBranding
 	SourceFreshnessDependency               federation.SourceFreshnessDependency
 	RegisteredTrawlerPrivacyBoundary        control.Privacy
-	// DefaultTrawlerArchivePaths overrides the runner defaults when a trawler
-	// owns a non-SQLite archive or an existing archive layout.
-	DefaultTrawlerArchivePaths TrawlerArchivePaths
 }
 
 type TrawlerConfigurationFilePath string
 
 type TrawlerArchivePaths struct {
-	TrawlerArchiveDirectoryPath    string
-	TrawlerArchivePath             string
-	TrawlerConfigurationPath       TrawlerConfigurationFilePath
-	TrawlerLogDirectoryPath        string
-	TrawlerShortReferenceIndexPath string
-	UnifiedArchiveIndexPath        string
+	TrawlerArchiveDirectoryPath string
+	TrawlerArchivePath          string
+	TrawlerConfigurationPath    TrawlerConfigurationFilePath
 }
 
 type TrawlerCommandExecutionRequest struct {

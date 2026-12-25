@@ -86,7 +86,7 @@ func sharedTrawlerOperationTargetCommand(
 		mutates:         operation == federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE,
 		sharedOperation: operation,
 		shared:          declaration,
-		storeMode:       sharedTrawlerCommandArchiveAccessMode(operation, declaration),
+		storeMode:       sharedTrawlerCommandArchiveAccessMode(operation),
 	}, nil
 }
 

@@ -26,21 +26,19 @@ type trawlerCommandDeclarationFacts struct {
 func trawlerCommandDeclarationFactsByCommandKey(
 	trawler Trawler,
 ) (map[string]trawlerCommandDeclarationFacts, error) {
-	sharedCommandDeclarations, err := sharedTrawlerCommandDeclarations(trawler)
-	if err != nil {
+	if _, err := sharedTrawlerCommandDeclarations(trawler); err != nil {
 		return nil, err
 	}
 	if err := validateBespokeTrawlerCommands(trawler); err != nil {
 		return nil, err
 	}
 	commandFactsByCommandKey := make(map[string]trawlerCommandDeclarationFacts)
-	_, trawlerDeclaresWho := sharedCommandDeclarations[federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_WHO]
 	for _, declaration := range trawler.TrawlerCommands() {
 		sharedOperation := declaration.SharedTrawlerOperation
 		if sharedOperation == federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UNSPECIFIED {
 			continue
 		}
-		commandFacts, found := sharedTrawlerCommandDeclarationFacts(sharedOperation, trawlerDeclaresWho)
+		commandFacts, found := sharedTrawlerCommandDeclarationFacts(sharedOperation)
 		if !found {
 			continue
 		}
@@ -75,7 +73,6 @@ func trawlerCommandDeclarationFactsByCommandKey(
 
 func sharedTrawlerCommandDeclarationFacts(
 	sharedOperation federation.SharedTrawlerOperation,
-	trawlerDeclaresWho bool,
 ) (trawlerCommandDeclarationFacts, bool) {
 	switch sharedOperation {
 	case federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS:
@@ -93,7 +90,6 @@ func sharedTrawlerCommandDeclarationFacts(
 			name:                    sharedTrawlerOperationCommandName(sharedOperation),
 			helpDescription:         "Search the local archive",
 			positionalArgumentNames: []string{"QUERY"},
-			flags:                   builtinSearchCommandFlagDeclarationFacts(trawlerDeclaresWho),
 		}, true
 	case federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN:
 		return trawlerCommandDeclarationFacts{
@@ -111,7 +107,6 @@ func sharedTrawlerCommandDeclarationFacts(
 		return trawlerCommandDeclarationFacts{
 			name:            sharedTrawlerOperationCommandName(sharedOperation),
 			helpDescription: "List conversations",
-			flags:           builtinConversationCommandFlagDeclarationFacts(),
 		}, true
 	case federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_MESSAGES:
 		return trawlerCommandDeclarationFacts{
@@ -133,22 +128,6 @@ func extractTrawlerCommandFlagDeclarationFacts(
 	flagSet := flag.NewFlagSet("trawler command declaration", flag.ContinueOnError)
 	flagSet.SetOutput(io.Discard)
 	registerFlags(flagSet)
-	return trawlerCommandFlagDeclarationFactsFromFlagSet(flagSet)
-}
-
-func builtinSearchCommandFlagDeclarationFacts(
-	includeWho bool,
-) []trawlerCommandFlagDeclarationFacts {
-	flagSet := flag.NewFlagSet("search command declaration", flag.ContinueOnError)
-	flagSet.SetOutput(io.Discard)
-	defineSearchFlags(flagSet, includeWho)
-	return trawlerCommandFlagDeclarationFactsFromFlagSet(flagSet)
-}
-
-func builtinConversationCommandFlagDeclarationFacts() []trawlerCommandFlagDeclarationFacts {
-	flagSet := flag.NewFlagSet("conversations command declaration", flag.ContinueOnError)
-	flagSet.SetOutput(io.Discard)
-	defineConversationFlags(flagSet)
 	return trawlerCommandFlagDeclarationFactsFromFlagSet(flagSet)
 }
 

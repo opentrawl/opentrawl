@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -148,17 +149,13 @@ func BuildTrawlerPluginManifest(trawler Trawler) (*plugincontract.PluginManifest
 // ResolveExternalPluginArchivePathLayout resolves the host-owned directory and
 // default archive paths for a standalone plugin identifier.
 func ResolveExternalPluginArchivePathLayout(stateRoot string, trawlerID string, archiveDirOverride string) (TrawlerArchivePaths, string, error) {
-	decl := RegisteredTrawlerDeclaration{
-		RegisteredTrawler: NewRegisteredTrawlerIdentity(trawlerID),
-	}
-	if strings.TrimSpace(archiveDirOverride) != "" {
-		decl.DefaultTrawlerArchivePaths = TrawlerArchivePaths{
-			TrawlerArchiveDirectoryPath: archiveDirOverride,
-		}
-	}
-	paths, err := resolveTrawlerArchivePaths(stateRoot, decl)
+	paths, err := resolveTrawlerArchivePaths(stateRoot, NewRegisteredTrawlerIdentity(trawlerID))
 	if err != nil {
 		return TrawlerArchivePaths{}, "", err
+	}
+	if archiveDirOverride != "" {
+		paths.TrawlerArchiveDirectoryPath = archiveDirOverride
+		paths.TrawlerArchivePath = filepath.Join(archiveDirOverride, trawlerID+".db")
 	}
 	return paths.TrawlerArchivePaths, paths.Base, nil
 }
@@ -219,7 +216,6 @@ func ExecuteBespokeCommandForExternalPluginSDK(
 			targetCommand.sharedOperation,
 			targetCommand.shared,
 			targetCommand.args,
-			targetCommand.sharedOperation == federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_SEARCH,
 		)
 		if flagErr != nil {
 			return nil, false, flagErr
@@ -277,7 +273,6 @@ func ExecuteUpdateForExternalPluginSDK(
 		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE,
 		targetCommand.shared,
 		targetCommand.args,
-		false,
 	)
 	if err != nil {
 		return nil, err
@@ -583,13 +578,13 @@ func ReadExternalPluginIndexCursor(ctx context.Context, stateRoot string, trawle
 }
 
 func externalPluginResolvedPaths(stateRoot string, trawlerID string, archivePath string) (resolvedTrawlerArchivePaths, error) {
-	decl := RegisteredTrawlerDeclaration{
-		RegisteredTrawler: NewRegisteredTrawlerIdentity(trawlerID),
+	paths, err := resolveTrawlerArchivePaths(stateRoot, NewRegisteredTrawlerIdentity(trawlerID))
+	if err != nil {
+		return resolvedTrawlerArchivePaths{}, err
 	}
-	if strings.TrimSpace(archivePath) != "" {
-		decl.DefaultTrawlerArchivePaths = TrawlerArchivePaths{TrawlerArchivePath: archivePath}
-	}
-	return resolveTrawlerArchivePaths(stateRoot, decl)
+	paths.TrawlerArchivePath = archivePath
+	paths.TrawlerArchiveDirectoryPath = filepath.Dir(archivePath)
+	return paths, nil
 }
 
 // ExternalPluginRunErrorFromDescription wraps a structured plugin error frame
