@@ -24,9 +24,11 @@ func (r *Runtime) appStatusResponse(
 		r.federationStatusTrawlers(registeredTrawlerManifestSnapshot.installedTrawlers),
 	)
 	response.KeepSourceAppsRunningForAutomaticUpdates = r.keepSourceAppsRunningForAutomaticUpdates()
-	// Not within statusCtx: on a busy Mac the trawlers can use up its time, and
-	// the overview would open without its charts and with other totals.
-	r.attachIndexedWeeklyHistoriesToStatus(ctx, response)
+	// Separate timeout from statusCtx so slow trawlers cannot starve the
+	// weekly-count query, while still bounding SQLite reads if the index blocks.
+	weeklyHistoryCtx, cancelWeeklyHistory := context.WithTimeout(ctx, appStatusTimeout)
+	defer cancelWeeklyHistory()
+	r.attachIndexedWeeklyHistoriesToStatus(weeklyHistoryCtx, response)
 	if registeredTrawlerManifestSnapshot.registeredTrawlerCatalogConstructionError == nil {
 		response.RegisteredTrawlerCatalog =
 			registeredTrawlerManifestSnapshot.registeredTrawlerCatalogEntries
