@@ -116,7 +116,9 @@ contract, not their access or consent workflows.
 Each configured connection attempts at most one read in each 24-hour interval,
 including failed provider reads. Adding or renewing another connection does not
 reset that interval. The timestamp is stored before the first request, so the
-app's hourly updates and separate CLI invocations share the same limit.
+app's hourly updates and separate CLI invocations share the same limit. After
+a failed read, `trawl status` says since when updates fail until that bank is
+read again or its connection leaves the configuration.
 
 Account imports may carry historical balances with their source dates. The
 account list shows the latest balance for each basis and currency; opening an

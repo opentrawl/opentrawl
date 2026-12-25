@@ -165,10 +165,7 @@ func enableBankingToken(req *trawlkit.TrawlerCommandExecutionRequest, settings *
 func collectEnableBanking(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) error {
 	configurationFile := string(req.TrawlerArchivePaths.TrawlerConfigurationPath)
 	encoded, err := os.ReadFile(configurationFile)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	configuration := moneyConfiguration{}
@@ -177,7 +174,7 @@ func collectEnableBanking(ctx context.Context, req *trawlkit.TrawlerCommandExecu
 	}
 	settings := configuration.EnableBanking
 	if settings == nil {
-		return nil
+		return forgetEnableBankingFailuresExceptFor(ctx, req, nil)
 	}
 	if settings.ApplicationID == "" || settings.PrivateKeyFile == "" || len(settings.Connections) == 0 {
 		return fmt.Errorf("enable banking requires application_id, private_key_file and connections")
@@ -191,6 +188,9 @@ func collectEnableBanking(ctx context.Context, req *trawlkit.TrawlerCommandExecu
 			return fmt.Errorf("enable banking connection_identifier must be unique")
 		}
 		identifiers[connection.ConnectionIdentifier] = true
+	}
+	if err := forgetEnableBankingFailuresExceptFor(ctx, req, settings.Connections); err != nil {
+		return err
 	}
 	var failures []error
 	for _, connection := range settings.Connections {
@@ -250,6 +250,39 @@ func collectEnableBankingConnection(ctx context.Context, req *trawlkit.TrawlerCo
 	if err != nil || !claimed {
 		return err
 	}
+	readError := readEnableBankingConnection(ctx, req, connection, sessionID, token)
+	return errors.Join(readError, recordEnableBankingReadOutcome(ctx, req, connection.ConnectionIdentifier, readError))
+}
+
+// recordEnableBankingReadOutcome keeps a failed read visible in status. The
+// updates of the next 24 hours skip the bank and succeed, so the update log
+// alone would show the source as working.
+func recordEnableBankingReadOutcome(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, connectionID enableBankingConnectionIdentifier, readError error) error {
+	database := req.OpenedTrawlerArchiveStore.DB()
+	var err error
+	switch {
+	case errors.Is(readError, context.Canceled):
+	case readError != nil:
+		_, err = database.ExecContext(ctx, "INSERT INTO money_enable_banking_failure VALUES(?,?) ON CONFLICT DO NOTHING", connectionID, time.Now().UTC().Format(time.RFC3339))
+	default:
+		_, err = database.ExecContext(ctx, "DELETE FROM money_enable_banking_failure WHERE connection_identifier=?", connectionID)
+	}
+	return err
+}
+
+// forgetEnableBankingFailuresExceptFor drops the failures of connections that
+// the configuration no longer has.
+func forgetEnableBankingFailuresExceptFor(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, connections []enableBankingConnectionSettings) error {
+	identifiers := make([]any, 0, len(connections))
+	for _, connection := range connections {
+		identifiers = append(identifiers, connection.ConnectionIdentifier)
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(identifiers)), ",")
+	_, err := req.OpenedTrawlerArchiveStore.DB().ExecContext(ctx, "DELETE FROM money_enable_banking_failure WHERE connection_identifier NOT IN ("+placeholders+")", identifiers...)
+	return err
+}
+
+func readEnableBankingConnection(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, connection enableBankingConnectionSettings, sessionID, token string) error {
 	importsDirectory := filepath.Join(filepath.Dir(req.TrawlerArchivePaths.TrawlerArchivePath), "imports")
 	temporary, originals, err := prepareEnableBankingImportDir(importsDirectory)
 	if err != nil {

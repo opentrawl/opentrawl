@@ -265,6 +265,13 @@ func (*App) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecutionReq
 		}
 		response.TrawlerArchiveStatus.LastSuccessfullyCompletedArchiveUpdateTime = completed
 	}
+	// An archive has this table from its first update with this program on.
+	var firstBankFailure sql.NullString
+	if err := req.OpenedTrawlerArchiveStore.DB().QueryRowContext(ctx, "SELECT min(first_failure_time) FROM money_enable_banking_failure").Scan(&firstBankFailure); err == nil && firstBankFailure.Valid {
+		if failedSince, err := time.Parse(time.RFC3339, firstBankFailure.String); err == nil {
+			response.TrawlerArchiveStatus.FirstConsecutiveArchiveUpdateFailureTime = timestamppb.New(failedSince)
+		}
+	}
 	if newestDate, err := newestMoneyMovementDate(ctx, req); err == nil && newestDate != "" {
 		if parsed, err := time.ParseInLocation("2006-01-02", newestDate, time.Local); err == nil {
 			response.TrawlerArchiveStatus.NewestArchivedRecordTime = timestamppb.New(parsed)
