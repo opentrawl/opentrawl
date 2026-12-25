@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/opentrawl/opentrawl/trawlkit/pluginproxy"
 )
 
 const (
@@ -68,25 +70,21 @@ func (e *BeeperAPIStatusError) Error() string {
 	return fmt.Sprintf("Beeper Desktop API %s returned HTTP %d", e.Endpoint, e.StatusCode)
 }
 
-// NewBeeperDesktopClient constructs a read-only client for Beeper Desktop.
-func NewBeeperDesktopClient(baseURL string, bearerToken string, baseHTTPClient *http.Client, requestTimeout time.Duration) (*BeeperDesktopClient, error) {
-	trimmedURL := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if trimmedURL == "" {
-		trimmedURL = DefaultBeeperAPIBaseURL
-	}
-	parsed, err := url.Parse(trimmedURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Host) == "" {
-		return nil, fmt.Errorf("invalid Beeper Desktop API base URL %q", baseURL)
-	}
-	trimmedToken := strings.TrimSpace(bearerToken)
-	if trimmedToken == "" {
-		return nil, errors.New("beeper desktop access token is empty")
+// NewBeeperDesktopClient sends every request through the proxy of the HTTP
+// client that OpenTrawl gives a plugin. Beeper Desktop speaks plain HTTP. For
+// that Go asks a proxy to fetch the page, but OpenTrawl's proxy only opens
+// tunnels, so the client dials a tunnel itself.
+func NewBeeperDesktopClient(baseURL string, bearerToken string, pluginHTTPClient *http.Client, requestTimeout time.Duration) *BeeperDesktopClient {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = func(ctx context.Context, network string, address string) (net.Conn, error) {
+		return pluginproxy.DialTCPThroughHTTPClient(ctx, pluginHTTPClient, network, address)
 	}
 	return &BeeperDesktopClient{
-		baseURL:     trimmedURL,
-		bearerToken: trimmedToken,
-		httpClient:  NewProxyConnectTunnelHTTPClient(baseHTTPClient, requestTimeout),
-	}, nil
+		baseURL:     baseURL,
+		bearerToken: bearerToken,
+		httpClient:  &http.Client{Timeout: requestTimeout, Transport: transport},
+	}
 }
 
 // ListAccounts fetches GET /v1/accounts.

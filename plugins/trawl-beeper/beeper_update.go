@@ -53,14 +53,9 @@ func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommand
 		return nil, err
 	}
 
-	client, err := beeperapi.NewBeeperDesktopClient(
-		t.cfg.EffectiveAPIBaseURL(),
-		token,
-		req.PluginHTTPClient,
-		t.cfg.EffectiveRequestTimeout(),
-	)
+	client, err := t.newBeeperDesktopClient(req, token)
 	if err != nil {
-		return nil, usageFailure(err)
+		return nil, err
 	}
 
 	reportProgress := func(done int, total int, message string) {

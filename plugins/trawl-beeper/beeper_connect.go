@@ -35,16 +35,10 @@ func (t *BeeperTrawler) runConnect(ctx context.Context, req *trawlkit.TrawlerCom
 		return nil, render.OpenTrawlBuildCannotUseKeychain()
 	}
 
-	client, err := beeperapi.NewBeeperDesktopClient(
-		t.cfg.EffectiveAPIBaseURL(),
-		token,
-		req.PluginHTTPClient,
-		t.cfg.EffectiveRequestTimeout(),
-	)
+	client, err := t.newBeeperDesktopClient(req, token)
 	if err != nil {
-		return nil, usageFailure(err)
+		return nil, err
 	}
-
 	accounts, err := client.ListAccounts(ctx)
 	if err != nil {
 		return nil, classifyBeeperAPIError(err)
@@ -131,6 +125,17 @@ func (t *BeeperTrawler) resolveBeeperAccessToken(req *trawlkit.TrawlerCommandExe
 		return token, nil
 	}
 	return "", render.TrawlerIsNotConnected(beeperTrawlerDisplayName)
+}
+
+func (t *BeeperTrawler) newBeeperDesktopClient(req *trawlkit.TrawlerCommandExecutionRequest, token string) (*beeperapi.BeeperDesktopClient, error) {
+	// OpenTrawl gives a plugin an HTTP client only when a host was approved.
+	if req.PluginHTTPClient == nil {
+		return nil, render.CommandFailureFromTrawler(
+			render.CommandFailureKindArchiveOrOperationFailed,
+			"The Beeper plugin is not approved to connect to "+t.cfg.EffectiveAPIBaseURL(),
+		)
+	}
+	return beeperapi.NewBeeperDesktopClient(t.cfg.EffectiveAPIBaseURL(), token, req.PluginHTTPClient, t.cfg.EffectiveRequestTimeout()), nil
 }
 
 func summarizeConnectedBeeperAccounts(accounts []beeperapi.BeeperAccount) string {
