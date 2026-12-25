@@ -2,6 +2,7 @@ package cli
 
 import (
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/alecthomas/kong"
@@ -103,7 +104,7 @@ func (r *Runtime) dispatchNamespace(args []string, token string) error {
 		}
 		return render.CommandDidNotCompleteForTrawler(trawlerHumanName(trawler))
 	}
-	rest := argsAfter(args, token)
+	rest := namespaceCommandArguments(args, token)
 	var rootCommandDeclaration *federation.RegisteredTrawlerCommandDeclaration
 	for _, declaration := range trawler.RegisteredTrawlerManifest.GetRegisteredTrawlerCommandDeclarations() {
 		if declaration != nil && declaration.GetTrawlerCommandRunsAtNamespaceRoot() {
@@ -136,7 +137,6 @@ func (r *Runtime) dispatchNamespace(args []string, token string) error {
 
 func (r *Runtime) parseNamespaceOptionsAndRenderHelp(trawler InstalledTrawler, arguments []string) error {
 	var options struct {
-		Verbose     int                     `short:"v" name:"verbose" type:"counter"`
 		ShowVersion trawlVersionDisplayFlag `name:"version"`
 	}
 	parser, err := kong.New(&options, kong.Name(trawlerCommandToken(trawler)),
@@ -207,7 +207,6 @@ func namespaceCommandArgumentsBeforeMaximumReturnedRowCount(
 	registeredTrawlerCommandName string,
 	arguments []string,
 ) []string {
-	arguments = namespaceCommandArguments(arguments)
 	argumentsBeforeMaximumReturnedRowCount := make([]string, 0, len(arguments)+1)
 	argumentsBeforeMaximumReturnedRowCount = append(argumentsBeforeMaximumReturnedRowCount, registeredTrawlerCommandName)
 	for argumentIndex := 0; argumentIndex < len(arguments); argumentIndex++ {
@@ -232,7 +231,6 @@ func (r *Runtime) runDeclaredTrawlerCommand(
 	arguments []string,
 	moreTrawlerCommandArgumentsBeforeMaximumReturnedRowCount []string,
 ) error {
-	arguments = namespaceCommandArguments(arguments)
 	writesNoFiles, err := trawlkit.DeclaredTrawlerCommandWritesNoFiles(trawler.Trawler, arguments)
 	if err != nil {
 		return commandFailureFromTrawlerError(trawler, err)
@@ -326,14 +324,19 @@ func composeGloballyRoutableTrawlLinksByCanonicalArchiveRecordReferenceForRender
 	return globallyRoutableTrawlLinksByCanonicalRecordReference, nil
 }
 
-func namespaceCommandArguments(arguments []string) []string {
-	values := make([]string, 0, len(arguments))
-	for _, argument := range arguments {
-		if !isGlobalFlag(argument) {
-			values = append(values, argument)
-		}
+// namespaceCommandArguments returns the arguments for the trawler named by
+// token. Options may stand before the trawler name, as in trawl --help photos
+// days, so they follow the command's own. namespaceRoot has read the global
+// flags.
+func namespaceCommandArguments(args []string, token string) []string {
+	tokenIndex := slices.Index(args, token)
+	optionsBeforeToken, argumentsAfterToken := args[:tokenIndex], args[tokenIndex+1:]
+	optionsEnd := slices.Index(argumentsAfterToken, "--")
+	if optionsEnd < 0 {
+		optionsEnd = len(argumentsAfterToken)
 	}
-	return values
+	options := slices.Concat(argumentsAfterToken[:optionsEnd], optionsBeforeToken)
+	return append(slices.DeleteFunc(options, isGlobalFlag), argumentsAfterToken[optionsEnd:]...)
 }
 
 // renderNamespace lists the trawler's declared commands.
@@ -431,7 +434,6 @@ func (r *Runtime) runNamespaceConversations(
 	token string,
 	arguments []string,
 ) error {
-	arguments = namespaceCommandArguments(arguments)
 	if len(arguments) == 0 || arguments[0] != "conversations" {
 		return render.CommandMustComeBeforeItsOptions()
 	}
@@ -474,9 +476,6 @@ func namespaceMatch(trawler InstalledTrawler, rest []string) (*federation.Regist
 			continue
 		}
 		prefix := fixedCommandTokens(command)
-		if len(prefix) > 0 && sharedTrawlerCommandUsesRootExecution(command) {
-			continue
-		}
 		maximumLeadingLiteralCount := len(prefix) + len(command.GetTrawlerCommandPositionalArgumentNames())
 		if len(leading) > maximumLeadingLiteralCount {
 			continue
@@ -486,22 +485,6 @@ func namespaceMatch(trawler InstalledTrawler, rest []string) (*federation.Regist
 		}
 	}
 	return nil, false
-}
-
-func sharedTrawlerCommandUsesRootExecution(
-	command *federation.RegisteredTrawlerCommandDeclaration,
-) bool {
-	switch command.GetSharedTrawlerOperation() {
-	case federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS,
-		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE,
-		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_SEARCH,
-		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN,
-		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_WHO,
-		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_CONVERSATIONS:
-		return true
-	default:
-		return false
-	}
 }
 
 // fixedCommandTokens is the declared command path a person types.
