@@ -228,7 +228,11 @@ func (c *enableBankingClient) getJSON(ctx context.Context, endpoint string, dest
 		return err
 	}
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("enable banking read %d returned HTTP %d", c.sequence, response.StatusCode)
+		var refusal struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(body, &refusal)
+		return fmt.Errorf("enable banking read %d returned HTTP %d: %s", c.sequence, response.StatusCode, refusal.Message)
 	}
 	return json.Unmarshal(body, destination)
 }
@@ -323,11 +327,15 @@ func claimEnableBankingRefreshSlot(ctx context.Context, req *trawlkit.TrawlerCom
 	return true, nil
 }
 
+// unfinishedEnableBankingReadPrefix starts the name of the directory that a bank
+// read fills. A read that completes renames its directory.
+const unfinishedEnableBankingReadPrefix = ".enable-banking-"
+
 func prepareEnableBankingImportDir(importsDirectory string) (string, string, error) {
 	if err := os.MkdirAll(importsDirectory, 0700); err != nil {
 		return "", "", err
 	}
-	temporary, err := os.MkdirTemp(importsDirectory, ".enable-banking-")
+	temporary, err := os.MkdirTemp(importsDirectory, unfinishedEnableBankingReadPrefix)
 	if err != nil {
 		return "", "", err
 	}

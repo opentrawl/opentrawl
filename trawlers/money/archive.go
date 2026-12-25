@@ -137,6 +137,12 @@ func (*App) applyCompletedImports(ctx context.Context, req *trawlkit.TrawlerComm
 			return nil, err
 		}
 		for _, directory := range directories {
+			if strings.HasPrefix(directory.Name(), unfinishedEnableBankingReadPrefix) {
+				if err := os.RemoveAll(filepath.Join(base, directory.Name())); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			if !directory.IsDir() || directory.Name() == "applied" || strings.HasPrefix(directory.Name(), ".") {
 				continue
 			}
