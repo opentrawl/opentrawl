@@ -30,7 +30,6 @@ public final class AppModel {
   private static let automaticUpdateBaseDelay: Duration = .seconds(3_600)
 
   private let client: any TrawlClient
-  private let permissionProbe: FullDiskAccessProbe
   private let prepareSourceAppsForUpdate: @MainActor ([RegisteredTrawlerManifest]) async -> Void
 
   public private(set) var phase: HomePhase = .loading
@@ -139,14 +138,12 @@ public final class AppModel {
 
   public init(
     client: any TrawlClient,
-    permissionProbe: FullDiskAccessProbe = FullDiskAccessProbe(),
     defaults: UserDefaults = .standard,
     prepareSourceAppsForUpdate: @MainActor @escaping ([RegisteredTrawlerManifest]) async -> Void = {
       _ in
     }
   ) {
     self.client = client
-    self.permissionProbe = permissionProbe
     self.defaults = defaults
     self.fullDiskAccessChoice = FullDiskAccessChoice.load(from: defaults)
     self.prepareSourceAppsForUpdate = prepareSourceAppsForUpdate
@@ -552,7 +549,7 @@ public final class AppModel {
 
   @discardableResult
   public func checkDiskAccess() -> FullDiskAccessStatus {
-    let status = permissionProbe.status()
+    let status = currentFullDiskAccessStatus()
     diskAccess = status
     return status
   }
