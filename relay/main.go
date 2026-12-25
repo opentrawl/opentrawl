@@ -316,19 +316,13 @@ func spliceTCPConnections(clientConn net.Conn, targetAddr string) {
 	done := make(chan struct{}, 2)
 	go func() {
 		copyWithIdleDeadline(backendConn, clientConn, relaySpliceIdleTimeout)
-		if tcp, ok := backendConn.(*net.TCPConn); ok {
-			_ = tcp.CloseWrite()
-		}
 		done <- struct{}{}
 	}()
 	go func() {
 		copyWithIdleDeadline(clientConn, backendConn, relaySpliceIdleTimeout)
-		if closer, ok := clientConn.(interface{ CloseWrite() error }); ok {
-			_ = closer.CloseWrite()
-		}
 		done <- struct{}{}
 	}()
-	<-done
+	// When one side ends, both close. frp does the same on its connections.
 	<-done
 }
 
