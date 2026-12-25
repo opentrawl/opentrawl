@@ -196,8 +196,10 @@ func findUnapprovedDeclaredCapabilities(
 		return nil
 	}
 	approvedHosts := stringSet(trust.GetApprovedNetworkHosts())
+	approvedSelfHostedHosts := make(map[string]struct{})
 	for _, selfHosted := range trust.GetApprovedSelfHostedNetworkHosts() {
 		approvedHosts[selfHosted.GetHostAndPort()] = struct{}{}
+		approvedSelfHostedHosts[selfHosted.GetHostAndPort()] = struct{}{}
 	}
 	approvedReadPaths := stringSet(trust.GetApprovedReadPaths())
 	approvedReadSecrets := stringSet(trust.GetApprovedReadSecretKeys())
@@ -208,6 +210,11 @@ func findUnapprovedDeclaredCapabilities(
 	for _, host := range declared.GetDeclaredNetworkHosts() {
 		if _, ok := approvedHosts[host]; !ok {
 			unapproved = append(unapproved, "--allow-host "+host)
+		}
+	}
+	for _, host := range declared.GetDeclaredSelfHostedNetworkHosts() {
+		if _, ok := approvedSelfHostedHosts[host]; !ok {
+			unapproved = append(unapproved, "--allow-self-hosted "+host+"=CIDR")
 		}
 	}
 	for _, path := range declared.GetDeclaredReadPaths() {
