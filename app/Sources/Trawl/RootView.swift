@@ -12,7 +12,6 @@ struct RootView: View {
   let client: any TrawlClient
   let connectionStore: ArchiveConnectionStore
   let runtimeConfiguration: TrawlRuntimeConfiguration
-  let featureFlags: AppFeatureFlags
   let buildIdentity: BuildIdentity
   let aiInstruction: String
   let personalWikiPrompt: String
@@ -41,7 +40,6 @@ struct RootView: View {
       runtimeConfiguration: TrawlRuntimeConfiguration()),
     runtimeConfiguration: TrawlRuntimeConfiguration = TrawlRuntimeConfiguration(),
     onboarding: OnboardingModel = OnboardingModel(),
-    featureFlags: AppFeatureFlags = .current(),
     appInstallations: MacAppInstallations = MacAppInstallations(),
     trawlerIconStore: TrawlerIconStore = TrawlerIconStore(),
     buildIdentity: BuildIdentity = .current,
@@ -55,7 +53,6 @@ struct RootView: View {
     self.client = client
     self.connectionStore = connectionStore
     self.runtimeConfiguration = runtimeConfiguration
-    self.featureFlags = featureFlags
     self.buildIdentity = buildIdentity
     self.aiInstruction = aiInstruction
     self.personalWikiPrompt = personalWikiPrompt
@@ -83,7 +80,6 @@ struct RootView: View {
           OnboardingView(
             onboarding: onboarding,
             appModel: model,
-            flags: featureFlags,
             appInstallations: appInstallations,
             buildIdentity: buildIdentity,
             aiInstruction: aiInstruction,
@@ -100,10 +96,7 @@ struct RootView: View {
       }
       if showsWorkspace {
         Divider()
-        BuildIdentityFooter(
-          identity: buildIdentity,
-          isExperimental: featureFlags.isExperimental
-        )
+        BuildIdentityFooter(identity: buildIdentity)
       }
     }
     .background(
@@ -242,16 +235,7 @@ struct RootView: View {
   }
 
   private var trawlersToUpdate: [RegisteredTrawlerIdentity] {
-    let candidates = featureFlags.trawlersToUpdate(
-      reportedTrawlers: model.updateCandidateTrawlers,
-      unavailableTrawlers: appInstallations.unavailableTrawlers
-    )
-    if model.fullDiskAccessChoice == .leftOut {
-      return candidates.filter {
-        !AppOperabilityState.fullDiskAccessTrawlerIDs.contains($0.registeredTrawlerIdentity)
-      }
-    }
-    return candidates
+    model.trawlersToUpdate(excluding: appInstallations.unavailableTrawlers)
   }
 
   private func refreshAppMetadata() {
@@ -273,7 +257,7 @@ struct RootView: View {
       uniquingKeysWith: { _, latest in latest }
     )
     return Dictionary(
-      homeTrawlers.map { trawler in
+      model.homeTrawlers.map { trawler in
         (
           trawler.id,
           AppOperabilityState.resolve(
@@ -363,11 +347,9 @@ struct RootView: View {
     } else {
       ArchiveWorkspaceView(
         client: client,
-        trawlers: homeTrawlers,
+        trawlers: model.homeTrawlers,
         searchableTrawlers: searchableHomeTrawlers,
-        trawlerStatuses: model.trawlerStatuses.filter {
-          featureFlags.includes($0.id)
-        },
+        trawlerStatuses: model.trawlerStatuses,
         operabilityByID: operabilityByID,
         hostDisplayName: connectionStore.activeHostShortDisplayName,
         freshnessLine: freshnessLine,
@@ -449,12 +431,8 @@ struct RootView: View {
     NSWorkspace.shared.openApplication(at: appURL, configuration: config)
   }
 
-  private var homeTrawlers: [RestingTrawler] {
-    model.homeTrawlers.filter { featureFlags.includes($0.id) }
-  }
-
   private var searchableHomeTrawlers: [RestingTrawler] {
-    homeTrawlers.filter { $0.state != .comingSoon }
+    model.homeTrawlers.filter { $0.state != .comingSoon }
   }
 
   private func finishOnboarding() {

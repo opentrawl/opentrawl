@@ -7,7 +7,6 @@ import TrawlCore
 struct OnboardingView: View {
   let onboarding: OnboardingModel
   let appModel: AppModel
-  let flags: AppFeatureFlags
   let appInstallations: MacAppInstallations
   let buildIdentity: BuildIdentity
   let aiInstruction: String
@@ -149,16 +148,7 @@ struct OnboardingView: View {
     appInstallations.refresh(
       registeredTrawlerCatalog: appModel.registeredTrawlerCatalog
     )
-    let candidates = flags.trawlersToUpdate(
-      reportedTrawlers: appModel.updateCandidateTrawlers,
-      unavailableTrawlers: appInstallations.unavailableTrawlers
-    )
-    if appModel.fullDiskAccessChoice == .leftOut {
-      return candidates.filter {
-        !AppOperabilityState.fullDiskAccessTrawlerIDs.contains($0.registeredTrawlerIdentity)
-      }
-    }
-    return candidates
+    return appModel.trawlersToUpdate(excluding: appInstallations.unavailableTrawlers)
   }
 }
 

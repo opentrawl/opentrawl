@@ -119,16 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       appInstallations.refresh(registeredTrawlerCatalog: model.registeredTrawlerCatalog)
       guard onboarding.isComplete else { return [RegisteredTrawlerIdentity]() }
-      let candidates = AppFeatureFlags.current().trawlersToUpdate(
-        reportedTrawlers: model.updateCandidateTrawlers,
-        unavailableTrawlers: appInstallations.unavailableTrawlers
-      )
-      if model.fullDiskAccessChoice == .leftOut {
-        return candidates.filter {
-          !AppOperabilityState.fullDiskAccessTrawlerIDs.contains($0.registeredTrawlerIdentity)
-        }
-      }
-      return candidates
+      return model.trawlersToUpdate(excluding: appInstallations.unavailableTrawlers)
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in self?.observeAutomaticArchiveRefresh() }
     }
@@ -163,15 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func triggerManualArchiveUpdate() {
     guard !connectionStore.isRemote, !model.isUpdating else { return }
     appInstallations.refresh(registeredTrawlerCatalog: model.registeredTrawlerCatalog)
-    var candidates = AppFeatureFlags.current().trawlersToUpdate(
-      reportedTrawlers: model.updateCandidateTrawlers,
-      unavailableTrawlers: appInstallations.unavailableTrawlers
-    )
-    if model.fullDiskAccessChoice == .leftOut {
-      candidates = candidates.filter {
-        !AppOperabilityState.fullDiskAccessTrawlerIDs.contains($0.registeredTrawlerIdentity)
-      }
-    }
+    let candidates = model.trawlersToUpdate(excluding: appInstallations.unavailableTrawlers)
     guard !candidates.isEmpty else { return }
     Task {
       await model.updateNow(registeredTrawlers: candidates)

@@ -89,11 +89,20 @@ public final class AppModel {
     registeredTrawlerCatalog.map(\.id)
   }
 
-  public var updateCandidateTrawlers: [RegisteredTrawlerIdentity] {
-    registeredTrawlerCatalog.compactMap { entry in
-      entry.registeredTrawlerReleaseState == .available
-        && entry.registeredTrawlerIsEnabled ? entry.id : nil
-    }
+  /// The apps an update copies: every app the helper offers, except those not
+  /// installed on this Mac and the ones the person left out of Full Disk Access.
+  public func trawlersToUpdate(
+    excluding unavailableTrawlers: Set<RegisteredTrawlerIdentity>
+  ) -> [RegisteredTrawlerIdentity] {
+    registeredTrawlerCatalog
+      .filter {
+        $0.registeredTrawlerReleaseState == .available && $0.registeredTrawlerIsEnabled
+          && !unavailableTrawlers.contains($0.id)
+          && !(fullDiskAccessChoice == .leftOut
+            && AppOperabilityState.fullDiskAccessTrawlerIDs.contains(
+              $0.id.registeredTrawlerIdentity))
+      }
+      .map(\.id)
   }
 
   public func catalogEntry(

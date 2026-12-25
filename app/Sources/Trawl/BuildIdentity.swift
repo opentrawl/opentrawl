@@ -49,16 +49,10 @@ struct BuildIdentity: Equatable, Sendable {
 
 struct BuildIdentityFooter: View {
   let identity: BuildIdentity
-  let isExperimental: Bool
 
   var body: some View {
     HStack(spacing: 8) {
       Spacer()
-      if isExperimental {
-        Text(HumanCopy.BuildIdentity.experimentalFeaturesOn)
-          .font(TrawlDesign.Typography.smallLabel.weight(.semibold))
-          .foregroundStyle(TrawlDesign.brandRed)
-      }
       Text(identity.displayName)
         .font(TrawlDesign.Typography.smallLabel.monospaced())
         .foregroundStyle(.secondary)
