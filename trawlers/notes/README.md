@@ -35,8 +35,8 @@ The CLI uses normal text output. List and search results are bounded. Human
 output uses stable links for follow-up commands. Canonical provider record
 references remain internal typed and storage values.
 
-Notes in Recently Deleted are left out of lists and search. A link to one still
-opens it.
+Notes in Recently Deleted are left out of lists. `trawl search` finds them and
+shows the folder.
 
 Recovered versions are source evidence, not edits made by OpenTrawl.
 

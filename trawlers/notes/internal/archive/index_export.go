@@ -27,8 +27,8 @@ order by n.note_id`
 	noteVersionLinksQuery = `select note_id, zdata_sha256 from note_versions order by note_id, zdata_sha256`
 )
 
-// ExportArchiveIndexChanges sends every note to search except those in Recently
-// Deleted, which keep only their links, as do all recovered note versions.
+// ExportArchiveIndexChanges sends every note to search, those in Recently
+// Deleted too. Recovered note versions keep only their links.
 func (s *Store) ExportArchiveIndexChanges(
 	ctx context.Context,
 	sinceOpaqueCursor string,
@@ -43,7 +43,7 @@ func (s *Store) ExportArchiveIndexChanges(
 		return nil
 	}
 
-	linkOnlyEntries, err := s.loadNoteVersionShortRefs(ctx)
+	versionRefs, err := s.loadNoteVersionShortRefs(ctx)
 	if err != nil {
 		return err
 	}
@@ -61,13 +61,6 @@ func (s *Store) ExportArchiveIndexChanges(
 			return fmt.Errorf("scan note for unified index: %w", err)
 		}
 		ref := trawlkit.NewCanonicalArchiveRecordReference(RefForNote(noteID))
-		if folder == recentlyDeletedFolder {
-			linkOnlyEntries = append(linkOnlyEntries, &indexcontract.ShortReferenceOnlyRegistrationEntry{
-				StableRecordReference:   ref,
-				ResolvedRecordReference: ref,
-			})
-			continue
-		}
 		modUnix, hasMod := parseNoteISOTime(modifiedAt)
 		var labels []string
 		if trimmedFolder := strings.TrimSpace(folder); trimmedFolder != "" {
@@ -93,7 +86,7 @@ func (s *Store) ExportArchiveIndexChanges(
 	}
 	return emit(&indexcontract.ArchiveIndexChangeBatch{
 		Upserts:                     upserts,
-		ShortReferenceOnlyEntries:   linkOnlyEntries,
+		ShortReferenceOnlyEntries:   versionRefs,
 		CompleteSnapshotReplacement: true,
 		NextOpaqueCursor:            nextCursor,
 	})
