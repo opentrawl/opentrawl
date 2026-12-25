@@ -124,12 +124,13 @@ func balanceAmountForDisplay(balance *contract.MoneyBalance) *contract.ExactMone
 	return amount
 }
 
-func latestMoneyBalancesByBasis(balances []*contract.MoneyBalance) []*contract.MoneyBalance {
+func latestMoneyBalancesByBasisAndCurrency(balances []*contract.MoneyBalance) []*contract.MoneyBalance {
 	var latest []*contract.MoneyBalance
 	for _, balance := range balances {
 		found := false
 		for index, previous := range latest {
-			if previous.GetMoneyBalanceBasis() != balance.GetMoneyBalanceBasis() {
+			if previous.GetMoneyBalanceBasis() != balance.GetMoneyBalanceBasis() ||
+				previous.GetAccountBalanceAmount().GetIso_4217CurrencyCode() != balance.GetAccountBalanceAmount().GetIso_4217CurrencyCode() {
 				continue
 			}
 			found = true
@@ -159,7 +160,7 @@ func buildMoneyAccountsPresentation(accounts []*contract.MoneyAccount) *command.
 	var balanceRows []*presentation.TrawlerSpecificCommandListPresentationRow
 	var historyRows []*presentation.TrawlerSpecificCommandListPresentationRow
 	for _, account := range accounts {
-		balancesToShow := latestMoneyBalancesByBasis(account.GetMoneyAccountBalances())
+		balancesToShow := latestMoneyBalancesByBasisAndCurrency(account.GetMoneyAccountBalances())
 		if account.GetMoneyCardBilling() != nil {
 			for _, balance := range balancesToShow {
 				if balance.GetMoneyBalanceBasis() == contract.MoneyBalanceBasis_MONEY_BALANCE_BASIS_CARD_CURRENT {

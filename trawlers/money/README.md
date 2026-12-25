@@ -117,6 +117,7 @@ reset that interval. The timestamp is stored before the first request, so the
 app's hourly updates and separate CLI invocations share the same limit.
 
 Account imports may carry historical balances with their source dates. The
-account list shows the latest balance for each basis; opening an account shows
-all imported observations. A year-end balance does not establish transaction
-coverage or a current balance. Portfolio value and cash are separate bases.
+account list shows the latest balance for each basis and currency; opening an
+account shows all imported observations. A year-end balance does not establish
+transaction coverage or a current balance. Portfolio value and cash are
+separate bases.
