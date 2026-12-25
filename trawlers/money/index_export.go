@@ -11,6 +11,7 @@ import (
 	contract "github.com/opentrawl/opentrawl/trawlers/money/proto/trawl/money"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
+	"github.com/opentrawl/opentrawl/trawlkit/store"
 	"github.com/opentrawl/opentrawl/trawlkit/unifiedindex"
 	"google.golang.org/protobuf/proto"
 )
@@ -31,18 +32,13 @@ func (*App) ExportArchiveIndexChanges(
 	}
 	db := req.OpenedTrawlerArchiveStore.DB()
 
-	var acctCount, movCount, pendingCount int64
-	var lastRead string
-	if err := db.QueryRowContext(ctx, `select count(*) from money_accounts`).Scan(&acctCount); err != nil {
-		return fmt.Errorf("count money accounts for index cursor: %w", err)
+	// Every change to an account or a movement comes from an import, and an
+	// import adds its name in the same transaction.
+	appliedImports, err := store.FingerprintQueryRows(ctx, db, `select name from money_imports order by name`)
+	if err != nil {
+		return fmt.Errorf("read applied money imports for index cursor: %w", err)
 	}
-	if err := db.QueryRowContext(
-		ctx,
-		`select count(*), coalesce(sum(pending), 0), coalesce(max(read_time), '') from money_movements`,
-	).Scan(&movCount, &pendingCount, &lastRead); err != nil {
-		return fmt.Errorf("read money index cursor state: %w", err)
-	}
-	nextCursor := fmt.Sprintf("money:%d:%d:%d:%s", acctCount, movCount, pendingCount, lastRead)
+	nextCursor := "money-imports:" + appliedImports
 	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
 		return nil
 	}
@@ -58,7 +54,7 @@ func (*App) ExportArchiveIndexChanges(
 	}
 	defer func() { _ = rows.Close() }()
 
-	upserts := make([]*indexcontract.IndexedArchiveRecordUpsert, 0, min(int(movCount), moneyIndexBatchSize))
+	upserts := make([]*indexcontract.IndexedArchiveRecordUpsert, 0, moneyIndexBatchSize)
 	shortRefOnly := accountShortRefs
 	firstBatch := true
 	flush := func(isFinal bool) error {
