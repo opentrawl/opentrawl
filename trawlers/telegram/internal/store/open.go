@@ -47,7 +47,7 @@ func (s *Store) OpenMessageWindow(ctx context.Context, sourcePK int64, radius in
 	if err != nil {
 		return MessageWindow{}, err
 	}
-	messages := window.MessagesInChronologicalOrder()
+	messages := window.MessagesNewestFirst()
 	if err := s.humanizeMessages(ctx, messages); err != nil {
 		return MessageWindow{}, err
 	}

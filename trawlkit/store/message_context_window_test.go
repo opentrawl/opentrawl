@@ -32,10 +32,6 @@ func TestReadSurroundingMessageContextWindow(t *testing.T) {
 	if !window.BeforeTruncated || window.AfterTruncated {
 		t.Fatalf("unexpected truncation flags: before=%v after=%v", window.BeforeTruncated, window.AfterTruncated)
 	}
-	wantChronological := []string{"prev-2", "prev-1", "target", "next-1"}
-	if got := window.MessagesInChronologicalOrder(); !reflect.DeepEqual(got, wantChronological) {
-		t.Fatalf("chronological mismatch: got %v want %v", got, wantChronological)
-	}
 	wantNewestFirst := []string{"next-1", "target", "prev-1", "prev-2"}
 	if got := window.MessagesNewestFirst(); !reflect.DeepEqual(got, wantNewestFirst) {
 		t.Fatalf("newest-first mismatch: got %v want %v", got, wantNewestFirst)

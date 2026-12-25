@@ -138,9 +138,6 @@ func (s *Store) OpenMessage(ctx context.Context, messageID string, contextLimit 
 	if err != nil {
 		return MessageContext{}, err
 	}
-	if contextLimit < 0 {
-		contextLimit = 0
-	}
 	targetRows, err := s.messageRows(ctx, openMessageSQL, id)
 	if err != nil {
 		return MessageContext{}, err
@@ -149,7 +146,7 @@ func (s *Store) OpenMessage(ctx context.Context, messageID string, contextLimit 
 		return MessageContext{}, ErrMessageNotFound
 	}
 	target := targetRows[0]
-	out := MessageContext{Message: target.MessageRow}
+	out := MessageContext{Message: target.MessageRow, MessagesNewestFirst: []MessageRow{target.MessageRow}}
 	if target.ChatID == "" {
 		return out, nil
 	}
@@ -158,9 +155,6 @@ func (s *Store) OpenMessage(ctx context.Context, messageID string, contextLimit 
 		return MessageContext{}, err
 	}
 	out.Chat = chat
-	if contextLimit == 0 {
-		return out, nil
-	}
 	chatID, err := parseID(target.ChatID, "chat")
 	if err != nil {
 		return MessageContext{}, err
@@ -181,8 +175,7 @@ func (s *Store) OpenMessage(ctx context.Context, messageID string, contextLimit 
 	}
 	out.BeforeTruncated = window.BeforeTruncated
 	out.AfterTruncated = window.AfterTruncated
-	out.Before = plainMessages(window.Before)
-	out.After = plainMessages(window.After)
+	out.MessagesNewestFirst = plainMessages(window.MessagesNewestFirst())
 	return out, nil
 }
 

@@ -22,9 +22,6 @@ func (c *Crawler) OpenCanonicalRecord(
 	if err != nil {
 		return nil, err
 	}
-	if err := validateOpenTimestamps(value); err != nil {
-		return nil, err
-	}
 	openedMessageRecord := projectOpenedMessageRecordWithConversationContext(value)
 	record := &open.OpenRecord{
 		RecordTrawler:            c.RegisteredTrawlerDeclaration().RegisteredTrawler,
@@ -39,17 +36,6 @@ func (c *Crawler) OpenCanonicalRecord(
 	return record, nil
 }
 
-func validateOpenTimestamps(value archive.MessageContext) error {
-	values := []string{value.Message.Time}
-	for _, message := range value.Before {
-		values = append(values, message.Time)
-	}
-	for _, message := range value.After {
-		values = append(values, message.Time)
-	}
-	return trawlkit.ValidateOptionalRFC3339Timestamps(values...)
-}
-
 func projectOpenedMessageRecordWithConversationContext(value archive.MessageContext) *message.OpenedMessageRecordWithConversationContext {
 	title := strings.TrimSpace(conversationDisplayName(value.Chat))
 	if strings.TrimSpace(value.Message.ChatID) == "" ||
@@ -61,12 +47,8 @@ func projectOpenedMessageRecordWithConversationContext(value archive.MessageCont
 			title = sender
 		}
 	}
-	contextMessageRecords := make([]*message.MessageRecord, 0, len(value.Before)+1+len(value.After))
-	for _, message := range value.Before {
-		contextMessageRecords = append(contextMessageRecords, projectMessageRecord(message, value.Chat))
-	}
-	contextMessageRecords = append(contextMessageRecords, projectMessageRecord(value.Message, value.Chat))
-	for _, message := range value.After {
+	contextMessageRecords := make([]*message.MessageRecord, 0, len(value.MessagesNewestFirst))
+	for _, message := range value.MessagesNewestFirst {
 		contextMessageRecords = append(contextMessageRecords, projectMessageRecord(message, value.Chat))
 	}
 	openedMessageRecord := &message.OpenedMessageRecordWithConversationContext{

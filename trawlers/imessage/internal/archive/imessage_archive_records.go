@@ -85,12 +85,11 @@ type MessageRow struct {
 }
 
 type MessageContext struct {
-	Chat            ChatSummary
-	Message         MessageRow
-	Before          []MessageRow
-	After           []MessageRow
-	BeforeTruncated bool
-	AfterTruncated  bool
+	Chat                ChatSummary
+	Message             MessageRow
+	MessagesNewestFirst []MessageRow
+	BeforeTruncated     bool
+	AfterTruncated      bool
 }
 
 type SearchOptions struct {

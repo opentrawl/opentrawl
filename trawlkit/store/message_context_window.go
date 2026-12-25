@@ -16,16 +16,6 @@ type SurroundingMessageContextWindow[Message any] struct {
 	AfterTruncated  bool
 }
 
-// MessagesInChronologicalOrder returns Before (oldest to newest), Target, and
-// After (oldest to newest) as one slice.
-func (w SurroundingMessageContextWindow[Message]) MessagesInChronologicalOrder() []Message {
-	out := make([]Message, 0, len(w.Before)+1+len(w.After))
-	out = append(out, w.Before...)
-	out = append(out, w.Target)
-	out = append(out, w.After...)
-	return out
-}
-
 // MessagesNewestFirst returns After (newest to oldest), Target, and Before
 // (newest to oldest) as one slice.
 func (w SurroundingMessageContextWindow[Message]) MessagesNewestFirst() []Message {

@@ -51,7 +51,7 @@ func (s *Store) MessageWindow(ctx context.Context, target Message, eachSide int)
 	if err != nil {
 		return MessageWindow{}, err
 	}
-	messages, err := s.withCanonicalWhatsAppMessageDisplayNames(ctx, window.MessagesInChronologicalOrder())
+	messages, err := s.withCanonicalWhatsAppMessageDisplayNames(ctx, window.MessagesNewestFirst())
 	if err != nil {
 		return MessageWindow{}, err
 	}
