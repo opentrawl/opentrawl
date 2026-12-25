@@ -46,10 +46,10 @@ func (s *Store) Status(ctx context.Context) (Status, error) {
 }
 
 type SearchOptions struct {
-	Limit        int
-	After        int64
-	Before       int64
-	PersonFilter *CalendarPersonFilter
+	Limit             int
+	After             int64
+	Before            int64
+	PersonIdentifiers []string
 }
 
 func (s *Store) ListActiveOrFutureEvents(
@@ -170,7 +170,7 @@ func (s *Store) Search(ctx context.Context, query string, options SearchOptions)
 			return nil, 0, err
 		}
 	}
-	where, args := searchWhere(ftsQuery, hasQuery, options.After, options.Before, options.PersonFilter)
+	where, args := searchWhere(ftsQuery, hasQuery, options.After, options.Before, options.PersonIdentifiers)
 	total, err := s.countSearch(ctx, where, args, hasQuery)
 	if err != nil {
 		return nil, 0, err
@@ -356,7 +356,7 @@ func (s *Store) countSearch(ctx context.Context, where string, args []any, hasQu
 	return total, err
 }
 
-func searchWhere(ftsQuery string, hasQuery bool, after, before int64, personFilter *CalendarPersonFilter) (string, []any) {
+func searchWhere(ftsQuery string, hasQuery bool, after, before int64, personIdentifiers []string) (string, []any) {
 	parts := []string{}
 	args := []any{}
 	if hasQuery {
@@ -371,85 +371,19 @@ func searchWhere(ftsQuery string, hasQuery bool, after, before int64, personFilt
 		parts = append(parts, "e.start_unix <= ?")
 		args = append(args, before)
 	}
-	if personFilter != nil {
-		personFilterSQLWhereClause, personFilterSQLArguments := calendarPersonFilterSQLWhereClauseAndArguments(personFilter)
-		if personFilterSQLWhereClause != "" {
-			parts = append(parts, personFilterSQLWhereClause)
-			args = append(args, personFilterSQLArguments...)
+	if identifiers := uniqueStrings(personIdentifiers); len(identifiers) > 0 {
+		oneOfTheIdentifiers := " in (" + valuePlaceholders(len(identifiers)) + ")"
+		parts = append(parts, `(e.organizer_email`+oneOfTheIdentifiers+` or e.organizer_phone`+oneOfTheIdentifiers+`
+or exists (select 1 from participants p where p.event_uid = e.event_uid
+  and (p.email`+oneOfTheIdentifiers+` or p.phone_number`+oneOfTheIdentifiers+` or p.address`+oneOfTheIdentifiers+`)))`)
+		for range 5 {
+			args = appendValues(args, identifiers)
 		}
 	}
 	if len(parts) == 0 {
 		return "", args
 	}
 	return "where " + strings.Join(parts, " and "), args
-}
-
-func calendarPersonFilterSQLWhereClauseAndArguments(personFilter *CalendarPersonFilter) (string, []any) {
-	clauses := []string{}
-	args := []any{}
-	exactPersonFilterIdentifierTexts := make([]string, 0, len(personFilter.exactPersonFilterIdentifiers))
-	for _, exactPersonFilterIdentifier := range personFilter.exactPersonFilterIdentifiers {
-		exactPersonFilterIdentifierTexts = append(
-			exactPersonFilterIdentifierTexts,
-			exactPersonFilterIdentifier.GetExactPersonFilterIdentifier(),
-		)
-	}
-	var resolvedCalendarPersonFilterIdentifiers []string
-	if personFilter.resolvedCalendarPersonFilter != nil {
-		resolvedCalendarPersonFilterIdentifiers = personFilter.resolvedCalendarPersonFilter.identifiers
-	}
-	if values := uniqueStrings(append(exactPersonFilterIdentifierTexts, resolvedCalendarPersonFilterIdentifiers...)); len(values) > 0 {
-		clauses = append(clauses, "e.organizer_email in ("+valuePlaceholders(len(values))+")")
-		args = appendValues(args, values)
-		clauses = append(clauses, "e.organizer_phone in ("+valuePlaceholders(len(values))+")")
-		args = appendValues(args, values)
-		participantClauses := []string{
-			"p.email in (" + valuePlaceholders(len(values)) + ")",
-			"p.phone_number in (" + valuePlaceholders(len(values)) + ")",
-			"p.address in (" + valuePlaceholders(len(values)) + ")",
-		}
-		args = appendValues(args, values)
-		args = appendValues(args, values)
-		args = appendValues(args, values)
-		clauses = append(clauses, "exists (select 1 from participants p where p.event_uid = e.event_uid and ("+strings.Join(participantClauses, " or ")+"))")
-	}
-	// Names are only a fallback for archive rows that contain no stable
-	// identifier. Exact identifiers must not expand into unrelated people who
-	// have the same display name.
-	if len(clauses) == 0 {
-		var resolvedCalendarPersonFilterNames []string
-		if personFilter.resolvedCalendarPersonFilter != nil {
-			resolvedCalendarPersonFilterNames = personFilter.resolvedCalendarPersonFilter.names
-		}
-		names := uniqueStrings(resolvedCalendarPersonFilterNames)
-		if len(names) > 0 {
-			clauses = append(clauses, "e.organizer_name in ("+valuePlaceholders(len(names))+")")
-			args = appendValues(args, names)
-			clauses = append(clauses, "exists (select 1 from participants p where p.event_uid = e.event_uid and p.display_name in ("+valuePlaceholders(len(names))+"))")
-			args = appendValues(args, names)
-		}
-	}
-	if len(clauses) == 0 {
-		// The entity owns no identifier and no display name of its own — a
-		// nameless shared-mailbox cluster, which --who refuses as ambiguous
-		// before search reaches here. Fall back to its label (an identifier
-		// string in this case, so no cross-entity collision) rather than let
-		// the filter silently become match-all.
-		personDisplayName := ""
-		if personFilter.resolvedCalendarPersonFilter != nil {
-			personDisplayName = personFilter.resolvedCalendarPersonFilter.personDisplayName
-		}
-		if name := strings.TrimSpace(personDisplayName); name != "" {
-			clauses = append(clauses,
-				"e.organizer_name = ?",
-				"exists (select 1 from participants p where p.event_uid = e.event_uid and p.display_name = ?)")
-			args = append(args, name, name)
-		}
-	}
-	if len(clauses) == 0 {
-		return "", nil
-	}
-	return "(" + strings.Join(clauses, " or ") + ")", args
 }
 
 func uniqueStrings(input []string) []string {

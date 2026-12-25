@@ -145,21 +145,17 @@ func (c *Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	if err != nil {
 		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
 	}
-	var calendarPersonFilter *archive.CalendarPersonFilter
+	var personIdentifiers []string
 	if resolvedPersonFilter := query.PersonFilter.ResolvedPersonFilter(); resolvedPersonFilter != nil {
-		calendarPersonFilter = archive.NewCalendarPersonFilterFromExactPersonFilterIdentifiers(resolvedPersonFilter.ExactPersonFilterIdentifiers)
-	} else if unresolvedPersonFilterText := query.PersonFilter.UnresolvedPersonFilterText(); unresolvedPersonFilterText != "" {
-		matchedWhoCandidate, err := resolveArchiveWho(ctx, archiveStore, unresolvedPersonFilterText)
-		if err != nil {
-			return nil, err
+		for _, identifier := range resolvedPersonFilter.ExactPersonFilterIdentifiers {
+			personIdentifiers = append(personIdentifiers, identifier.GetExactPersonFilterIdentifier())
 		}
-		calendarPersonFilter = matchedWhoCandidate.CreateCalendarPersonFilter()
 	}
 	archiveSearchResults, totalSearchMatches, err := archiveStore.Search(ctx, query.Text, archive.SearchOptions{
-		Limit:        query.Limit,
-		After:        unixOrZero(query.After),
-		Before:       unixOrZero(query.Before),
-		PersonFilter: calendarPersonFilter,
+		Limit:             query.Limit,
+		After:             unixOrZero(query.After),
+		Before:            unixOrZero(query.Before),
+		PersonIdentifiers: personIdentifiers,
 	})
 	if err != nil {
 		return nil, err
@@ -456,45 +452,6 @@ func calendarHumanReadableContactValue(value string) bool {
 		}
 	}
 	return digitCount >= 3
-}
-
-func resolveArchiveWho(ctx context.Context, st *archive.Store, who string) (archive.WhoCandidate, error) {
-	candidates, err := st.ResolveWho(ctx, who)
-	if err != nil {
-		return archive.WhoCandidate{}, err
-	}
-	resolved := make([]archive.WhoCandidate, 0, len(candidates))
-	for _, candidate := range candidates {
-		if candidate.ResolvesWho(who) {
-			resolved = append(resolved, candidate)
-		}
-	}
-	switch len(resolved) {
-	case 0:
-		return archive.WhoCandidate{}, unknownWhoError(who)
-	case 1:
-		return resolved[0], nil
-	default:
-		return archive.WhoCandidate{}, ambiguousWhoError(who, resolved)
-	}
-}
-
-func ambiguousWhoError(who string, candidates []archive.WhoCandidate) error {
-	return commandError{
-		code:    4,
-		name:    "ambiguous_who",
-		message: "--who matched more than one person",
-		err:     fmt.Errorf("ambiguous --who %q", who),
-	}
-}
-
-func unknownWhoError(who string) error {
-	return commandError{
-		code:    5,
-		name:    "unknown_who",
-		message: "--who did not match a person",
-		err:     fmt.Errorf("unknown --who %q", who),
-	}
 }
 
 func parseEventTime(value string) (time.Time, error) {

@@ -198,7 +198,6 @@ func buildWhoCandidates(records []whoRecord) []WhoCandidate {
 			LastSeen:                         canonicalEventTime(builder.lastSeen),
 			Messages:                         int64(len(builder.events)),
 			filterIdentifiers:                sortedIdentifiers(owned),
-			names:                            sortedNames(builder.names),
 			personEmailAddresses:             sortedIdentifiers(builder.personEmailAddresses),
 			personPhoneNumbers:               sortedIdentifiers(builder.personPhoneNumbers),
 			calendarPersonAccountIdentifiers: sortedIdentifiers(builder.calendarPersonAccountIdentifiers),
@@ -283,17 +282,6 @@ func bestWhoName(names map[string]int, identifiers []string) string {
 	return "unknown"
 }
 
-// sortedNames returns the entity's raw display spellings, deduplicated and
-// ordered so the filter is stable across runs.
-func sortedNames(names map[string]int) []string {
-	out := make([]string, 0, len(names))
-	for value := range names {
-		out = append(out, value)
-	}
-	sort.Strings(out)
-	return out
-}
-
 func sortedIdentifiers(values map[string]string) []string {
 	out := make([]string, 0, len(values))
 	for _, value := range values {
@@ -349,28 +337,4 @@ func hasDigit(value string) bool {
 		}
 	}
 	return false
-}
-
-func (c WhoCandidate) Resolved() WhoResolved {
-	return WhoResolved{Who: c.Who, Identifiers: append([]string(nil), c.Identifiers...)}
-}
-
-func (c WhoCandidate) CreateCalendarPersonFilter() *CalendarPersonFilter {
-	return &CalendarPersonFilter{resolvedCalendarPersonFilter: &resolvedCalendarPersonFilter{
-		personDisplayName: c.Who,
-		identifiers:       append([]string(nil), c.filterIdentifiers...),
-		names:             append([]string(nil), c.names...),
-	}}
-}
-
-func (c WhoCandidate) MatchRank(query string) (whomatch.Rank, bool) {
-	return whomatch.Candidate{
-		Who:         c.Who,
-		Identifiers: c.Identifiers,
-	}.MatchRank(query)
-}
-
-func (c WhoCandidate) ResolvesWho(query string) bool {
-	rank, ok := c.MatchRank(query)
-	return ok && rank != whomatch.RankCloseSpelling
 }

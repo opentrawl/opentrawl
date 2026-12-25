@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	"github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
@@ -72,41 +71,8 @@ type WhoCandidate struct {
 	calendarPersonAccountIdentifiers []string
 	// filterIdentifiers are the identifiers that belong to exactly this
 	// entity. A shared mailbox stays in Identifiers for display and query
-	// matching, but filtering events by it would pull in the other entities
-	// it fronts, so Filter() matches on these only.
+	// matching, but it does not say which of the entities it fronts this is.
 	filterIdentifiers []string
-	// names are the entity's own raw display spellings, used by Filter()
-	// alongside filterIdentifiers so an event reachable only by name (a
-	// name-joined row, or a shared-mailbox event whose identifier is
-	// filter-excluded) still matches. Raw spellings, not the cleaned Who
-	// label: a stored name clusters into exactly one entity, so the set is
-	// disjoint and cannot pull in another entity's events.
-	names []string
-}
-
-type WhoResolved struct {
-	Who         string   `json:"who"`
-	Identifiers []string `json:"identifiers"`
-}
-
-type CalendarPersonFilter struct {
-	resolvedCalendarPersonFilter *resolvedCalendarPersonFilter
-	exactPersonFilterIdentifiers []*person.ExactPersonFilterIdentifier
-}
-
-type resolvedCalendarPersonFilter struct {
-	personDisplayName string
-	identifiers       []string
-	names             []string
-}
-
-func NewCalendarPersonFilterFromExactPersonFilterIdentifiers(
-	exactPersonFilterIdentifiers []*person.ExactPersonFilterIdentifier,
-) *CalendarPersonFilter {
-	return &CalendarPersonFilter{exactPersonFilterIdentifiers: append(
-		[]*person.ExactPersonFilterIdentifier(nil),
-		exactPersonFilterIdentifiers...,
-	)}
 }
 
 type Location struct {
