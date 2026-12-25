@@ -98,7 +98,7 @@ func calendarEventPeople(calendarEventRecord *calendarevent.CalendarEventRecord)
 	}
 	people := make([]string, 0, 1+len(calendarEventRecord.GetCalendarEventAttendees()))
 	seen := make(map[string]struct{})
-	add := func(personDisplayName string) {
+	add := func(personDisplayName string, answer string) {
 		personDisplayName = strings.TrimSpace(personDisplayName)
 		normalizedPersonDisplayName := strings.ToLower(personDisplayName)
 		if personDisplayName == "" {
@@ -108,15 +108,27 @@ func calendarEventPeople(calendarEventRecord *calendarevent.CalendarEventRecord)
 			return
 		}
 		seen[normalizedPersonDisplayName] = struct{}{}
-		people = append(people, personDisplayName)
+		people = append(people, personDisplayName+answer)
 	}
 	if organizer := calendarEventRecord.GetCalendarEventOrganizer(); organizer != nil {
-		add(organizer.GetPersonDisplayName())
+		add(organizer.GetPersonDisplayName(), "")
 	}
 	for _, attendee := range calendarEventRecord.GetCalendarEventAttendees() {
 		if attendee != nil && attendee.GetPersonRelatedToCalendarEvent() != nil {
-			add(attendee.GetPersonRelatedToCalendarEvent().GetPersonDisplayName())
+			add(attendee.GetPersonRelatedToCalendarEvent().GetPersonDisplayName(), calendarEventAttendeeAnswer(attendee))
 		}
 	}
 	return strings.Join(people, ", ")
+}
+
+// calendarEventAttendeeAnswer is set when the attendee is not simply coming.
+func calendarEventAttendeeAnswer(attendee *calendarevent.CalendarEventAttendee) string {
+	switch attendee.GetAttendeeAttendanceStatus() {
+	case calendarevent.CalendarEventAttendeeAttendanceStatus_CALENDAR_EVENT_ATTENDEE_ATTENDANCE_STATUS_DECLINED:
+		return " (declined)"
+	case calendarevent.CalendarEventAttendeeAttendanceStatus_CALENDAR_EVENT_ATTENDEE_ATTENDANCE_STATUS_TENTATIVE:
+		return " (tentative)"
+	default:
+		return ""
+	}
 }

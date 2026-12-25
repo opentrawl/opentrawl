@@ -215,7 +215,6 @@ type EventDetail struct {
 	UniqueIdentifier                 string `json:"unique_identifier,omitempty"`
 	Title                            string `json:"title"`
 	Description                      string `json:"description,omitempty"`
-	DescriptionTruncated             bool   `json:"description_truncated,omitempty"`
 	Start                            string `json:"start"`
 	End                              string `json:"end"`
 	AllDay                           bool   `json:"all_day"`

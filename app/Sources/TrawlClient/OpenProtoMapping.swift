@@ -284,8 +284,7 @@ extension Trawl_CalendarEvent_CalendarEventRecord {
       calendarEventHTTPSURL: try validatedOptionalHTTPSURL(calendarEventHTTPSURL),
       calendarEventStatus: calendarEventStatus.decodedCalendarEventStatus(),
       calendarEventIsRecurring: calendarEventIsRecurring,
-      calendarEventDescription: calendarEventDescription,
-      calendarEventDescriptionIsTruncated: calendarEventDescriptionIsTruncated)
+      calendarEventDescription: calendarEventDescription)
   }
 }
 

@@ -253,7 +253,6 @@ where e.event_uid = ?`, uid).Scan(&row.UID, &row.UUID, &row.UniqueIdentifier, &r
 	if err != nil {
 		return EventDetail{}, err
 	}
-	description, cut := shorten(row.Description, maxOpenDescriptionRunes)
 	ownerOrPurposeAnnotation, err := calendarOwnerOrPurposeAnnotationFromStoredValues(
 		eventCalendarOwnerOrPurposeDescription,
 		eventCalendarOwnerOrPurposeDescriptionStatedDate,
@@ -266,8 +265,7 @@ where e.event_uid = ?`, uid).Scan(&row.UID, &row.UUID, &row.UniqueIdentifier, &r
 		UUID:                             row.UUID,
 		UniqueIdentifier:                 row.UniqueIdentifier,
 		Title:                            row.Title(),
-		Description:                      description,
-		DescriptionTruncated:             cut,
+		Description:                      row.Description,
 		Start:                            canonicalEventTime(row.Start),
 		End:                              canonicalEventTime(row.End),
 		AllDay:                           row.AllDay != 0,

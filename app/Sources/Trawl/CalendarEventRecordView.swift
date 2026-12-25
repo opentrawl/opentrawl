@@ -18,6 +18,14 @@ struct CalendarEventRecordView: View {
             CalendarEventTimeRange(
               startTime: calendarEventRecord.calendarEventStartTime,
               endTime: calendarEventRecord.calendarEventEndTime)
+            switch calendarEventRecord.calendarEventStatus {
+            case .cancelled:
+              LabeledContent("Status", value: "Cancelled")
+            case .tentative:
+              LabeledContent("Status", value: "Tentative")
+            case .confirmed, .unknown, nil:
+              EmptyView()
+            }
             if !calendarEventRecord.calendarDisplayName.isEmpty {
               LabeledContent("Calendar", value: calendarEventRecord.calendarDisplayName)
             }
@@ -53,8 +61,8 @@ struct CalendarEventRecordView: View {
                   LabeledContent(
                     "Attendees",
                     value: calendarEventRecord.calendarEventAttendees
-                      .map(\.personRelatedToCalendarEvent.personDisplayName)
-                      .filter { !$0.isEmpty }
+                      .filter { !$0.personRelatedToCalendarEvent.personDisplayName.isEmpty }
+                      .map(\.displayNameWithAnswer)
                       .formatted())
                 }
               }
@@ -85,6 +93,18 @@ struct CalendarEventRecordView: View {
         guard !anchor.isEmpty, anchor != "summary", anchor != "description" else { return }
         proxy.scrollTo(anchor, anchor: .top)
       }
+    }
+  }
+}
+
+extension CalendarEventAttendee {
+  /// Says so when the person is not simply coming, as `trawl open` does.
+  fileprivate var displayNameWithAnswer: String {
+    let name = personRelatedToCalendarEvent.personDisplayName
+    return switch attendeeAttendanceStatus {
+    case .declined: "\(name) (declined)"
+    case .tentative: "\(name) (tentative)"
+    default: name
     }
   }
 }

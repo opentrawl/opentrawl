@@ -27,7 +27,6 @@ type calendarEventRecordValuesFromArchive struct {
 	status                                string
 	recurring                             bool
 	description                           string
-	descriptionIsTruncated                bool
 }
 
 func calendarEventRecordValuesFromListItem(
@@ -74,7 +73,6 @@ func calendarEventRecordValuesFromDetail(
 		status:                                archiveEvent.Status,
 		recurring:                             archiveEvent.HasRecurrences,
 		description:                           archiveEvent.Description,
-		descriptionIsTruncated:                archiveEvent.DescriptionTruncated,
 	}
 }
 
@@ -91,14 +89,13 @@ func projectCalendarEventRecord(
 		CalendarOwnerOrPurposeAnnotation: calendarOwnerOrPurposeAnnotationForProduct(
 			values.calendarOwnerOrPurposeAnnotation,
 		),
-		CalendarEventAvailability:           calendarEventAvailability(values.availability),
-		CalendarEventLocation:               calendarEventLocation(values.location),
-		CalendarEventOrganizer:              calendarEventOrganizer(values.organizer),
-		CalendarEventAttendees:              calendarEventAttendees(values.attendees),
-		CalendarEventStatus:                 calendarEventStatus(values.status),
-		CalendarEventIsRecurring:            values.recurring,
-		CalendarEventDescription:            strings.TrimSpace(values.description),
-		CalendarEventDescriptionIsTruncated: values.descriptionIsTruncated,
+		CalendarEventAvailability: calendarEventAvailability(values.availability),
+		CalendarEventLocation:     calendarEventLocation(values.location),
+		CalendarEventOrganizer:    calendarEventOrganizer(values.organizer),
+		CalendarEventAttendees:    calendarEventAttendees(values.attendees),
+		CalendarEventStatus:       calendarEventStatus(values.status),
+		CalendarEventIsRecurring:  values.recurring,
+		CalendarEventDescription:  strings.TrimSpace(values.description),
 	}
 	if openrecord.ValidHTTPSURL(values.httpsURL) {
 		record.CalendarEventHttpsUrl = strings.TrimSpace(values.httpsURL)

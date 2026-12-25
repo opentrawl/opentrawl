@@ -198,7 +198,6 @@ public struct CalendarEventRecord: Sendable, Equatable {
   public let calendarEventStatus: CalendarEventStatus?
   public let calendarEventIsRecurring: Bool
   public let calendarEventDescription: String
-  public let calendarEventDescriptionIsTruncated: Bool
 }
 
 public enum MonetaryAmountDisplaySignStyle: Sendable, Equatable {
