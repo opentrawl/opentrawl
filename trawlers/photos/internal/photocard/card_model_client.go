@@ -2,6 +2,9 @@ package photocard
 
 import (
 	"context"
+	"os"
+	"slices"
+	"strings"
 	"time"
 
 	photo "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/photo"
@@ -38,6 +41,14 @@ type CardModelRefusedAccessError struct {
 }
 
 func (refusal *CardModelRefusedAccessError) Error() string { return refusal.CardModelRefusalMessage }
+
+// environmentWithout is this process's environment minus one variable, for a
+// command that would bill an API key instead of the signed-in account.
+func environmentWithout(variableName string) []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, variableName+"=")
+	})
+}
 
 // One card can take a thinking model several minutes.
 const cardModelCallTimeout = 6 * time.Minute

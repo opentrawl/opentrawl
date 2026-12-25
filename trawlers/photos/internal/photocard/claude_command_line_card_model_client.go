@@ -137,6 +137,7 @@ func (client *ClaudeCommandLineCardModelClient) AnswerPhotoCardModelInput(ctx co
 	}
 	claudeCommand := exec.CommandContext(callContext, "claude", claudeArgs...)
 	claudeCommand.Dir = emptyWorkingFolder
+	claudeCommand.Env = environmentWithout("ANTHROPIC_API_KEY")
 	claudeCommand.Stdin = bytes.NewReader(inputPayload)
 	var standardOutput, standardError bytes.Buffer
 	claudeCommand.Stdout = &standardOutput

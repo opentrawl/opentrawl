@@ -116,6 +116,7 @@ func (client *CodexCommandLineCardModelClient) AnswerPhotoCardModelInput(ctx con
 	}
 	codexArgs = append(codexArgs, "--image", pictureJPEGFilePath, "--json", "-")
 	codexCommand := exec.CommandContext(callContext, "codex", codexArgs...)
+	codexCommand.Env = environmentWithout("CODEX_API_KEY")
 	codexCommand.Stdin = strings.NewReader(photoCardModelInputText)
 	var standardOutput, standardError bytes.Buffer
 	codexCommand.Stdout = &standardOutput
