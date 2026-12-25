@@ -1,14 +1,7 @@
 import Foundation
 
-struct OpenTrawlCommandTextOutput: Sendable, Equatable {
-  let text: String
-  let exitCode: Int32
-
-  var succeeded: Bool { exitCode == 0 }
-}
-
 protocol OpenTrawlCommandRunning: Sendable {
-  func runTrawl(arguments: [String]) async -> OpenTrawlCommandTextOutput
+  func runTrawl(arguments: [String]) async -> String
   func stopRunningTrawl() async
 }
 
@@ -23,12 +16,9 @@ actor PackagedOpenTrawlCommandRunner: OpenTrawlCommandRunning {
     self.outputColumnCount = outputColumnCount
   }
 
-  func runTrawl(arguments: [String]) async -> OpenTrawlCommandTextOutput {
+  func runTrawl(arguments: [String]) async -> String {
     guard FileManager.default.isExecutableFile(atPath: helperURL.path) else {
-      return OpenTrawlCommandTextOutput(
-        text: OperationalCopy.CommandDemo.helperUnavailableOutput,
-        exitCode: -1
-      )
+      return OperationalCopy.CommandDemo.helperUnavailableOutput
     }
 
     let commandOutput = Pipe()
@@ -46,10 +36,7 @@ actor PackagedOpenTrawlCommandRunner: OpenTrawlCommandRunning {
       try process.run()
       activeProcess = process
     } catch {
-      return OpenTrawlCommandTextOutput(
-        text: OperationalCopy.CommandDemo.commandFailedOutput,
-        exitCode: -1
-      )
+      return OperationalCopy.CommandDemo.commandFailedOutput
     }
 
     let outputReader = Task.detached {
@@ -69,10 +56,7 @@ actor PackagedOpenTrawlCommandRunner: OpenTrawlCommandRunning {
     if activeProcess === process {
       activeProcess = nil
     }
-    return OpenTrawlCommandTextOutput(
-      text: String(decoding: data, as: UTF8.self),
-      exitCode: process.terminationStatus
-    )
+    return String(decoding: data, as: UTF8.self)
   }
 
   func stopRunningTrawl() async {

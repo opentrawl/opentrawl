@@ -81,6 +81,7 @@ actor OpenTrawlCommandDemoJourney {
     self.client = client
   }
 
+  /// Nil when there is no search result to open.
   func resolveCommandArguments(
     for instruction: OpenTrawlCommandDemoInstruction
   ) async -> [String]? {
@@ -90,18 +91,13 @@ actor OpenTrawlCommandDemoJourney {
     case .runTrawl(let arguments):
       return arguments
     case .searchArchive:
-      guard
-        let response = try? await client.search(
-          TrawlArchiveSearchRequest(
-            searchQueryText: OpenTrawlCommandDemoScript.searchQueryText,
-            maximumReturnedSearchMatchCount: 5
-          )
-        ),
-        let firstSearchResult = response.searchMatchesInDisplayOrder.first
-      else {
-        return nil
-      }
-      newestSearchResultLink = firstSearchResult.trawlLink
+      let response = try? await client.search(
+        TrawlArchiveSearchRequest(
+          searchQueryText: OpenTrawlCommandDemoScript.searchQueryText,
+          maximumReturnedSearchMatchCount: 5
+        )
+      )
+      newestSearchResultLink = response?.searchMatchesInDisplayOrder.first?.trawlLink
       return [
         "search", OpenTrawlCommandDemoScript.searchQueryText,
         "--limit", "5",

@@ -89,8 +89,12 @@ final class OpenTrawlCommandDemoPlayback {
           for: currentStep.instruction
         )
       else {
-        phase = .finished
-        return
+        guard canAdvance else {
+          phase = .finished
+          return
+        }
+        currentStepIndex += 1
+        continue
       }
       guard await typeCurrentCommand(arguments: resolvedArguments) else { return }
 
@@ -104,12 +108,8 @@ final class OpenTrawlCommandDemoPlayback {
         let output = await commandRunner.runTrawl(arguments: resolvedArguments)
         guard !Task.isCancelled else { return }
         guard await reveal(output: output) else { return }
-        guard output.succeeded else {
-          phase = .finished
-          return
-        }
         phase = .dwelling
-        completedCommandDwell = Self.readingTime(for: output.text)
+        completedCommandDwell = Self.readingTime(for: output)
       }
 
       guard await sleepUnlessCancelled(for: completedCommandDwell) else {
@@ -154,15 +154,15 @@ final class OpenTrawlCommandDemoPlayback {
     return !Task.isCancelled
   }
 
-  private func reveal(output: OpenTrawlCommandTextOutput) async -> Bool {
+  private func reveal(output: String) async -> Bool {
     phase = .revealingOutput
     switch outputPresentation {
     case .immediate:
-      visibleOutput = output.text
+      visibleOutput = output
       return !Task.isCancelled
     case .animated:
       visibleOutput = ""
-      var remainingOutput = output.text[...]
+      var remainingOutput = output[...]
       while !remainingOutput.isEmpty {
         let chunkEnd =
           remainingOutput.index(
