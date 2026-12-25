@@ -22,7 +22,9 @@ It supports three explicit source paths:
    asked for separately. Search leaves out most mentions more than a few days
    old, so a gap in mentions is filled only in part. Requests are paced,
    with a 15-minute cooldown, per-endpoint rate-limit tracking and a
-   session-expiry circuit breaker.
+   session-expiry circuit breaker. Each update also reads up to 200 posts by ID,
+   for the text of X Articles, for posts an archive import left without counts,
+   and to bring the counts on your own posts up to date.
 2. **Official X API v2 (`source = "official_api"`):** refreshes authored posts,
    mentions, likes, bookmarks and engagement counts with OAuth credentials in
    `~/.opentrawl/twitter/credentials.toml` (`0600`), metered locally against a

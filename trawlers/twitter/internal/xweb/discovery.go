@@ -26,9 +26,10 @@ const (
 
 var (
 	fallbackGraphQLQueryIDs = map[string][]string{
-		"Bookmarks":      {"RV1g3b8n_SGOHwkqKYSCFw", "tmd4ifV8RHltzn8ymGg1aw"},
-		"Likes":          {"JR2gceKucIKcVNB_9JkhsA"},
-		"SearchTimeline": {"M1jEez78PEfVfbQLvlWMvQ", "5h0kNbk3ii97rmfY6CdgAA", "Tp1sewRU1AsZpBWhqCZicQ"},
+		"Bookmarks":             {"RV1g3b8n_SGOHwkqKYSCFw", "tmd4ifV8RHltzn8ymGg1aw"},
+		"Likes":                 {"JR2gceKucIKcVNB_9JkhsA"},
+		"TweetResultsByRestIds": {"BWy5aoI-WvwbeSiHUIf2Hw"},
+		"SearchTimeline":        {"M1jEez78PEfVfbQLvlWMvQ", "5h0kNbk3ii97rmfY6CdgAA", "Tp1sewRU1AsZpBWhqCZicQ"},
 	}
 
 	defaultViewerProvidedVariables = []string{
@@ -66,12 +67,12 @@ var (
 			idIdx:   2,
 		},
 		{
-			pattern: regexp.MustCompile(`operationName\s*[:=]\s*["'](Bookmarks|Likes|SearchTimeline)["'][^}]{0,200}?queryId\s*[:=]\s*["']([^"']+)["']`),
+			pattern: regexp.MustCompile(`operationName\s*[:=]\s*["'](Bookmarks|Likes|SearchTimeline|TweetResultsByRestIds)["'][^}]{0,200}?queryId\s*[:=]\s*["']([^"']+)["']`),
 			opIdx:   1,
 			idIdx:   2,
 		},
 		{
-			pattern: regexp.MustCompile(`queryId\s*[:=]\s*["']([^"']+)["'][^}]{0,200}?operationName\s*[:=]\s*["'](Bookmarks|Likes|SearchTimeline)["']`),
+			pattern: regexp.MustCompile(`queryId\s*[:=]\s*["']([^"']+)["'][^}]{0,200}?operationName\s*[:=]\s*["'](Bookmarks|Likes|SearchTimeline|TweetResultsByRestIds)["']`),
 			opIdx:   2,
 			idIdx:   1,
 		},
@@ -179,9 +180,10 @@ func (c *Client) discoverFromXBundles(ctx context.Context) (discoveredWebClientM
 	seen := map[string]struct{}{}
 	remainingBytes := maxDiscoveryBytes
 	targets := map[string]bool{
-		"Bookmarks":      true,
-		"Likes":          true,
-		"SearchTimeline": true,
+		"Bookmarks":             true,
+		"Likes":                 true,
+		"SearchTimeline":        true,
+		"TweetResultsByRestIds": true,
 	}
 	foundOps := map[string]bool{}
 	foundBearer := false

@@ -104,18 +104,7 @@ type rawGraphQLTweetResult struct {
 			} `json:"result"`
 		} `json:"note_tweet_results"`
 	} `json:"note_tweet"`
-	Article *struct {
-		Title          string `json:"title"`
-		PlainText      string `json:"plain_text"`
-		PreviewText    string `json:"preview_text"`
-		ArticleResults *struct {
-			Result *struct {
-				Title       string `json:"title"`
-				PlainText   string `json:"plain_text"`
-				PreviewText string `json:"preview_text"`
-			} `json:"result"`
-		} `json:"article_results"`
-	} `json:"article"`
+	Article            *graphqlArticleHolder `json:"article"`
 	QuotedStatusResult *struct {
 		Result json.RawMessage `json:"result"`
 	} `json:"quoted_status_result"`
@@ -334,42 +323,26 @@ func unwrapGraphQLUser(user *rawGraphQLUserResult) *rawGraphQLUserResult {
 }
 
 func extractGraphQLTweetText(parsed *rawGraphQLTweetResult) string {
-	if parsed.Article != nil {
-		var title, body string
-		if parsed.Article.ArticleResults != nil && parsed.Article.ArticleResults.Result != nil {
-			title = strings.TrimSpace(parsed.Article.ArticleResults.Result.Title)
-			body = firstNonEmptyString(
-				parsed.Article.ArticleResults.Result.PlainText,
-				parsed.Article.ArticleResults.Result.PreviewText,
-			)
-		}
-		if title == "" {
-			title = strings.TrimSpace(parsed.Article.Title)
-		}
-		if body == "" {
-			body = firstNonEmptyString(parsed.Article.PlainText, parsed.Article.PreviewText)
-		}
-		if title != "" && body != "" && !strings.HasPrefix(body, title) {
-			return title + "\n\n" + body
-		}
-		if body != "" {
-			return body
-		}
-		if title != "" {
-			return title
-		}
+	postText := ""
+	if parsed.Legacy != nil {
+		postText = strings.TrimSpace(parsed.Legacy.FullText)
 	}
 	if parsed.NoteTweet != nil &&
 		parsed.NoteTweet.NoteTweetResults != nil &&
 		parsed.NoteTweet.NoteTweetResults.Result != nil {
 		if noteText := strings.TrimSpace(parsed.NoteTweet.NoteTweetResults.Result.Text); noteText != "" {
-			return noteText
+			postText = noteText
 		}
 	}
-	if parsed.Legacy != nil {
-		return strings.TrimSpace(parsed.Legacy.FullText)
+	articleText := parsed.Article.article().text()
+	if articleText == "" {
+		return postText
 	}
-	return ""
+	// Most Articles are posted as nothing but the link to themselves.
+	if strings.HasPrefix(postText, "https://t.co/") && !strings.ContainsAny(postText, " \n") {
+		return articleText
+	}
+	return postText + "\n\n" + articleText
 }
 
 func parseTwitterCreatedAt(raw string) time.Time {

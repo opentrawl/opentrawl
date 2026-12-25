@@ -22,6 +22,7 @@ const (
 	webSessionPagesPerTimelineUpdate    = 5
 	webSessionPagesPerDirectMessageSync = 3
 	webSessionPagesPerFullUpdate        = 50
+	webSessionPostLookupsPerUpdate      = 2
 	// X puts a post someone bookmarks or likes again back at the top, so one
 	// archived post does not show that everything below it is archived too.
 	consecutiveArchivedPostsThatEndTimelineWalk = 3
@@ -154,6 +155,9 @@ func (s *webUpdateRunner) run() error {
 		if err := s.syncTimeline(timeline); err != nil {
 			return err
 		}
+	}
+	if err := s.lookUpPosts(); err != nil {
+		return err
 	}
 	if err := s.syncDirectMessages(account.UserID); err != nil {
 		return err
@@ -297,7 +301,7 @@ func (s *webUpdateRunner) syncTimeline(timeline webAccountTimeline) error {
 			if err != nil {
 				return err
 			}
-			archivePage.Tweets = append(archivePage.Tweets, storeTweetFromWeb(webTweet, now))
+			archivePage.TimelineTweets = append(archivePage.TimelineTweets, storeTweetFromWeb(webTweet, now))
 			if !archived {
 				newPosts++
 				archivePage.Roles = append(archivePage.Roles, store.Role{TweetID: webTweet.ID, Role: timeline.role, FirstSeenAt: now, LastSeenAt: now})
@@ -382,6 +386,49 @@ func postIDIsOlder(left, right string) bool {
 		return len(left) < len(right)
 	}
 	return left < right
+}
+
+// lookUpPosts reads posts one by one for what timelines leave out or let go
+// stale: X Article bodies and the counts of posts no longer near the top.
+func (s *webUpdateRunner) lookUpPosts() error {
+	if _, cooling, err := s.endpointInCooldown(xweb.WebEndpointPosts); err != nil {
+		return err
+	} else if cooling {
+		s.rateLimited = append(s.rateLimited, "posts")
+		return nil
+	}
+	for range webSessionPostLookupsPerUpdate {
+		now := s.now()
+		postIDs, err := s.st.PostsToLookUpOnX(s.r.ctx, now, xweb.MaximumPostsPerLookup)
+		if err != nil || len(postIDs) == 0 {
+			return err
+		}
+		page, xAnsweredForEveryPost, err := s.client.FetchPostsByID(s.r.ctx, postIDs)
+		var rateLimited *xweb.WebRateLimitedError
+		if errors.As(err, &rateLimited) {
+			s.rateLimited = append(s.rateLimited, "posts")
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("look up X posts: %w", err)
+		}
+		archivePage := store.LivePage{UpdatedAt: now}
+		returnedPostIDs := make(map[string]struct{}, len(page.Tweets))
+		for _, webTweet := range page.Tweets {
+			returnedPostIDs[webTweet.ID] = struct{}{}
+			archivePage.Tweets = append(archivePage.Tweets, storeTweetFromWeb(webTweet, now))
+		}
+		for _, postID := range postIDs {
+			if _, returned := returnedPostIDs[postID]; returned || xAnsweredForEveryPost {
+				archivePage.TweetLookups = append(archivePage.TweetLookups, store.TweetLookup{TweetID: postID, ShownByX: returned})
+			}
+		}
+		if err := s.st.CommitLivePage(s.r.ctx, archivePage); err != nil {
+			return err
+		}
+		s.reportProgress("posts", int64(len(page.Tweets)), int64(len(postIDs)), fmt.Sprintf("looked up %d posts; X showed %d", len(postIDs), len(page.Tweets)))
+	}
+	return nil
 }
 
 func (s *webUpdateRunner) syncDirectMessages(ownerUserID string) error {

@@ -221,7 +221,7 @@ func (c *Client) FetchBookmarksPage(ctx context.Context, count int, cursor strin
 	if strings.TrimSpace(cursor) != "" {
 		variables["cursor"] = strings.TrimSpace(cursor)
 	}
-	return c.fetchGraphQLTimeline(ctx, WebEndpointBookmarks, "Bookmarks", http.MethodGet, variables, bookmarksFeatures(), nil, extractBookmarksInstructions)
+	return c.fetchGraphQLTimeline(ctx, WebEndpointBookmarks, "Bookmarks", http.MethodGet, variables, bookmarksFeatures(), extractBookmarksInstructions)
 }
 
 func (c *Client) FetchLikesPage(ctx context.Context, userID string, count int, cursor string) (WebTimelinePage, error) {
@@ -239,7 +239,7 @@ func (c *Client) FetchLikesPage(ctx context.Context, userID string, count int, c
 	if strings.TrimSpace(cursor) != "" {
 		variables["cursor"] = strings.TrimSpace(cursor)
 	}
-	return c.fetchGraphQLTimeline(ctx, WebEndpointLikes, "Likes", http.MethodGet, variables, timelineFeatures(), nil, extractUserTimelineInstructions)
+	return c.fetchGraphQLTimeline(ctx, WebEndpointLikes, "Likes", http.MethodGet, variables, timelineFeatures(), extractUserTimelineInstructions)
 }
 
 // FetchSearchPage reads one page of X search results, newest post first. Its
@@ -254,7 +254,7 @@ func (c *Client) FetchSearchPage(ctx context.Context, searchQuery string, count 
 		"count":       count,
 		"querySource": "typed_query",
 		"product":     "Latest",
-	}, searchFeatures(), nil, extractSearchTimelineInstructions)
+	}, searchFeatures(), extractSearchTimelineInstructions)
 	if err != nil {
 		return page, err
 	}
@@ -271,6 +271,46 @@ func (c *Client) FetchSearchPage(ctx context.Context, searchQuery string, count 
 		page.NextCursor = strconv.FormatInt(lowestPostID-1, 10)
 	}
 	return page, nil
+}
+
+// MaximumPostsPerLookup is how many posts X returns for one FetchPostsByID.
+const MaximumPostsPerLookup = 100
+
+// FetchPostsByID reads posts with their current counts and the whole text of
+// X Articles, which timelines leave out. When X answered for every post, one
+// that is absent from the page is one X no longer shows.
+func (c *Client) FetchPostsByID(ctx context.Context, postIDs []string) (page WebTimelinePage, xAnsweredForEveryPost bool, err error) {
+	variables := map[string]any{
+		"tweetIds":               postIDs,
+		"includePromotedContent": false,
+		"withBirdwatchNotes":     false,
+		"withVoice":              true,
+		"withCommunity":          true,
+	}
+	fieldToggles := map[string]bool{"withArticleRichContentState": true}
+	page.RateLimit, err = c.fetchGraphQL(ctx, WebEndpointPosts, "TweetResultsByRestIds", http.MethodGet, variables, searchFeatures(), fieldToggles, func(body []byte) error {
+		var response struct {
+			Data struct {
+				TweetResult []graphqlTweetResultsHolder `json:"tweetResult"`
+			} `json:"data"`
+			Errors []json.RawMessage `json:"errors"`
+		}
+		if err := json.Unmarshal(body, &response); err != nil {
+			return fmt.Errorf("decode TweetResultsByRestIds response: %w", err)
+		}
+		if err := checkGraphQLErrors(body, len(response.Data.TweetResult) > 0); err != nil {
+			return err
+		}
+		xAnsweredForEveryPost = len(response.Errors) == 0
+		for _, result := range response.Data.TweetResult {
+			if tweet, profile, ok := decodeGraphQLTweet(result.Result); ok {
+				page.Tweets = append(page.Tweets, tweet)
+				page.Profiles = append(page.Profiles, profile)
+			}
+		}
+		return nil
+	})
+	return page, xAnsweredForEveryPost, err
 }
 
 func (c *Client) FetchDirectMessageInboxInitialState(ctx context.Context, ownerUserID string) (WebDirectMessageInboxPage, error) {
@@ -336,100 +376,106 @@ func (c *Client) fetchGraphQLTimeline(
 	method string,
 	variables map[string]any,
 	features map[string]bool,
-	fieldToggles map[string]any,
 	extract instructionExtractor,
 ) (WebTimelinePage, error) {
-	page, needRefresh, err := c.fetchGraphQLTimelineAttempt(ctx, endpoint, operation, method, variables, features, fieldToggles, extract)
-	if err == nil || !needRefresh {
-		return page, err
-	}
-	_, _ = c.ensureWebMetadata(ctx, true)
-	page, _, err = c.fetchGraphQLTimelineAttempt(ctx, endpoint, operation, method, variables, features, fieldToggles, extract)
+	var page WebTimelinePage
+	rateLimit, err := c.fetchGraphQL(ctx, endpoint, operation, method, variables, features, nil, func(body []byte) error {
+		instructions, err := extract(body)
+		if err != nil {
+			return err
+		}
+		page.Tweets, page.Profiles, page.NextCursor = parseTimelineInstructions(instructions)
+		return nil
+	})
+	page.RateLimit = rateLimit
 	return page, err
 }
 
-func (c *Client) fetchGraphQLTimelineAttempt(
+// fetchGraphQL sends one X web GraphQL query. When X no longer accepts any
+// known ID for the query, it looks for the current one and tries again.
+func (c *Client) fetchGraphQL(
 	ctx context.Context,
 	endpoint WebEndpointName,
 	operation string,
 	method string,
 	variables map[string]any,
 	features map[string]bool,
-	fieldToggles map[string]any,
-	extract instructionExtractor,
-) (WebTimelinePage, bool, error) {
+	fieldToggles map[string]bool,
+	decode func([]byte) error,
+) (RateLimitObservation, error) {
+	rateLimit, queryIDsAreOutdated, err := c.fetchGraphQLWithKnownQueryIDs(ctx, endpoint, operation, method, variables, features, fieldToggles, decode)
+	if err == nil || !queryIDsAreOutdated {
+		return rateLimit, err
+	}
+	_, _ = c.ensureWebMetadata(ctx, true)
+	rateLimit, _, err = c.fetchGraphQLWithKnownQueryIDs(ctx, endpoint, operation, method, variables, features, fieldToggles, decode)
+	return rateLimit, err
+}
+
+func (c *Client) fetchGraphQLWithKnownQueryIDs(
+	ctx context.Context,
+	endpoint WebEndpointName,
+	operation string,
+	method string,
+	variables map[string]any,
+	features map[string]bool,
+	fieldToggles map[string]bool,
+	decode func([]byte) error,
+) (rateLimit RateLimitObservation, queryIDsAreOutdated bool, err error) {
 	varsJSON, err := json.Marshal(variables)
 	if err != nil {
-		return WebTimelinePage{}, false, err
+		return RateLimitObservation{}, false, err
 	}
 	featuresJSON, err := json.Marshal(features)
 	if err != nil {
-		return WebTimelinePage{}, false, err
+		return RateLimitObservation{}, false, err
 	}
-	var togglesJSON []byte
-	if len(fieldToggles) > 0 {
-		togglesJSON, err = json.Marshal(fieldToggles)
-		if err != nil {
-			return WebTimelinePage{}, false, err
-		}
+	togglesJSON, err := json.Marshal(fieldToggles)
+	if err != nil {
+		return RateLimitObservation{}, false, err
 	}
 
-	candidates := c.queryIDCandidates(ctx, operation)
-	hadQueryMismatch := false
-	var lastErr error
-	for _, queryID := range candidates {
+	lastErr := fmt.Errorf("web %s had no query ids", operation)
+	for _, queryID := range c.queryIDCandidates(ctx, operation) {
 		params := url.Values{}
 		params.Set("variables", string(varsJSON))
 		var postBody []byte
 		if method == http.MethodPost {
-			payload := map[string]any{
+			postBody, err = json.Marshal(map[string]any{
 				"features": features,
 				"queryId":  queryID,
-			}
-			postBody, err = json.Marshal(payload)
+			})
 			if err != nil {
-				return WebTimelinePage{}, false, err
+				return RateLimitObservation{}, false, err
 			}
 		} else {
 			params.Set("features", string(featuresJSON))
-			if len(togglesJSON) > 0 {
+			if len(fieldToggles) > 0 {
 				params.Set("fieldToggles", string(togglesJSON))
 			}
 		}
 		path := fmt.Sprintf("/i/api/graphql/%s/%s?%s", queryID, operation, params.Encode())
-		body, obs, statusCode, reqErr := c.doWebRequest(ctx, endpoint, method, path, postBody, "")
-		if reqErr != nil {
-			return WebTimelinePage{}, false, reqErr
+		body, obs, statusCode, err := c.doWebRequest(ctx, endpoint, method, path, postBody, "")
+		if err != nil {
+			return obs, false, err
 		}
 		if statusCode == http.StatusNotFound || statusCode == http.StatusUnprocessableEntity {
-			hadQueryMismatch = true
+			queryIDsAreOutdated = true
 			lastErr = fmt.Errorf("web %s failed with HTTP %d", operation, statusCode)
 			continue
 		}
 		if statusCode < 200 || statusCode >= 300 {
-			return WebTimelinePage{}, false, fmt.Errorf("web %s failed with HTTP %d", operation, statusCode)
+			return obs, false, fmt.Errorf("web %s failed with HTTP %d", operation, statusCode)
 		}
-		instructions, parseErr := extract(body)
-		if parseErr != nil {
-			if errors.Is(parseErr, errGraphQLValidationFailed) {
-				hadQueryMismatch = true
-				lastErr = parseErr
-				continue
-			}
-			return WebTimelinePage{}, false, parseErr
+		err = decode(body)
+		if errors.Is(err, errGraphQLValidationFailed) {
+			queryIDsAreOutdated = true
+			lastErr = err
+			continue
 		}
-		tweets, profiles, nextCursor := parseTimelineInstructions(instructions)
-		return WebTimelinePage{
-			Tweets:     tweets,
-			Profiles:   profiles,
-			NextCursor: nextCursor,
-			RateLimit:  obs,
-		}, false, nil
+		return obs, false, err
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("web %s had no query ids", operation)
-	}
-	return WebTimelinePage{}, hadQueryMismatch, lastErr
+	return RateLimitObservation{}, queryIDsAreOutdated, lastErr
 }
 
 func (c *Client) doWebRequest(

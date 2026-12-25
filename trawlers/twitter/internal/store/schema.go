@@ -31,6 +31,12 @@ create table if not exists tweet_roles (
 	primary key(tweet_id, role)
 );
 
+create table if not exists tweet_lookups (
+	tweet_id text primary key references tweets(id) on delete cascade,
+	looked_up_at text not null,
+	shown_by_x integer not null
+);
+
 create table if not exists profiles (
 	author_id text primary key,
 	handle text,

@@ -45,13 +45,17 @@ type UpdateStateUpdate struct {
 }
 
 type LivePage struct {
-	Tweets      []Tweet
-	Roles       []Role
-	Profiles    []Profile
-	States      []UpdateStateUpdate
-	SpendMonth  string
-	SpendMicros int64
-	UpdatedAt   time.Time
+	// Tweets replace what the archive holds for them.
+	Tweets []Tweet
+	// TimelineTweets only refresh the counts of a tweet archived with counts.
+	TimelineTweets []Tweet
+	TweetLookups   []TweetLookup
+	Roles          []Role
+	Profiles       []Profile
+	States         []UpdateStateUpdate
+	SpendMonth     string
+	SpendMicros    int64
+	UpdatedAt      time.Time
 }
 
 func (s *Store) UpdateState(ctx context.Context, kind string) (UpdateState, error) {
@@ -93,7 +97,14 @@ func (s *Store) CommitLivePage(ctx context.Context, page LivePage) error {
 		if err := upsertProfiles(ctx, tx, page.Profiles, now); err != nil {
 			return err
 		}
-		if err := upsertTweets(ctx, tx, page.Tweets, now); err != nil {
+		timelineTweetsToArchive, err := refreshCountsOfArchivedTweets(ctx, tx, page.TimelineTweets)
+		if err != nil {
+			return err
+		}
+		if err := upsertTweets(ctx, tx, append(timelineTweetsToArchive, page.Tweets...), now); err != nil {
+			return err
+		}
+		if err := upsertTweetLookups(ctx, tx, page.TweetLookups, now); err != nil {
 			return err
 		}
 		if err := upsertRoles(ctx, tx, page.Roles, now); err != nil {

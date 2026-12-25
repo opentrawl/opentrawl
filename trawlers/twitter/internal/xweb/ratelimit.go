@@ -20,6 +20,7 @@ const (
 	WebEndpointBookmarks WebEndpointName = "bookmarks"
 	WebEndpointLikes     WebEndpointName = "likes"
 	WebEndpointSearch    WebEndpointName = "search"
+	WebEndpointPosts     WebEndpointName = "posts"
 	WebEndpointDMs       WebEndpointName = "dms"
 )
 
