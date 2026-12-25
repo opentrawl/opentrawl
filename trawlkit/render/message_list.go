@@ -80,7 +80,13 @@ func writeMessageListRows(writer io.Writer, rows []messageListDisplayRow) error 
 			}
 			tableRow = append(tableRow, openedMessageMarker)
 		}
-		tableRow = append(tableRow, row.when, row.displayedMessageOrMedia, row.who)
+		displayedMessageOrMedia := row.displayedMessageOrMedia
+		if !row.openedMessage {
+			// Each paragraph would use up one of the few lines a row may have,
+			// so a short message of four paragraphs would be cut at any width.
+			displayedMessageOrMedia = compactTableCell(displayedMessageOrMedia)
+		}
+		tableRow = append(tableRow, row.when, displayedMessageOrMedia, row.who)
 		if showWhere {
 			tableRow = append(tableRow, row.where)
 		}
