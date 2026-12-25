@@ -39,7 +39,6 @@ public struct ProcessTrawlClient: TrawlClient {
   private static let logger = Logger(subsystem: "app.opentrawl.trawl", category: "helper")
   private static let searchDeadline: Duration = .seconds(10)
   private static let operationDeadline: Duration = .seconds(30)
-  private static let updateDeadline: Duration = .seconds(31 * 60)
 
   private let binaryURL: URL
   private let stateRoot: String?
@@ -68,11 +67,10 @@ public struct ProcessTrawlClient: TrawlClient {
     let arguments =
       ["__app", "update"]
       + registeredTrawlers.flatMap { ["--trawler", $0.registeredTrawlerIdentity] }
-    return try await federatedTrawlerArchiveUpdateOperation(
-      arguments: arguments,
-      deadline: Self.updateDeadline,
-      progress: progress
-    )
+    let events = TrawlerArchiveUpdateEventRecorder(progress: progress)
+    // A first import can take hours. The helper stops an app that falls silent.
+    _ = try await run(arguments: arguments, deadline: nil, receivePayload: events.receive)
+    return try events.result()
   }
 
   public func search(_ request: TrawlArchiveSearchRequest) async throws
@@ -129,7 +127,7 @@ public struct ProcessTrawlClient: TrawlClient {
 
   private func response<Message>(
     arguments: [String],
-    deadline: Duration?,
+    deadline: Duration,
     as messageType: Message.Type
   ) async throws -> Message where Message: SwiftProtobuf.Message {
     let result = try await run(arguments: arguments, deadline: deadline)
@@ -141,20 +139,6 @@ public struct ProcessTrawlClient: TrawlClient {
     } catch {
       throw TrawlClientError.invalidProtobuf
     }
-  }
-
-  private func federatedTrawlerArchiveUpdateOperation(
-    arguments: [String],
-    deadline: Duration?,
-    progress: @escaping @Sendable (TrawlerArchiveUpdateProgress) -> Void
-  ) async throws -> FederatedTrawlerArchiveUpdateOperation {
-    let events = TrawlerArchiveUpdateEventRecorder(progress: progress)
-    _ = try await run(
-      arguments: arguments,
-      deadline: deadline,
-      receivePayload: events.receive
-    )
-    return try events.result()
   }
 
   private func run(
