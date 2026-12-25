@@ -45,15 +45,20 @@ func mergeAccounts(existing map[string][]string, incoming map[string][]string) m
 // contactMatchPolicy is the single policy boundary for identity grouping.
 //
 // Source contacts are graph nodes. A normalised account, email or phone is an
-// edge that may join two nodes into one Person. An identifier that appears on
-// multiple contacts within any one source snapshot is not person-unique (for
-// example, a household landline on two Apple cards), so ambiguousIdentityKeys
-// removes that edge everywhere. Provider record IDs remain authoritative for
-// tracking one source contact across updates. Display names are not identity
-// evidence. The source-contact -> person_id link stores the grouping; source
-// facts themselves are never flattened or deleted by a merge.
+// edge that may join two nodes into one Person. A person writes an address book
+// by hand, so an identifier on two of its cards may be shared (for example, a
+// household landline), and ambiguousIdentityKeys removes that edge everywhere.
+// In a message archive the address is the correspondent, so two entries with
+// the same address are the same Person. Provider record IDs remain
+// authoritative for tracking one source contact across updates. Display names
+// are not identity evidence. The source-contact -> person_id link stores the
+// grouping; source facts themselves are never flattened or deleted by a merge.
 type contactMatchPolicy struct {
 	ambiguousIdentityKeys map[string]bool
+	// An address book often stores a number as dialled inside its country, such
+	// as 06..., while messaging apps store +316.... The two are one number when
+	// exactly one archived international number ends in the national digits.
+	internationalPhoneByNationalPhone map[string]string
 }
 
 func (p contactMatchPolicy) allowsIdentityKey(key string) bool {
@@ -88,8 +93,8 @@ func matchContact(people []model.Person, contact model.SourceContact, policy con
 	}
 	for i, person := range people {
 		for _, phone := range contact.Phones {
-			key := phoneIdentityKey(phone.Value)
-			if policy.allowsIdentityKey(key) && personHasPhone(person, strings.TrimPrefix(key, "phone:")) {
+			key := policy.phoneIdentityKey(phone.Value)
+			if policy.allowsIdentityKey(key) && personHasPhone(person, key, policy) {
 				return i
 			}
 		}
@@ -101,7 +106,7 @@ func strongIdentifiersContradict(person model.Person, contact model.SourceContac
 	if valuesContradict(contactValueSet(person.Emails, emailIdentityKey, policy), contactValueSet(contact.Emails, emailIdentityKey, policy)) {
 		return true
 	}
-	if valuesContradict(contactValueSet(person.Phones, phoneIdentityKey, policy), contactValueSet(contact.Phones, phoneIdentityKey, policy)) {
+	if valuesContradict(contactValueSet(person.Phones, policy.phoneIdentityKey, policy), contactValueSet(contact.Phones, policy.phoneIdentityKey, policy)) {
 		return true
 	}
 	for service, incoming := range cleanAccounts(contact.Accounts) {
@@ -158,8 +163,12 @@ func emailIdentityKey(value string) string {
 	return ""
 }
 
-func phoneIdentityKey(value string) string {
-	if value = model.NormalizePhone(value); value != "" {
+func (p contactMatchPolicy) phoneIdentityKey(value string) string {
+	value = model.NormalizePhone(value)
+	if international := p.internationalPhoneByNationalPhone[value]; international != "" {
+		value = international
+	}
+	if value != "" {
 		return "phone:" + value
 	}
 	return ""
@@ -193,9 +202,9 @@ func personHasEmail(person model.Person, email string) bool {
 	return false
 }
 
-func personHasPhone(person model.Person, phone string) bool {
+func personHasPhone(person model.Person, phoneKey string, policy contactMatchPolicy) bool {
 	for _, value := range person.Phones {
-		if model.NormalizePhone(value.Value) == phone {
+		if policy.phoneIdentityKey(value.Value) == phoneKey {
 			return true
 		}
 	}

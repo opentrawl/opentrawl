@@ -82,6 +82,20 @@ func stripCountryCodeTrunkZero(phone string) string {
 	return phone
 }
 
+// InternationalPhonesForNationalPhone lists what a normalised number dialled
+// inside its country, with one trunk zero, could be with a country code.
+func InternationalPhonesForNationalPhone(phone string) []string {
+	subscriber, hasTrunkZero := strings.CutPrefix(phone, "0")
+	if !hasTrunkZero || strings.HasPrefix(subscriber, "0") || !plausibleSubscriberLength(len(subscriber)) {
+		return nil
+	}
+	phones := make([]string, 0, len(trunkZeroCountryCodes))
+	for _, countryCode := range trunkZeroCountryCodes {
+		phones = append(phones, countryCode+subscriber)
+	}
+	return phones
+}
+
 func plausibleSubscriberLength(length int) bool {
 	return length >= 6 && length <= 12
 }
