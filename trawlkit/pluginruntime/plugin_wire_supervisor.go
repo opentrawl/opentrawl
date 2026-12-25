@@ -38,6 +38,9 @@ const (
 	pluginMaxStderrBytes         = 64 * 1024
 )
 
+// pluginInvocationExecutionOptions gives a read a HardDeadline, because somebody
+// waits for its answer. An update or an index export may take as long as it
+// needs, but may not stay silent for longer than IdleWatchdog. Zero is no limit.
 type pluginInvocationExecutionOptions struct {
 	ExecutablePath         string
 	ExecutableArgs         []string
@@ -206,12 +209,13 @@ func supervisePluginStream(
 		waitDone <- cmd.Wait()
 	}()
 
-	watchdogWindow := opts.IdleWatchdog
-	if watchdogWindow <= 0 {
-		watchdogWindow = pluginDefaultReadTimeout
+	var idleWatchdogTimer *time.Timer
+	var idleWatchdogFired <-chan time.Time
+	if opts.IdleWatchdog > 0 {
+		idleWatchdogTimer = time.NewTimer(opts.IdleWatchdog)
+		defer idleWatchdogTimer.Stop()
+		idleWatchdogFired = idleWatchdogTimer.C
 	}
-	watchdogTimer := time.NewTimer(watchdogWindow)
-	defer watchdogTimer.Stop()
 
 	var terminalResult *plugincontract.PluginInvocationResult
 	var stagedBatches []*indexcontract.ArchiveIndexChangeBatch
@@ -222,15 +226,17 @@ func supervisePluginStream(
 		case <-ctx.Done():
 			terminatePluginAndDrain(cmd, waitDone, frames, decodeErrs)
 			return pluginInvocationOutcome{StderrExcerpt: stderrCapture.String()}, ctx.Err()
-		case <-watchdogTimer.C:
+		case <-idleWatchdogFired:
 			terminatePluginAndDrain(cmd, waitDone, frames, decodeErrs)
-			return pluginInvocationOutcome{StderrExcerpt: stderrCapture.String()}, fmt.Errorf("plugin made no progress for %s", watchdogWindow)
+			return pluginInvocationOutcome{StderrExcerpt: stderrCapture.String()}, fmt.Errorf("plugin made no progress for %s", opts.IdleWatchdog)
 		case frame, ok := <-frames:
 			if !ok {
 				frames = nil
 				continue
 			}
-			resetPluginTimer(watchdogTimer, watchdogWindow)
+			if idleWatchdogTimer != nil {
+				idleWatchdogTimer.Reset(opts.IdleWatchdog)
+			}
 			if terminalResult != nil {
 				terminatePluginAndDrain(cmd, waitDone, frames, decodeErrs)
 				return pluginInvocationOutcome{StderrExcerpt: stderrCapture.String()}, errors.New("plugin emitted a frame after its terminal result")
@@ -243,7 +249,7 @@ func supervisePluginStream(
 				stagedBatches = append(stagedBatches, batch)
 			}
 		case decodeErr := <-decodeErrs:
-			waitErr := waitForPluginProcessExit(ctx, cmd, waitDone, watchdogWindow)
+			waitErr := waitForPluginProcessExit(ctx, cmd, waitDone, opts.IdleWatchdog)
 			stderrText := stderrCapture.String()
 			outcome, err := finalizePluginInvocationOutcome(terminalResult, stagedBatches, sideEffectErrors, decodeErr, waitErr, stderrText)
 			if err != nil && errors.Is(ctx.Err(), context.Canceled) {
@@ -399,16 +405,18 @@ func formatPluginProgressLog(progress *worker.Progress) string {
 	return strings.Join(parts, " ")
 }
 
-func waitForPluginProcessExit(ctx context.Context, cmd *exec.Cmd, waitDone <-chan error, watchdog time.Duration) error {
-	timer := time.NewTimer(watchdog)
-	defer timer.Stop()
+func waitForPluginProcessExit(ctx context.Context, cmd *exec.Cmd, waitDone <-chan error, idleWatchdog time.Duration) error {
+	var idleWatchdogFired <-chan time.Time
+	if idleWatchdog > 0 {
+		idleWatchdogFired = time.After(idleWatchdog)
+	}
 	select {
 	case <-ctx.Done():
 		terminatePluginProcess(cmd, waitDone)
 		return ctx.Err()
-	case <-timer.C:
+	case <-idleWatchdogFired:
 		terminatePluginProcess(cmd, waitDone)
-		return fmt.Errorf("plugin did not exit within %s after closing stdout", watchdog)
+		return fmt.Errorf("plugin did not exit within %s after closing stdout", idleWatchdog)
 	case err := <-waitDone:
 		return err
 	}
@@ -458,16 +466,6 @@ func terminatePluginAndDrain(
 			timerC = nil
 		}
 	}
-}
-
-func resetPluginTimer(timer *time.Timer, d time.Duration) {
-	if !timer.Stop() {
-		select {
-		case <-timer.C:
-		default:
-		}
-	}
-	timer.Reset(d)
 }
 
 func pluginProcessExitCode(waitErr error) int {

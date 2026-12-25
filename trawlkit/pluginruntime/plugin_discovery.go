@@ -522,7 +522,6 @@ func loadOrProbePluginManifest(
 			},
 		},
 		HardDeadline: pluginManifestProbeTimeout,
-		IdleWatchdog: pluginManifestProbeTimeout,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("probe plugin manifest %q: %w", filepath.Base(executablePath), err)

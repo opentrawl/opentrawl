@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/control"
@@ -545,7 +546,6 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginSyncArchiveIndex(
 	}
 	outcome, err := p.invokeReadOnlyOperation(ctx, trawlkit.TrawlerExecutorOptions{
 		StateRoot: stateRoot,
-		Timeout:   pluginDefaultUpdateWatchdog,
 	}, &plugincontract.PluginInvocationRequest{
 		Operation: &plugincontract.PluginInvocationRequest_ExportArchiveIndexChanges{
 			ExportArchiveIndexChanges: &plugincontract.PluginExportArchiveIndexChangesOperationRequest{
@@ -782,9 +782,12 @@ func (p *ExternalPluginTrawler) invokeReadOnlyOperation(
 	req.VerbosityLevel = int32(opts.Verbosity)
 	req.IsInternalAppRequest = trawlkit.IsInternalAppRequest(ctx)
 
-	timeout := opts.Timeout
-	if timeout <= 0 {
-		timeout = pluginDefaultReadTimeout
+	hardDeadline, idleWatchdog := opts.Timeout, time.Duration(0)
+	if hardDeadline <= 0 {
+		hardDeadline = pluginDefaultReadTimeout
+	}
+	if _, exportsArchive := req.GetOperation().(*plugincontract.PluginInvocationRequest_ExportArchiveIndexChanges); exportsArchive {
+		hardDeadline, idleWatchdog = 0, pluginDefaultUpdateWatchdog
 	}
 	readOnlyDirs := []string{}
 	if _, statErr := os.Stat(paths.TrawlerArchiveDirectoryPath); statErr == nil {
@@ -797,8 +800,8 @@ func (p *ExternalPluginTrawler) invokeReadOnlyOperation(
 			ReadOnlyDirectoryPaths: readOnlyDirs,
 		},
 		Request:      req,
-		HardDeadline: timeout,
-		IdleWatchdog: timeout,
+		HardDeadline: hardDeadline,
+		IdleWatchdog: idleWatchdog,
 	})
 }
 
