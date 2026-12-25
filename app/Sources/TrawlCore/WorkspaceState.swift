@@ -176,7 +176,6 @@ public struct AppOperabilityState: Sendable, Equatable {
       if failure.failureCode == .permission
         || lowerMessage.contains("operation not permitted")
         || lowerMessage.contains("permission")
-        || lowerMessage.contains("store could not be read")
       {
         return permissionState(id: id, name: name, count: count)
       }
