@@ -43,9 +43,6 @@ func (s *BeeperArchiveStore) ExportArchiveIndexChanges(
 	if err := s.db.QueryRowContext(ctx, `
 select (select coalesce(max(rowid), 0) from beeper_messages), (select count(*) from beeper_chats)
 `).Scan(&highestMessageRowID, &chatCount); err != nil {
-		if isMissingTableError(err) {
-			return nil
-		}
 		return fmt.Errorf("read beeper index cursor state: %w", err)
 	}
 

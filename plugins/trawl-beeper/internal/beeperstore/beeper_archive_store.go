@@ -672,9 +672,6 @@ func (s *BeeperArchiveStore) OptimizeSearchIndex(ctx context.Context) error {
 func (s *BeeperArchiveStore) Status(ctx context.Context) (BeeperArchiveStatus, error) {
 	var out BeeperArchiveStatus
 	if err := s.db.QueryRowContext(ctx, `select count(*) from beeper_accounts`).Scan(&out.AccountCount); err != nil {
-		if isMissingTableError(err) {
-			return out, nil
-		}
 		return out, err
 	}
 	if err := s.db.QueryRowContext(ctx, `select count(*) from beeper_chats`).Scan(&out.ChatCount); err != nil {
@@ -732,9 +729,6 @@ group by lower(n.network)
 order by 4 desc, 3 desc, lower(n.network) asc
 `)
 	if err != nil {
-		if isMissingTableError(err) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
@@ -796,8 +790,4 @@ func timeFromUnix(sec int64) time.Time {
 		return time.Time{}
 	}
 	return time.Unix(sec, 0).UTC()
-}
-
-func isMissingTableError(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "no such table")
 }

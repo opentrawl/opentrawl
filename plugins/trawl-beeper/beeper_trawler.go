@@ -145,6 +145,7 @@ func (t *BeeperTrawler) TrawlerCommands() []trawlkit.TrawlerCommand {
 			TrawlerCommandDiscoveryPlacement: trawlkit.TrawlerCommandShownOnlyInTrawlerNamespaceHelp,
 			RegisterTrawlerCommandFlags:      t.bindConnectFlags,
 			TrawlerCommandChangesArchive:     true,
+			TrawlerCommandArchiveAccess:      trawlkit.TrawlerCommandArchiveAccessNone,
 			ExecuteTrawlerCommand: func(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
 				return t.runConnect(ctx, req)
 			},
@@ -154,6 +155,7 @@ func (t *BeeperTrawler) TrawlerCommands() []trawlkit.TrawlerCommand {
 			TrawlerCommandHelpDescription:    "Remove the stored Beeper Desktop Bearer token; keep the archive",
 			TrawlerCommandDiscoveryPlacement: trawlkit.TrawlerCommandShownOnlyInTrawlerNamespaceHelp,
 			TrawlerCommandChangesArchive:     true,
+			TrawlerCommandArchiveAccess:      trawlkit.TrawlerCommandArchiveAccessNone,
 			ExecuteTrawlerCommand: func(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
 				return t.runDisconnect(ctx, req)
 			},

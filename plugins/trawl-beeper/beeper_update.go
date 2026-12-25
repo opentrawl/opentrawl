@@ -43,14 +43,14 @@ func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommand
 		return nil, usageFailure(render.OptionMustNotBeNegative("max-pages-per-chat"))
 	}
 
-	token, err := t.resolveBeeperAccessToken(req)
-	if err != nil {
-		return nil, err
-	}
-
 	archiveStore, err := beeperstore.Use(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
 	if err != nil {
 		return nil, archiveFailure(err)
+	}
+
+	token, err := t.resolveBeeperAccessToken(req)
+	if err != nil {
+		return nil, err
 	}
 
 	client, err := beeperapi.NewBeeperDesktopClient(

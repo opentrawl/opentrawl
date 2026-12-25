@@ -81,9 +81,6 @@ left join beeper_chats c on c.chat_id = p.chat_id
 where p.is_self = 0 and trim(p.user_id) <> ''
 `)
 	if err != nil {
-		if isMissingTableError(err) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	defer func() { _ = partRows.Close() }()
