@@ -52,4 +52,4 @@ TrawlKit organizes provider-neutral mechanics by concern so every trawler, CLI c
 - **`control`**, **`log`**, **`secrets`**, **`prototransport`**, **`pluginruntime`**, **`pluginproxy`**, **`pluginsandbox`** — Manifests, structured logging, encrypted plugin secrets, protobuf framing, and sandboxed external plugin execution.
 
 See [`docs/contract.md`](../docs/contract.md) for the complete public control
-contract. See [`AGENTS.md`](AGENTS.md) for the TrawlKit ownership boundary.
+contract.
