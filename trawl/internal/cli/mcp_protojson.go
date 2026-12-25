@@ -240,7 +240,7 @@ func projectFederatedSearchOperationForMCP(
 
 func marshalMCPProtoJSON(message proto.Message) ([]byte, error) {
 	cloned := proto.Clone(message)
-	stripInternalIdentifiersFromProtoMessage(cloned.ProtoReflect())
+	removeFieldsLeftOutForAgents(cloned.ProtoReflect())
 	compact, err := mcpProtoJSONMarshalOptions.Marshal(cloned)
 	if err != nil {
 		return nil, err
@@ -252,20 +252,37 @@ func marshalMCPProtoJSON(message proto.Message) ([]byte, error) {
 	return pretty.Bytes(), nil
 }
 
-// stripInternalIdentifiersFromProtoMessage removes internal database record
-// references, anchors, exact filter handles, and local picture cache paths
-// recursively so MCP ProtoJSON exposes only human/agent-safe links and fields.
-// A trawler's raw failure, which can hold a path, becomes the CLI's sentence.
-func stripInternalIdentifiersFromProtoMessage(message protoreflect.Message) {
+// protoFieldsLeftOutForAgents hold what other parts of trawl need: a local
+// path, hashes and Apple's identifiers, the prompt and raw answer a photo card
+// was made from, and the week counts that draw the Mac app's timeline.
+var protoFieldsLeftOutForAgents = map[protoreflect.FullName]bool{
+	"trawl.photo.OpenedPhotoRecord.cached_picture_file_path":                        true,
+	"trawl.photo.PictureFetchResult.picture_sha256":                                 true,
+	"trawl.photo.PhotoCard.picture_sha256_used":                                     true,
+	"trawl.photo.PhotoCard.photo_card_model_input_sha256_used":                      true,
+	"trawl.photo.PhotoCard.photo_card_model_input_text_used":                        true,
+	"trawl.photo.PhotoCard.raw_model_answer":                                        true,
+	"trawl.photo.AppleLibraryPhotoFacts.apple_moment_uuid":                          true,
+	"trawl.photo.AppleLibraryPhotoFacts.apple_burst_uuid":                           true,
+	"trawl.photo.AppleLibraryPhotoFacts.apple_trip_uuids":                           true,
+	"trawl.photo.AppleLibraryPhotoNamedPerson.apple_person_uuid":                    true,
+	"trawl.photo.AppleLibraryPhotoAlbum.apple_album_uuid":                           true,
+	"trawl.photo.AppleLibraryTrip.apple_trip_uuid":                                  true,
+	"trawl.status.ArchiveWeeklyHistory.weekly_record_counts_in_chronological_order": true,
+}
+
+// removeFieldsLeftOutForAgents also removes internal record references, anchors
+// and exact filter handles, at any depth. A trawler's raw failure, which can
+// hold a path, becomes the CLI's sentence.
+func removeFieldsLeftOutForAgents(message protoreflect.Message) {
 	if !message.IsValid() {
 		return
 	}
 	if failure, isFailure := message.Interface().(*federationcontract.TrawlerOperationFailure); isFailure {
 		failure.FailureMessage = render.TrawlerOperationDidNotComplete(failure).Error()
 	}
-	messageFullName := message.Descriptor().FullName()
 	message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
-		if messageFullName == "trawl.photo.OpenedPhotoRecord" && field.Name() == "cached_picture_file_path" {
+		if protoFieldsLeftOutForAgents[field.FullName()] {
 			message.Clear(field)
 			return true
 		}
@@ -279,20 +296,20 @@ func stripInternalIdentifiersFromProtoMessage(message protoreflect.Message) {
 		if field.IsList() {
 			list := value.List()
 			for i := 0; i < list.Len(); i++ {
-				stripInternalIdentifiersFromProtoMessage(list.Get(i).Message())
+				removeFieldsLeftOutForAgents(list.Get(i).Message())
 			}
 			return true
 		}
 		if field.IsMap() {
 			if field.MapValue().Kind() == protoreflect.MessageKind {
 				value.Map().Range(func(_ protoreflect.MapKey, mapValue protoreflect.Value) bool {
-					stripInternalIdentifiersFromProtoMessage(mapValue.Message())
+					removeFieldsLeftOutForAgents(mapValue.Message())
 					return true
 				})
 			}
 			return true
 		}
-		stripInternalIdentifiersFromProtoMessage(value.Message())
+		removeFieldsLeftOutForAgents(value.Message())
 		return true
 	})
 }
