@@ -370,7 +370,9 @@ func (r *Run) appendLogLine(line string) error {
 		return fmt.Errorf("close log: %w", err)
 	}
 	if size > rotationLimitBytes {
-		if err := trimLog(r.logPath, rotationLimitBytes); err != nil {
+		// Trimming to half leaves room, so that the next line does not have to
+		// rewrite the whole log again.
+		if err := trimLog(r.logPath, rotationLimitBytes/2); err != nil {
 			return err
 		}
 	}
