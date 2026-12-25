@@ -106,11 +106,11 @@ func (s *Store) updateContactSnapshot(ctx context.Context, source string, contac
 			return SnapshotStats{}, err
 		}
 	}
-	movedContacts, err := s.joinArchivedContactsToPeopleWhoShareAnIdentifier(ctx, byID, seen, policy, now, affected)
-	if err != nil {
+	if err := s.removeUnseenSourceContacts(ctx, source, existing, seen, affected, &stats); err != nil {
 		return SnapshotStats{}, err
 	}
-	if err := s.removeUnseenSourceContacts(ctx, source, existing, seen, affected, &stats); err != nil {
+	movedContacts, err := s.joinArchivedContactsToPeopleWhoShareAnIdentifier(ctx, byID, seen, policy, now, affected)
+	if err != nil {
 		return SnapshotStats{}, err
 	}
 	if err := s.moveDescriptionsOfPeopleLeftWithoutContacts(ctx, movedContacts); err != nil {
