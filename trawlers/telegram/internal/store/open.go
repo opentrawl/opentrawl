@@ -28,23 +28,6 @@ type messageScanner interface {
 	Scan(dest ...any) error
 }
 
-func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
-	if strings.TrimSpace(path) == "" {
-		return nil, errors.New("db path is required")
-	}
-	st, err := ckstore.OpenReadOnly(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	out, err := UseExisting(ctx, st, path)
-	if err != nil {
-		_ = st.Close()
-		return nil, err
-	}
-	out.owned = true
-	return out, nil
-}
-
 func (s *Store) OpenMessageWindow(ctx context.Context, sourcePK int64, radius int) (MessageWindow, error) {
 	target, err := s.messageBySourcePK(ctx, sourcePK)
 	if err != nil {

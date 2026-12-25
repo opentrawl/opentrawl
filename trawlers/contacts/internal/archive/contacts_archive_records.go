@@ -18,7 +18,6 @@ type Store struct {
 	store *ckstore.Store
 	tx    *sql.Tx
 	path  string
-	owned bool
 }
 
 type Status struct {

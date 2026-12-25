@@ -30,20 +30,10 @@ func TestParseAndFormatRFC3339UTC(t *testing.T) {
 	}
 }
 
-func TestInclusiveTimeRangeContainsAndSQLClauses(t *testing.T) {
+func TestInclusiveTimeRangeSQLClauses(t *testing.T) {
 	start := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 6, 1, 0, 0, 1, 0, time.UTC)
 	r := NewInclusiveTimeRange(start, end)
-
-	if !r.ContainsTime(start) || !r.ContainsTime(end) {
-		t.Fatalf("expected inclusive boundaries to match")
-	}
-	if !r.ContainsTime(start.Add(250 * time.Millisecond)) {
-		t.Fatalf("expected subsecond interior timestamp to match")
-	}
-	if r.ContainsTime(start.Add(-time.Nanosecond)) || r.ContainsTime(end.Add(time.Nanosecond)) {
-		t.Fatalf("expected out-of-range timestamps to be excluded")
-	}
 
 	var where []string
 	var args []any

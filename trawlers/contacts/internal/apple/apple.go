@@ -1,11 +1,9 @@
 package apple
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 
@@ -147,48 +145,6 @@ func addressLabel(label string) string {
 	default:
 		return "other"
 	}
-}
-
-func ReadFile(path string) ([]Contact, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	return Decode(f)
-}
-
-func Decode(r io.Reader) ([]Contact, error) {
-	raw, err := io.ReadAll(r)
-	if err != nil {
-		return nil, err
-	}
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
-		return nil, nil
-	}
-	if strings.HasPrefix(trimmed, "[") {
-		var contacts []Contact
-		if err := json.Unmarshal([]byte(trimmed), &contacts); err != nil {
-			return nil, err
-		}
-		return contacts, nil
-	}
-	var contacts []Contact
-	scanner := bufio.NewScanner(strings.NewReader(trimmed))
-	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var c Contact
-		if err := json.Unmarshal([]byte(line), &c); err != nil {
-			return nil, err
-		}
-		contacts = append(contacts, c)
-	}
-	return contacts, scanner.Err()
 }
 
 func ToSourceContacts(contacts []Contact, includeAvatars bool) []model.SourceContact {

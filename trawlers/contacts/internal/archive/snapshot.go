@@ -539,42 +539,6 @@ func copyStringSet(values map[string]bool) map[string]bool {
 	return out
 }
 
-// MoveSourceContact changes only the grouping link. Calling it again with the
-// original person ID reverses the move without recreating or flattening the
-// source record.
-func (s *Store) MoveSourceContact(ctx context.Context, source, sourceID, personID string, now time.Time) error {
-	source = strings.ToLower(strings.TrimSpace(source))
-	sourceID = strings.TrimSpace(sourceID)
-	personID = strings.TrimSpace(personID)
-	if source == "" || sourceID == "" || personID == "" {
-		return fmt.Errorf("source, source contact id, and person id are required")
-	}
-	if _, err := s.Person(ctx, personID); err != nil {
-		return err
-	}
-	var previous string
-	err := s.database().QueryRowContext(ctx, `select person_id from source_contacts where source = ? and source_id = ?`, source, sourceID).Scan(&previous)
-	if err != nil {
-		return err
-	}
-	if _, err := s.database().ExecContext(ctx, `
-insert into source_contact_group_overrides(source, source_id, person_id)
-values (?, ?, ?)
-on conflict(source, source_id) do update set person_id = excluded.person_id`, source, sourceID, personID); err != nil {
-		return err
-	}
-	if previous == personID {
-		return nil
-	}
-	if _, err := s.database().ExecContext(ctx, `update source_contacts set person_id = ?, updated_at = ? where source = ? and source_id = ?`, personID, timeText(now.UTC()), source, sourceID); err != nil {
-		return err
-	}
-	if err := s.rebuildPersonFromSources(ctx, previous, source, now); err != nil {
-		return err
-	}
-	return s.rebuildPersonFromSources(ctx, personID, source, now)
-}
-
 func (s *Store) sourceContacts(ctx context.Context, source string) ([]sourceContactRow, error) {
 	rows, err := s.database().QueryContext(ctx, `select source, source_id, person_id, contact_json, updated_at from source_contacts where source = ? order by source_id`, source)
 	if err != nil {
@@ -654,10 +618,6 @@ on conflict(source, source_id) do update set
   contact_json = excluded.contact_json,
   updated_at = excluded.updated_at`, row.Source, row.SourceID, row.PersonID, string(raw), timeText(row.UpdatedAt))
 	return err
-}
-
-func (s *Store) rebuildPersonFromSources(ctx context.Context, personID, reconciledSource string, now time.Time) error {
-	return s.rebuildPersonFromSourceSet(ctx, personID, map[string]bool{reconciledSource: true}, nil, now)
 }
 
 func (s *Store) rebuildPersonFromSourceSet(ctx context.Context, personID string, reconciledSources map[string]bool, pendingAvatars map[string]*model.SourceAvatar, now time.Time) error {

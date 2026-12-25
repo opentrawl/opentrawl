@@ -1,7 +1,6 @@
 package model
 
 import (
-	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode"
@@ -88,8 +87,4 @@ func plausibleSubscriberLength(length int) bool {
 
 func NormalizeName(name string) string {
 	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(name))), " ")
-}
-
-func PathSlug(path string) string {
-	return filepath.Base(filepath.Dir(path))
 }

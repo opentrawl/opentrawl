@@ -130,18 +130,6 @@ func (s *Store) ResolveExactPersonFilterIdentifiers(
 	return resolvedCandidate, matched, nil
 }
 
-func (resolution WhoResolution) MatchesOnlyByCloseSpelling() bool {
-	if resolution.TotalMatches == 0 || len(resolution.Candidates) == 0 {
-		return false
-	}
-	for _, candidate := range resolution.Candidates {
-		if candidate.matchRank != whomatch.RankCloseSpelling {
-			return false
-		}
-	}
-	return true
-}
-
 func matchWhoCandidates(query string, candidates []WhoCandidate) []WhoCandidate {
 	ranked := whomatch.PreferDirectMatches(whomatch.RankMatches(query, candidates, func(candidate WhoCandidate) whomatch.Candidate {
 		return whomatch.Candidate{

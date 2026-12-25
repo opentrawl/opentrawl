@@ -244,19 +244,6 @@ func (f sqliteFamilyFingerprint) Equal(other sqliteFamilyFingerprint) bool {
 	return true
 }
 
-func SQLiteModifiedAfter(path string, cutoff time.Time) bool {
-	path = strings.TrimSpace(path)
-	if path == "" || cutoff.IsZero() {
-		return false
-	}
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if info, err := os.Stat(path + suffix); err == nil && info.ModTime().After(cutoff) {
-			return true
-		}
-	}
-	return false
-}
-
 func copySQLiteFile(ctx context.Context, source, target string, maxBytes int64, required bool) (int64, bool, error) {
 	in, err := os.Open(source) // #nosec G304 -- caller explicitly selects the local SQLite source.
 	if err != nil {

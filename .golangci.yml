@@ -58,8 +58,6 @@ linters:
         # anywhere else returns typed values and lets the library write it.
         - pattern: '^(fmt\.(Print|Fprint)(f|ln)?|print|println|io\.WriteString|os\.(Stdout|Stderr))$'
           msg: "only trawlkit/render writes output; return a typed value and let the library write it"
-        - pattern: '^output\.HumanFacingErrorMessage$'
-          msg: "word reader-facing failures with a trawlkit/render constructor"
         - pattern: '^log\.(Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)$'
           msg: "route diagnostics through trawlkit/log instead of the standard logger"
         - pattern: '^slog\.(Debug|DebugContext|Info|InfoContext|Warn|WarnContext|Error|ErrorContext)$'

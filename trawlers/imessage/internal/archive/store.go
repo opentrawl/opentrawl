@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,7 +12,6 @@ import (
 
 	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/addressbook"
 	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/messages"
-	"github.com/opentrawl/opentrawl/trawlkit/config"
 	"github.com/opentrawl/opentrawl/trawlkit/state"
 	"github.com/opentrawl/opentrawl/trawlkit/store"
 )
@@ -34,7 +31,6 @@ const (
 type Store struct {
 	store *store.Store
 	path  string
-	owned bool
 }
 
 type UpdateOptions struct {
@@ -42,36 +38,6 @@ type UpdateOptions struct {
 	SourcePath            string
 	AddressBookPaths      []string
 	UseDefaultAddressBook bool
-}
-
-// DefaultPaths is the one archive path layout, from trawlkit/config. The base
-// dir is the fleet-wide state root, ~/.opentrawl/imessage.
-func DefaultPaths() config.Paths {
-	paths, _ := config.App{Name: "imessage", BaseDir: "~/.opentrawl/imessage"}.DefaultPaths()
-	return paths
-}
-
-func DefaultPath() string {
-	return DefaultPaths().DBPath
-}
-
-func Exists(path string) bool {
-	if path == "" {
-		path = DefaultPath()
-	}
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
-}
-
-func Open(ctx context.Context, path string) (*Store, error) {
-	if path == "" {
-		path = DefaultPath()
-	}
-	st, err := store.Open(ctx, store.Options{Path: path, Schema: schema + state.Schema})
-	if err != nil {
-		return nil, err
-	}
-	return &Store{store: st, path: path, owned: true}, nil
 }
 
 // ErrArchiveUpdate marks failures after source extraction and contact reads,
@@ -124,33 +90,7 @@ func UseExisting(ctx context.Context, st *store.Store, path string) (*Store, err
 	return &Store{store: st, path: path}, nil
 }
 
-func (s *Store) Close() error {
-	if s == nil || s.store == nil {
-		return nil
-	}
-	if !s.owned {
-		return nil
-	}
-	return s.store.Close()
-}
-
-func Update(ctx context.Context, archivePath, sourcePath string) (UpdateResult, error) {
-	options := UpdateOptions{ArchivePath: archivePath, SourcePath: sourcePath}
-	if strings.TrimSpace(sourcePath) == "" || filepath.Clean(sourcePath) == filepath.Clean(messages.DefaultChatDBPath()) {
-		options.UseDefaultAddressBook = true
-	}
-	return UpdateWithOptions(ctx, options)
-}
-
-func UpdateWithOptions(ctx context.Context, options UpdateOptions) (UpdateResult, error) {
-	return updateWithStore(ctx, nil, options)
-}
-
 func UpdateInto(ctx context.Context, opened *store.Store, options UpdateOptions) (UpdateResult, error) {
-	return updateWithStore(ctx, opened, options)
-}
-
-func updateWithStore(ctx context.Context, opened *store.Store, options UpdateOptions) (UpdateResult, error) {
 	totalStarted := time.Now()
 	extractStarted := time.Now()
 	data, err := messages.ExtractArchive(ctx, options.SourcePath)
@@ -168,16 +108,10 @@ func updateWithStore(ctx context.Context, opened *store.Store, options UpdateOpt
 	contactMappings := applyContactNames(&data, contactNames)
 	ownerHandles := applyOwnerHandles(&data, contactNames, contactMappings)
 	mapElapsed := time.Since(mapStarted)
-	var st *Store
-	if opened != nil {
-		st, err = Use(ctx, opened, options.ArchivePath)
-	} else {
-		st, err = Open(ctx, options.ArchivePath)
-	}
+	st, err := Use(ctx, opened, options.ArchivePath)
 	if err != nil {
 		return UpdateResult{}, archiveUpdateErr(err)
 	}
-	defer func() { _ = st.Close() }()
 	now := time.Now().UTC()
 	writeStarted := time.Now()
 	if err := st.ReplaceAll(ctx, data, contactMappings, ownerHandles, now); err != nil {

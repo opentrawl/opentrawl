@@ -2,9 +2,7 @@ package trawlkit
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlkit/shortref"
@@ -43,97 +41,6 @@ func (r *TrawlerCommandExecutionRequest) ResolveLocalConversationShortReferenceT
 
 func ValidShortRef(alias string) bool {
 	return shortref.ValidAlias(strings.TrimSpace(alias))
-}
-
-// AssignShortReferencesForObservedArchiveRecordsUsingCallerOwnedSQLTransaction
-// preserves existing aliases so links do not change when a later record causes
-// a collision.
-func AssignShortReferencesForObservedArchiveRecordsUsingCallerOwnedSQLTransaction(
-	ctx context.Context,
-	callerOwnedSQLTransaction *sql.Tx,
-	records []ShortReferenceAssignmentCandidate,
-) error {
-	if callerOwnedSQLTransaction == nil {
-		return errors.New("caller-owned SQL transaction is missing")
-	}
-	shortReferenceAssignmentIndexRecords, err := makeShortReferenceAssignmentIndexRecords(records)
-	if err != nil {
-		return err
-	}
-	if err := shortref.EnsureSchema(ctx, callerOwnedSQLTransaction); err != nil {
-		return fmt.Errorf("assign short refs: %w", err)
-	}
-	return assignShortReferencesToExistingShortReferenceSchemaUsingCallerOwnedSQLTransaction(
-		ctx,
-		callerOwnedSQLTransaction,
-		shortReferenceAssignmentIndexRecords,
-	)
-}
-
-// ReplaceShortReferencesForCompleteArchiveRecordSnapshotUsingCallerOwnedSQLTransaction
-// removes links for records that are absent from a complete replacement snapshot.
-func ReplaceShortReferencesForCompleteArchiveRecordSnapshotUsingCallerOwnedSQLTransaction(
-	ctx context.Context,
-	callerOwnedSQLTransaction *sql.Tx,
-	records []ShortReferenceAssignmentCandidate,
-) error {
-	if callerOwnedSQLTransaction == nil {
-		return errors.New("caller-owned SQL transaction is missing")
-	}
-	shortReferenceAssignmentIndexRecords, err := makeShortReferenceAssignmentIndexRecords(records)
-	if err != nil {
-		return err
-	}
-	if err := shortref.EnsureSchema(ctx, callerOwnedSQLTransaction); err != nil {
-		return fmt.Errorf("prepare short reference index: %w", err)
-	}
-	stableRecordReferences := collectStableRecordReferences(shortReferenceAssignmentIndexRecords)
-	index := shortref.NewSQLiteIndex(callerOwnedSQLTransaction)
-	if err := index.DeleteEntriesForFullReferencesAbsentFromCompleteSnapshot(
-		ctx,
-		stableRecordReferences,
-	); err != nil {
-		return err
-	}
-	return assignShortReferencesToExistingShortReferenceSchemaUsingCallerOwnedSQLTransaction(
-		ctx,
-		callerOwnedSQLTransaction,
-		shortReferenceAssignmentIndexRecords,
-	)
-}
-
-func assignShortReferencesToExistingShortReferenceSchemaUsingCallerOwnedSQLTransaction(
-	ctx context.Context,
-	callerOwnedSQLTransaction *sql.Tx,
-	shortReferenceAssignmentIndexRecords []shortReferenceAssignmentIndexRecord,
-) error {
-	stableRecordReferences := collectStableRecordReferences(shortReferenceAssignmentIndexRecords)
-	resolvedRecordReferencesByStableReference := mapResolvedRecordReferencesByStableReference(shortReferenceAssignmentIndexRecords)
-	index := shortref.NewSQLiteIndex(callerOwnedSQLTransaction)
-	if err := index.UpdateCanonicalRefs(ctx, resolvedRecordReferencesByStableReference); err != nil {
-		return fmt.Errorf("assign short refs: %w", err)
-	}
-	indexedStableRecordReferences, err := index.IndexedFullRefs(ctx, stableRecordReferences)
-	if err != nil {
-		return fmt.Errorf("assign short refs: %w", err)
-	}
-	newStableRecordReferences := selectNewStableRecordReferences(shortReferenceAssignmentIndexRecords, indexedStableRecordReferences)
-	aliases, err := index.AllAliases(ctx)
-	if err != nil {
-		return fmt.Errorf("assign short refs: %w", err)
-	}
-	entries, err := shortref.BuildSliceAvoidingAliases(newStableRecordReferences, aliases)
-	if err != nil {
-		return fmt.Errorf("assign short refs: %w", err)
-	}
-	if err := index.UpsertCanonicalEntries(
-		ctx,
-		shortRefLookupEntries(entries, aliases),
-		resolvedRecordReferencesByStableReference,
-	); err != nil {
-		return fmt.Errorf("assign short refs: %w", err)
-	}
-	return nil
 }
 
 func (r *TrawlerCommandExecutionRequest) shortReferenceDB() shortref.SQLiteDB {
@@ -363,85 +270,6 @@ func (r *TrawlerCommandExecutionRequest) readShortRefAliases(
 		return shortref.NewScopedSQLiteIndex(db, r.registeredTrawlerIdentityText).Aliases(ctx, refs)
 	}
 	return shortref.NewSQLiteIndex(db).Aliases(ctx, refs)
-}
-
-func shortRefLookupEntries(entries []shortref.ShortReferenceEntry, reservedAliases map[string]struct{}) []shortref.ShortReferenceEntry {
-	lookupEntries := shortref.LookupEntries(entries)
-	if len(reservedAliases) == 0 {
-		return lookupEntries
-	}
-	filtered := lookupEntries[:0]
-	for _, entry := range lookupEntries {
-		if _, reserved := reservedAliases[entry.Alias]; reserved {
-			continue
-		}
-		filtered = append(filtered, entry)
-	}
-	return filtered
-}
-
-type shortReferenceAssignmentIndexRecord struct {
-	stableRecordReference   string
-	resolvedRecordReference string
-}
-
-func makeShortReferenceAssignmentIndexRecords(records []ShortReferenceAssignmentCandidate) ([]shortReferenceAssignmentIndexRecord, error) {
-	indexRecords := make([]shortReferenceAssignmentIndexRecord, 0, len(records))
-	indexRecordPositionByStableReference := make(map[string]int, len(records))
-	for _, record := range records {
-		// The alias index is ref-shape-agnostic; trawlers own their ref grammar.
-		stableRecordReference := CanonicalArchiveRecordReferenceText(
-			record.StableRecordReferenceUsedForShortReferenceAssignment,
-		)
-		if stableRecordReference == "" {
-			continue
-		}
-		resolvedRecordReference := CanonicalArchiveRecordReferenceText(
-			record.CurrentRecordReferenceReturnedWhenShortReferenceIsResolved,
-		)
-		if resolvedRecordReference == "" {
-			resolvedRecordReference = stableRecordReference
-		}
-		if existingPosition, exists := indexRecordPositionByStableReference[stableRecordReference]; exists {
-			if indexRecords[existingPosition].resolvedRecordReference != resolvedRecordReference {
-				return nil, fmt.Errorf("short reference %q has conflicting resolved record references", stableRecordReference)
-			}
-			continue
-		}
-		indexRecordPositionByStableReference[stableRecordReference] = len(indexRecords)
-		indexRecords = append(indexRecords, shortReferenceAssignmentIndexRecord{
-			stableRecordReference:   stableRecordReference,
-			resolvedRecordReference: resolvedRecordReference,
-		})
-	}
-	return indexRecords, nil
-}
-
-func collectStableRecordReferences(records []shortReferenceAssignmentIndexRecord) []string {
-	stableRecordReferences := make([]string, 0, len(records))
-	for _, record := range records {
-		stableRecordReferences = append(stableRecordReferences, record.stableRecordReference)
-	}
-	return stableRecordReferences
-}
-
-func mapResolvedRecordReferencesByStableReference(records []shortReferenceAssignmentIndexRecord) map[string]string {
-	resolvedRecordReferencesByStableReference := make(map[string]string, len(records))
-	for _, record := range records {
-		resolvedRecordReferencesByStableReference[record.stableRecordReference] = record.resolvedRecordReference
-	}
-	return resolvedRecordReferencesByStableReference
-}
-
-func selectNewStableRecordReferences(records []shortReferenceAssignmentIndexRecord, indexedStableRecordReferences map[string]struct{}) []string {
-	newStableRecordReferences := make([]string, 0, len(records))
-	for _, record := range records {
-		if _, indexed := indexedStableRecordReferences[record.stableRecordReference]; indexed {
-			continue
-		}
-		newStableRecordReferences = append(newStableRecordReferences, record.stableRecordReference)
-	}
-	return newStableRecordReferences
 }
 
 // BuildReadOnlyShortReferenceCatalog compiles the shared links for a

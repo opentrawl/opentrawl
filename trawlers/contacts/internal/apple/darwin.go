@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 
-	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/opentrawl/opentrawl/trawlkit/cache"
 	ckstore "github.com/opentrawl/opentrawl/trawlkit/store"
 )
@@ -76,23 +75,6 @@ func ReadSystem(ctx context.Context) ([]Contact, error) {
 		return nil, err
 	}
 	return readAddressBookDir(ctx, dir)
-}
-
-func CheckSource(ctx context.Context) (SourceState, error) {
-	dir, err := addressBookDir()
-	if err != nil {
-		return sourceStateForError(err), err
-	}
-	paths, err := addressBookDatabasePaths(dir)
-	if err != nil {
-		return sourceStateForError(err), err
-	}
-	for _, path := range paths {
-		if err := checkAddressBookDatabase(ctx, path); err != nil {
-			return sourceStateForError(err), err
-		}
-	}
-	return SourceReady, nil
 }
 
 func addressBookDir() (string, error) {
@@ -224,51 +206,6 @@ func readAddressBookDatabase(ctx context.Context, path string) ([]Contact, error
 		contacts = append(contacts, record.contact)
 	}
 	return contacts, nil
-}
-
-func checkAddressBookDatabase(ctx context.Context, path string) error {
-	file, err := os.Open(path)
-	if err != nil {
-		if isSourcePermissionError(err) {
-			return addressBookAccessError{Path: path, Err: err}
-		}
-		return err
-	}
-	_ = file.Close()
-
-	st, err := ckstore.OpenForeignReadOnly(ctx, path)
-	if err != nil {
-		if isSourcePermissionError(err) {
-			return addressBookAccessError{Path: path, Err: err}
-		}
-		if isMalformedSQLiteError(err) {
-			return invalidSourceError{Path: path, Err: err}
-		}
-		return err
-	}
-	defer func() { _ = st.Close() }()
-	_, err = inspectAddressBookSchema(ctx, st.DB(), path)
-	if err != nil {
-		var schemaErr invalidSchemaError
-		if errors.As(err, &schemaErr) {
-			return invalidSourceError{Path: path, Err: err}
-		}
-		return err
-	}
-	return err
-}
-
-func isMalformedSQLiteError(err error) bool {
-	var sqliteErr sqlite3.Error
-	if !errors.As(err, &sqliteErr) {
-		return false
-	}
-	switch sqliteErr.Code {
-	case sqlite3.ErrNotADB, sqlite3.ErrCorrupt, sqlite3.ErrFormat:
-		return true
-	default:
-		return false
-	}
 }
 
 func inspectAddressBookSchema(ctx context.Context, db *sql.DB, path string) (addressBookSchema, error) {

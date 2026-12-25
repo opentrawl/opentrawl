@@ -97,8 +97,3 @@ type TrawlerCommandExecutionRequest struct {
 	stateRoot                       string
 	replayShortReferences           func(context.Context) error
 }
-
-type ShortReferenceAssignmentCandidate struct {
-	StableRecordReferenceUsedForShortReferenceAssignment       *CanonicalArchiveRecordReference
-	CurrentRecordReferenceReturnedWhenShortReferenceIsResolved *CanonicalArchiveRecordReference
-}

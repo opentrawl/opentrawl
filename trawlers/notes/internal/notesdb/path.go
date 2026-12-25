@@ -19,7 +19,3 @@ func DefaultStorePath() (string, error) {
 	}
 	return filepath.Join(home, "Library", "Group Containers", "group.com.apple.notes", storeFile), nil
 }
-
-func StorePathInContainer(dir string) string {
-	return filepath.Join(dir, storeFile)
-}

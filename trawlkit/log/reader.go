@@ -1,7 +1,6 @@
 package log
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -26,20 +25,6 @@ type Line struct {
 	Event      string
 	Message    string
 	Visibility Visibility
-}
-
-type RunSummary struct {
-	RunID      string
-	Command    string
-	StartedAt  time.Time
-	FinishedAt time.Time
-	Outcome    string
-	LastEvent  string
-	LineCount  int
-	Error      *Line
-	Version    string
-	Commit     string
-	Platform   string
 }
 
 type Reader struct {
@@ -102,20 +87,6 @@ func ParseLine(raw string) (Line, bool) {
 		Message:    message,
 		Visibility: normalizeVisibility(Visibility(parseFields(message)["visibility"])),
 	}, true
-}
-
-func (r *Reader) RecentLines(runID string, limit int) ([]Line, error) {
-	if r == nil || limit <= 0 {
-		return nil, nil
-	}
-	lines, err := r.lines(runID)
-	if err != nil {
-		return nil, err
-	}
-	if len(lines) <= limit {
-		return lines, nil
-	}
-	return append([]Line(nil), lines[len(lines)-limit:]...), nil
 }
 
 // FirstConsecutiveArchiveUpdateFailureTime returns the timestamp of the first
@@ -205,143 +176,6 @@ func (r *Reader) FirstConsecutiveArchiveUpdateFailureTime() (time.Time, error) {
 		}
 	}
 	return firstFailure, nil
-}
-
-func (r *Reader) LastRun(runID string) (RunSummary, bool, error) {
-	if r == nil {
-		return RunSummary{}, false, nil
-	}
-	lines, err := r.lines("")
-	if err != nil {
-		return RunSummary{}, false, err
-	}
-	runID = strings.TrimSpace(runID)
-	if runID == "" {
-		for i := len(lines) - 1; i >= 0; i-- {
-			if lines[i].RunID != "-" && lines[i].Event != "grammar" {
-				runID = lines[i].RunID
-				break
-			}
-		}
-	}
-	if runID == "" {
-		return RunSummary{}, false, nil
-	}
-	var filtered []Line
-	for _, line := range lines {
-		if line.RunID == runID {
-			filtered = append(filtered, line)
-		}
-	}
-	if len(filtered) == 0 {
-		return RunSummary{}, false, nil
-	}
-	return summarizeRun(runID, filtered), true, nil
-}
-
-func (r *Reader) MostRecentError(runID string) (Line, bool, error) {
-	if r == nil {
-		return Line{}, false, nil
-	}
-	lines, err := r.lines(runID)
-	if err != nil {
-		return Line{}, false, err
-	}
-	for i := len(lines) - 1; i >= 0; i-- {
-		if lines[i].Level == LevelError {
-			return lines[i], true, nil
-		}
-	}
-	return Line{}, false, nil
-}
-
-func IsUserFacingError(line Line) bool {
-	if line.Level != "" && line.Level != LevelError {
-		return false
-	}
-	return lineVisibility(line) == VisibilityUserFacing
-}
-
-// IsWorldStateError is kept for callers that used the old name. It now reads
-// the explicit log visibility field only.
-func IsWorldStateError(line Line) bool {
-	return IsUserFacingError(line)
-}
-
-func lineVisibility(line Line) Visibility {
-	if value := strings.TrimSpace(parseFields(line.Message)["visibility"]); value != "" {
-		return normalizeVisibility(Visibility(value))
-	}
-	return normalizeVisibility(line.Visibility)
-}
-
-func (r *Reader) lines(runID string) ([]Line, error) {
-	file, err := os.Open(r.logPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("open log reader: %w", err)
-	}
-	defer func() { _ = file.Close() }()
-
-	var lines []Line
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line, ok := ParseLine(scanner.Text())
-		if !ok {
-			continue
-		}
-		if runID != "" && line.RunID != runID {
-			continue
-		}
-		lines = append(lines, line)
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan log: %w", err)
-	}
-	return lines, nil
-}
-
-func summarizeRun(runID string, lines []Line) RunSummary {
-	summary := RunSummary{
-		RunID:   runID,
-		Outcome: "running",
-	}
-	for _, line := range lines {
-		if line.Event == "grammar" {
-			continue
-		}
-		if summary.Command == "" {
-			summary.Command = line.Command
-		}
-		summary.LastEvent = line.Event
-		summary.LineCount++
-		if summary.StartedAt.IsZero() || line.Event == "start" {
-			summary.StartedAt = line.Timestamp
-		}
-		if line.Event == "start" {
-			fields := parseFields(line.Message)
-			summary.Version = fields["version"]
-			summary.Commit = fields["commit"]
-			summary.Platform = fields["platform"]
-		}
-		if line.Level == LevelError {
-			copied := line
-			summary.Error = &copied
-			if summary.Outcome == "running" {
-				summary.Outcome = "error"
-			}
-		}
-		if line.Event == "finish" {
-			summary.FinishedAt = line.Timestamp
-			summary.Outcome = finishOutcome(line)
-		}
-	}
-	if summary.LineCount == 0 {
-		summary.Outcome = ""
-	}
-	return summary
 }
 
 func finishOutcome(line Line) string {

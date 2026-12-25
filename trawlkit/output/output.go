@@ -19,12 +19,6 @@ type UsageError struct {
 	Err error
 }
 
-type HumanFacingErrorMessage string
-
-func (message HumanFacingErrorMessage) Error() string {
-	return string(message)
-}
-
 func (e UsageError) Error() string {
 	if e.Err == nil {
 		return "usage error"

@@ -92,21 +92,3 @@ where source_name = ? and entity_type = ? and entity_id = ?
 	rec.UpdatedAt = parsed
 	return rec, true, nil
 }
-
-func (s *Store) IsStale(ctx context.Context, sourceName, entityType, entityID string, maxAge time.Duration) (bool, error) {
-	rec, ok, err := s.Get(ctx, sourceName, entityType, entityID)
-	if err != nil {
-		return false, err
-	}
-	if !ok {
-		return true, nil
-	}
-	if maxAge <= 0 {
-		return false, nil
-	}
-	return s.now().UTC().Sub(rec.UpdatedAt) > maxAge, nil
-}
-
-func ManifestKey(sourceName string) (string, string, string) {
-	return sourceName, "manifest", "generated_at"
-}

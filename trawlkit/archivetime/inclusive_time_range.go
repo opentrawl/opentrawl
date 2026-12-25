@@ -32,22 +32,6 @@ func (r InclusiveTimeRange) IsEmpty() bool {
 	return r.After.IsZero() && r.Before.IsZero()
 }
 
-func (r InclusiveTimeRange) ContainsTime(t time.Time) bool {
-	if r.IsEmpty() {
-		return true
-	}
-	if t.IsZero() {
-		return false
-	}
-	if !r.After.IsZero() && t.Before(r.After) {
-		return false
-	}
-	if !r.Before.IsZero() && t.After(r.Before) {
-		return false
-	}
-	return true
-}
-
 func (r InclusiveTimeRange) ContainsUnixSeconds(unixSeconds int64) bool {
 	if r.IsEmpty() {
 		return true

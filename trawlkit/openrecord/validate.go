@@ -580,21 +580,3 @@ func recordAnchorIdentifiersEqual(
 	leftText := recordAnchorIdentifierText(left)
 	return leftText != "" && leftText == recordAnchorIdentifierText(right)
 }
-
-func ValidAnchorID(value string) bool {
-	if value == "" || len(value) > 128 {
-		return false
-	}
-	for _, character := range value {
-		if character >= 'a' && character <= 'z' ||
-			character >= 'A' && character <= 'Z' ||
-			character >= '0' && character <= '9' ||
-			character == '-' ||
-			character == '_' ||
-			character == '.' {
-			continue
-		}
-		return false
-	}
-	return true
-}

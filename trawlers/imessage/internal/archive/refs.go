@@ -19,7 +19,3 @@ func ChatRef(chatID string) string {
 	}
 	return ChatRefPrefix + chatID
 }
-
-func ChatIDFromRef(value string) string {
-	return strings.TrimPrefix(strings.TrimSpace(value), ChatRefPrefix)
-}

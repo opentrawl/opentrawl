@@ -12,14 +12,6 @@ func (r WhoResolution) OnlyCloseSpellingMatch() bool {
 	return len(r.Candidates) == 1 && r.matchRank == whomatch.RankCloseSpelling
 }
 
-func (s *Store) WhoMatches(ctx context.Context, identity string) ([]string, error) {
-	resolution, err := s.ResolveWho(ctx, identity)
-	if err != nil {
-		return nil, err
-	}
-	return resolution.DisplayNames, nil
-}
-
 func (s *Store) ResolveWho(ctx context.Context, identity string) (WhoResolution, error) {
 	query := normalizeWhoIdentity(identity)
 	if query == "" {

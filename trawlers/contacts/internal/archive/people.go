@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 
@@ -116,27 +115,6 @@ func (s *Store) FindPerson(ctx context.Context, personSearchText string) (model.
 		return model.Person{}, personSearchMatchedMoreThanOnePersonError{personSearchText: personSearchText}
 	}
 	return people[0], nil
-}
-
-func (s *Store) UpsertPerson(ctx context.Context, person model.Person) (string, error) {
-	person = canonicalPerson(person)
-	existing, err := s.Person(ctx, person.ID)
-	if errors.Is(err, ErrPersonNotFound) {
-		if err := s.savePerson(ctx, person); err != nil {
-			return "", err
-		}
-		return "created", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if equalPerson(existing, person) {
-		return "unchanged", nil
-	}
-	if err := s.savePerson(ctx, person); err != nil {
-		return "", err
-	}
-	return "updated", nil
 }
 
 func (s *Store) SavePerson(ctx context.Context, person model.Person) error {
@@ -408,10 +386,4 @@ func cleanContactValues(values []model.ContactValue) []model.ContactValue {
 		}
 	}
 	return out
-}
-
-func equalPerson(a, b model.Person) bool {
-	a = canonicalPerson(a)
-	b = canonicalPerson(b)
-	return reflect.DeepEqual(a, b)
 }

@@ -323,12 +323,6 @@ func firstEmbeddedHTMLTagOffset(lower string) int {
 	return earliest
 }
 
-// FlattenEmailTextToOneLine is only for one-line search snippets; stored and
-// opened bodies keep their lines.
-func FlattenEmailTextToOneLine(text string) string {
-	return strings.Join(strings.Fields(text), " ")
-}
-
 // htmlEmailPartText walks markup structure and writes its text: block
 // elements start new lines, and source whitespace collapses as a browser
 // collapses it. It does not infer meaning or choose between alternatives.

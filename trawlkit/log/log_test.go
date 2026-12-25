@@ -87,80 +87,6 @@ func TestLogContract(t *testing.T) {
 			},
 		},
 		{
-			name: "interleaved run filtering skips malformed lines",
-			run: func(t *testing.T) {
-				stateRoot := t.TempDir()
-				now := fixedTime()
-				a := newTestRunAt(t, stateRoot, "run-a", now)
-				b := newTestRunAt(t, stateRoot, "run-b", now)
-				if err := a.Info("scan", "a one"); err != nil {
-					t.Fatal(err)
-				}
-				if err := b.Info("scan", "b one"); err != nil {
-					t.Fatal(err)
-				}
-				if err := a.Error("source_failed", errors.New("source fetch exited early")); err != nil {
-					t.Fatal(err)
-				}
-				if err := b.Finish(nil); err != nil {
-					t.Fatal(err)
-				}
-				if err := a.Finish(errors.New("source fetch exited early")); err != nil {
-					t.Fatal(err)
-				}
-				file, err := os.OpenFile(a.Path(), os.O_WRONLY|os.O_APPEND, 0o644)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := file.WriteString("not a trawlkit log line\n"); err != nil {
-					t.Fatal(err)
-				}
-				if err := file.Close(); err != nil {
-					t.Fatal(err)
-				}
-
-				logOwner, err := NewRegisteredTrawlerLogOwner(
-					&identity.RegisteredTrawlerIdentity{RegisteredTrawlerIdentity: "crawl"},
-				)
-				if err != nil {
-					t.Fatal(err)
-				}
-				reader, err := NewReader(stateRoot, logOwner)
-				if err != nil {
-					t.Fatal(err)
-				}
-				lines, err := reader.RecentLines("run-a", 50)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(lines) == 0 {
-					t.Fatal("no run-a lines returned")
-				}
-				for _, line := range lines {
-					if line.RunID != "run-a" {
-						t.Fatalf("unfiltered line returned: %+v", line)
-					}
-				}
-				errLine, ok, err := reader.MostRecentError("run-a")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !ok || errLine.RunID != "run-a" || errLine.Level != LevelError {
-					t.Fatalf("bad most recent error: ok=%v line=%+v", ok, errLine)
-				}
-				if _, ok, err := reader.MostRecentError("run-b"); err != nil || ok {
-					t.Fatalf("run-b error ok=%v err=%v", ok, err)
-				}
-				summary, ok, err := reader.LastRun("run-a")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !ok || summary.Outcome != "error" || summary.Error == nil || summary.RunID != "run-a" {
-					t.Fatalf("bad summary: ok=%v summary=%+v", ok, summary)
-				}
-			},
-		},
-		{
 			name: "redaction refuses secrets and long content values",
 			run: func(t *testing.T) {
 				run := newTestRun(t, "redact-run", fixedTime())
@@ -225,12 +151,6 @@ func TestLogContract(t *testing.T) {
 				cancelledAfterOK := newTestRunAt(t, stateRoot, "run-cancel-ok", base.Add(30*time.Minute))
 				if err := cancelledAfterOK.Finish(context.Canceled); err != nil {
 					t.Fatal(err)
-				}
-				if _, hasErr, err := reader.MostRecentError("run-cancel-ok"); err != nil || hasErr {
-					t.Fatalf("cancelled run recorded an error line: hasErr=%v err=%v", hasErr, err)
-				}
-				if summary, ok, err := reader.LastRun("run-cancel-ok"); err != nil || !ok || summary.Outcome != "cancelled" {
-					t.Fatalf("cancelled summary: ok=%v summary=%+v err=%v, want outcome=cancelled", ok, summary, err)
 				}
 				got, err = reader.FirstConsecutiveArchiveUpdateFailureTime()
 				if err != nil || !got.IsZero() {

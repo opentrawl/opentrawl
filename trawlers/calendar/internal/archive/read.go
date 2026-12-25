@@ -586,19 +586,6 @@ func (r eventRow) Title() string {
 	return "(untitled event)"
 }
 
-func (r eventRow) Calendar() CalendarProvenance {
-	return CalendarProvenance{
-		ID:         r.CalendarIdentifier,
-		Title:      r.CalendarTitle,
-		Type:       r.CalendarType,
-		ExternalID: r.CalendarExternalID,
-	}
-}
-
-func (r eventRow) Account() AccountProvenance {
-	return AccountProvenance{Name: r.AccountName, Type: r.AccountType}
-}
-
 func (r eventRow) AvailabilityPtr() *int64 {
 	if !r.Availability.Valid {
 		return nil
@@ -637,11 +624,4 @@ func canonicalEventTime(value string) string {
 		return t.Format(time.RFC3339)
 	}
 	return value
-}
-
-func YearFromUnix(value int64) int64 {
-	if value <= 0 {
-		return 0
-	}
-	return int64(time.Unix(value, 0).Local().Year())
 }

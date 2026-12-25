@@ -10,24 +10,6 @@ import (
 	ckstore "github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
-func (s *Store) Messages(ctx context.Context, filter MessageFilter) ([]Message, error) {
-	var err error
-	filter, err = s.resolveMessageFilterSender(ctx, filter)
-	if err != nil {
-		return nil, err
-	}
-	// limit <= 0 means everything; SQLite reads LIMIT -1 as no limit.
-	if filter.Limit <= 0 {
-		filter.Limit = -1
-	}
-	query, args := messageListQuery(filter)
-	messages, err := scanMessages(ctx, s.db, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	return s.withCanonicalWhatsAppMessageDisplayNames(ctx, messages)
-}
-
 func (s *Store) MessagesAndTotalCount(ctx context.Context, filter MessageFilter) ([]Message, int, error) {
 	whoCandidateRecords, err := s.whoCandidateRecords(ctx)
 	if err != nil {
@@ -48,15 +30,6 @@ func (s *Store) MessagesAndTotalCount(ctx context.Context, filter MessageFilter)
 	}
 	canonicalWhatsAppMessageDisplayNamesFromWhoCandidateRecords(whoCandidateRecords).applyToMessages(messages)
 	return messages, total, nil
-}
-
-func (s *Store) CountMessages(ctx context.Context, filter MessageFilter) (int, error) {
-	var err error
-	filter, err = s.resolveMessageFilterSender(ctx, filter)
-	if err != nil {
-		return 0, err
-	}
-	return s.countMessagesWithResolvedFilter(ctx, filter)
 }
 
 func (s *Store) countMessagesWithResolvedFilter(ctx context.Context, filter MessageFilter) (int, error) {

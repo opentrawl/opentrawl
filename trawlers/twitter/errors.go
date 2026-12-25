@@ -1,7 +1,6 @@
 package twitter
 
 import (
-	"context"
 	"errors"
 
 	ckoutput "github.com/opentrawl/opentrawl/trawlkit/output"
@@ -33,20 +32,6 @@ func (e *cliError) ErrorDescription() ckoutput.ErrorDescription {
 		Code:    e.name,
 		Message: e.message,
 	}
-}
-
-func ExitCode(err error) int {
-	if err == nil {
-		return 0
-	}
-	if errors.Is(err, context.Canceled) {
-		return 1
-	}
-	var codeErr *cliError
-	if errors.As(err, &codeErr) && codeErr.code != 0 {
-		return codeErr.code
-	}
-	return 1
 }
 
 // usageErr marks a caller mistake: exit 2, and rejected (not logged as crawler

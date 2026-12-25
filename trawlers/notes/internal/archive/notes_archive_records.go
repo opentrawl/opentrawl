@@ -188,10 +188,3 @@ func VersionFromRef(ref string) (noteID, sha string, ok bool) {
 	}
 	return id, strings.TrimSpace(after), true
 }
-
-func ShortSHA(sha string) string {
-	if len(sha) <= 12 {
-		return sha
-	}
-	return sha[:12]
-}

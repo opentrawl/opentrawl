@@ -11,23 +11,6 @@ import (
 	ckstore "github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
-func Open(ctx context.Context, path string) (*Store, error) {
-	if strings.TrimSpace(path) == "" {
-		return nil, errors.New("archive path is required")
-	}
-	st, err := ckstore.Open(ctx, ckstore.Options{Path: path})
-	if err != nil {
-		return nil, err
-	}
-	out, err := Use(ctx, st, path)
-	if err != nil {
-		_ = st.Close()
-		return nil, err
-	}
-	out.owned = true
-	return out, nil
-}
-
 func Use(ctx context.Context, st *ckstore.Store, path string) (*Store, error) {
 	if st == nil {
 		return nil, errors.New("archive store is not open")
@@ -54,27 +37,6 @@ func UseExisting(ctx context.Context, st *ckstore.Store, path string) (*Store, e
 func ensureCurrentSchema(ctx context.Context, st *ckstore.Store) error {
 	_, err := st.DB().ExecContext(ctx, schema+state.Schema)
 	return err
-}
-
-func (s *Store) Close() error {
-	if s == nil || s.store == nil || !s.owned {
-		return nil
-	}
-	return s.store.Close()
-}
-
-func (s *Store) Path() string {
-	if s == nil {
-		return ""
-	}
-	return s.path
-}
-
-func (s *Store) DB() *sql.DB {
-	if s == nil || s.store == nil {
-		return nil
-	}
-	return s.store.DB()
 }
 
 type database interface {

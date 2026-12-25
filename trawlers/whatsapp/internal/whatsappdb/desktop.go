@@ -30,22 +30,6 @@ const (
 	maxJSONAppleSecondExclusive = maxJSONUnixSecond - appleEpoch + 1
 )
 
-type Source struct {
-	Path          string   `json:"path"`
-	Available     bool     `json:"available"`
-	ChatDB        string   `json:"chat_db,omitempty"`
-	ContactsDB    string   `json:"contacts_db,omitempty"`
-	MediaDir      string   `json:"media_dir,omitempty"`
-	SupportingDBs []string `json:"supporting_dbs,omitempty"`
-	MessageRows   int      `json:"message_rows,omitempty"`
-	ChatRows      int      `json:"chat_rows,omitempty"`
-	ContactRows   int      `json:"contact_rows,omitempty"`
-	MediaRows     int      `json:"media_rows,omitempty"`
-	OldestMessage string   `json:"oldest_message,omitempty"`
-	NewestMessage string   `json:"newest_message,omitempty"`
-	SchemaNotes   []string `json:"schema_notes,omitempty"`
-}
-
 type Snapshot struct {
 	Root       string
 	SourcePath string
@@ -81,68 +65,6 @@ func DefaultPath() string {
 	return ""
 }
 
-func Discover(ctx context.Context, path string) (Source, error) {
-	path = defaultedPath(path)
-	source := Source{Path: path}
-	if path == "" {
-		return source, errors.New("WhatsApp desktop path is only auto-detected on macOS")
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return source, nil
-		}
-		return source, err
-	}
-	if !info.IsDir() {
-		return source, fmt.Errorf("desktop path is not a directory: %s", path)
-	}
-	source.Available = true
-	source.ChatDB = filepath.Join(path, chatDBName)
-	source.ContactsDB = filepath.Join(path, contactsDBName)
-	source.MediaDir = filepath.Join(path, "Message", "Media")
-	for _, rel := range []string{
-		"Axolotl.sqlite",
-		"LID.sqlite",
-		"LocalKeyValue.sqlite",
-		"BackedUpKeyValue.sqlite",
-		filepath.Join("fts", "ChatSearchV5f.sqlite"),
-	} {
-		full := filepath.Join(path, rel)
-		if _, err := os.Stat(full); err == nil {
-			source.SupportingDBs = append(source.SupportingDBs, rel)
-		}
-	}
-	chatDB, closeChat, err := snapshotReadOnly(ctx, source.ChatDB)
-	if err == nil {
-		defer closeChat()
-		_ = chatDB.QueryRowContext(ctx, "select count(*) from ZWAMESSAGE").Scan(&source.MessageRows)
-		_ = chatDB.QueryRowContext(ctx, "select count(*) from ZWACHATSESSION").Scan(&source.ChatRows)
-		_ = chatDB.QueryRowContext(ctx, "select count(*) from ZWAMEDIAITEM").Scan(&source.MediaRows)
-		var minDate, maxDate sql.NullFloat64
-		_ = chatDB.QueryRowContext(ctx, "select min(ZMESSAGEDATE), max(ZMESSAGEDATE) from ZWAMESSAGE").Scan(&minDate, &maxDate)
-		if minDate.Valid {
-			source.OldestMessage = appleTime(minDate.Float64).Format(time.RFC3339)
-		}
-		if maxDate.Valid {
-			source.NewestMessage = appleTime(maxDate.Float64).Format(time.RFC3339)
-		}
-		source.SchemaNotes = append(
-			source.SchemaNotes,
-			"CoreData tables: ZWACHATSESSION, ZWAMESSAGE, ZWAMEDIAITEM, ZWAGROUPINFO, ZWAGROUPMEMBER",
-			"timestamps are seconds since 2001-01-01 UTC",
-			"ZWAMESSAGE.ZGROUPMEMBER identifies group senders",
-			"ZWAMEDIAITEM joins both via ZWAMESSAGE.ZMEDIAITEM and ZWAMEDIAITEM.ZMESSAGE",
-		)
-	}
-	contactsDB, closeContacts, err := snapshotReadOnly(ctx, source.ContactsDB)
-	if err == nil {
-		defer closeContacts()
-		_ = contactsDB.QueryRowContext(ctx, "select count(*) from ZWAADDRESSBOOKCONTACT").Scan(&source.ContactRows)
-	}
-	return source, nil
-}
-
 func SnapshotPath(ctx context.Context, path string) (Snapshot, error) {
 	path = defaultedPath(path)
 	if path == "" {
@@ -173,10 +95,6 @@ func Extract(ctx context.Context, snap Snapshot) (WhatsAppDesktopSnapshot, error
 		return WhatsAppDesktopSnapshot{}, err
 	}
 	return WhatsAppDesktopSnapshot{Contacts: contacts, Chats: chats, Groups: groups, Participants: participants, Messages: messages, MediaCount: mediaCount}, nil
-}
-
-func Import(ctx context.Context, st *store.Store, path string) (store.ImportStats, error) {
-	return ImportWithOptions(ctx, st, ImportOptions{SourcePath: path})
 }
 
 func ImportWithOptions(ctx context.Context, st *store.Store, opts ImportOptions) (store.ImportStats, error) {
@@ -780,31 +698,6 @@ func defaultedPath(path string) string {
 		return path
 	}
 	return DefaultPath()
-}
-
-func snapshotReadOnly(ctx context.Context, path string) (*sql.DB, func(), error) {
-	root, err := os.MkdirTemp("", "whatsapp-source-probe-*")
-	if err != nil {
-		return nil, nil, err
-	}
-	snapshot, err := cache.SnapshotSQLite(ctx, cache.SQLiteSnapshotOptions{
-		SourcePath:     path,
-		DestinationDir: root,
-		Name:           filepath.Base(path),
-	})
-	if err != nil {
-		_ = os.RemoveAll(root)
-		return nil, nil, err
-	}
-	db, closeDB, err := openReadOnly(ctx, snapshot.Path)
-	if err != nil {
-		_ = os.RemoveAll(root)
-		return nil, nil, err
-	}
-	return db, func() {
-		closeDB()
-		_ = os.RemoveAll(root)
-	}, nil
 }
 
 func openReadOnly(ctx context.Context, path string) (*sql.DB, func(), error) {

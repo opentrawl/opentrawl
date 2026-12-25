@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"strings"
 	"time"
 
@@ -46,7 +45,6 @@ type Store struct {
 	db    *sql.DB
 	q     *storedb.Queries
 	path  string
-	owned bool
 }
 
 func ChatRef(jid string) string {
@@ -55,10 +53,6 @@ func ChatRef(jid string) string {
 		return ""
 	}
 	return ChatRefPrefix + jid
-}
-
-func ChatIDFromRef(value string) string {
-	return strings.TrimPrefix(strings.TrimSpace(value), ChatRefPrefix)
 }
 
 type ImportStats struct {
@@ -211,40 +205,6 @@ type WhoCandidate struct {
 	ParticipantKeys []string  `json:"-"`
 }
 
-func Open(ctx context.Context, path string) (*Store, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return nil, errors.New("db path is required")
-	}
-	st, err := ckstore.Open(ctx, ckstore.Options{Path: path})
-	if err != nil {
-		return nil, err
-	}
-	s := wrapStore(st, path, true)
-	if err := s.applyArchiveSchema(ctx); err != nil {
-		_ = st.Close()
-		return nil, err
-	}
-	return s, nil
-}
-
-// OpenReadOnly opens an existing archive for read commands without changing
-// the archive file. A missing archive surfaces as os.ErrNotExist.
-func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return nil, errors.New("db path is required")
-	}
-	if _, err := os.Stat(path); err != nil {
-		return nil, err
-	}
-	st, err := ckstore.OpenReadOnly(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	return wrapStore(st, path, true), nil
-}
-
 func Use(ctx context.Context, st *ckstore.Store, path string) (*Store, error) {
 	if st == nil {
 		return nil, errors.New("archive store is not open")
@@ -252,7 +212,7 @@ func Use(ctx context.Context, st *ckstore.Store, path string) (*Store, error) {
 	if strings.TrimSpace(path) == "" {
 		path = st.Path()
 	}
-	out := wrapStore(st, path, false)
+	out := wrapStore(st, path)
 	if err := out.applyArchiveSchema(ctx); err != nil {
 		return nil, err
 	}
@@ -266,22 +226,11 @@ func UseExisting(ctx context.Context, st *ckstore.Store, path string) (*Store, e
 	if strings.TrimSpace(path) == "" {
 		path = st.Path()
 	}
-	return wrapStore(st, path, false), nil
+	return wrapStore(st, path), nil
 }
 
-func wrapStore(st *ckstore.Store, path string, owned bool) *Store {
-	return &Store{store: st, db: st.DB(), q: storedb.New(st.DB()), path: path, owned: owned}
-}
-
-func (s *Store) Close() error {
-	if s == nil || s.store == nil || !s.owned {
-		return nil
-	}
-	return s.store.Close()
-}
-
-func (s *Store) DB() *sql.DB {
-	return s.db
+func wrapStore(st *ckstore.Store, path string) *Store {
+	return &Store{store: st, db: st.DB(), q: storedb.New(st.DB()), path: path}
 }
 
 func (s *Store) Path() string {

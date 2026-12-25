@@ -46,10 +46,6 @@ func TestSnapshotSQLiteLeavesQuiescentWALSourceByteIdentical(t *testing.T) {
 	if snap.Path != filepath.Join(destination, "archive.sqlite") || len(snap.Files) != 1 || snap.SizeBytes <= 0 {
 		t.Fatalf("snapshot = %+v", snap)
 	}
-	cutoff := time.Now().Add(-time.Hour)
-	if !SQLiteModifiedAfter(source, cutoff) {
-		t.Fatal("sqlite source should be newer than cutoff")
-	}
 	t.Log("snapshot_source_unchanged=true wal_exists=false shm_exists=false")
 }
 

@@ -25,9 +25,6 @@ var extractChatMessagesSQL string
 //go:embed queries/update/messages.sql
 var extractMessagesSQL string
 
-//go:embed queries/contacts/phone_handles.sql
-var phoneHandleRowsSQL string
-
 func extractMessagesQuery(ctx context.Context, db *sql.DB) (string, error) {
 	hasAccount, err := tableHasColumn(ctx, db, "message", "account")
 	if err != nil {

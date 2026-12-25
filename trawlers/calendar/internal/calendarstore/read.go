@@ -15,21 +15,6 @@ import (
 
 const coreDataUnixOffset = 978307200
 
-func CanaryRead(ctx context.Context, path string) error {
-	snap, err := SnapshotPath(ctx, path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = snap.Close() }()
-	st, err := openSnapshot(ctx, snap.Path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = st.Close() }()
-	var count int64
-	return st.DB().QueryRowContext(ctx, `select count(*) from CalendarItem`).Scan(&count)
-}
-
 func Read(ctx context.Context, path string) (CalendarStoreSnapshot, error) {
 	snap, err := SnapshotPath(ctx, path)
 	if err != nil {
@@ -59,17 +44,6 @@ func Read(ctx context.Context, path string) (CalendarStoreSnapshot, error) {
 		Calendars:        calendars,
 		Events:           events,
 	}, nil
-}
-
-func ModifiedAt(path string) (time.Time, error) {
-	if path == "" {
-		path = DefaultPath()
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return time.Time{}, err
-	}
-	return info.ModTime(), nil
 }
 
 func openSnapshot(ctx context.Context, path string) (*store.Store, error) {

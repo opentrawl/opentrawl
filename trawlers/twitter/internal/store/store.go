@@ -78,27 +78,6 @@ type ImportStats struct {
 	FinishedAt          time.Time `json:"finished_at"`
 }
 
-func Open(ctx context.Context, path string) (*Store, error) {
-	return open(ctx, path, nil)
-}
-
-func OpenWithLog(ctx context.Context, path string, run *cklog.Run) (*Store, error) {
-	return open(ctx, path, run)
-}
-
-func open(ctx context.Context, path string, run *cklog.Run) (*Store, error) {
-	base, err := ckstore.Open(ctx, ckstore.Options{Path: path, MaxOpenConns: 1, MaxIdleConns: 1})
-	if err != nil {
-		return nil, err
-	}
-	s := &Store{base: base, db: base.DB(), path: base.Path(), log: run, owns: true}
-	if err := s.applyArchiveSchema(ctx); err != nil {
-		_ = base.Close()
-		return nil, err
-	}
-	return s, nil
-}
-
 func Use(ctx context.Context, base *ckstore.Store, run *cklog.Run) (*Store, error) {
 	if base == nil {
 		return nil, errors.New("store is required")
@@ -108,14 +87,6 @@ func Use(ctx context.Context, base *ckstore.Store, run *cklog.Run) (*Store, erro
 		return nil, err
 	}
 	return s, nil
-}
-
-func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
-	base, err := ckstore.OpenReadOnly(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	return &Store{base: base, db: base.DB(), path: base.Path(), owns: true}, nil
 }
 
 func UseExisting(ctx context.Context, base *ckstore.Store, run *cklog.Run) (*Store, error) {

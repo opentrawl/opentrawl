@@ -49,8 +49,6 @@ func (c *Crawler) updateSource(ctx context.Context, req *trawlkit.TrawlerCommand
 	if err != nil {
 		return archive.UpdateStats{}, err
 	}
-	// Use borrows req.OpenedTrawlerArchiveStore, so this Close is a no-op.
-	defer func() { _ = st.Close() }()
 	stats, err := updateSnapshot(ctx, req, st, snap, "live", "current", true, start)
 	if err != nil {
 		return archive.UpdateStats{}, err

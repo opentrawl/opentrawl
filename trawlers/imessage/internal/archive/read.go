@@ -63,14 +63,6 @@ func (s *Store) Status(ctx context.Context) (Status, error) {
 	return status, nil
 }
 
-func (s *Store) CountChats(ctx context.Context) (int64, error) {
-	return countTable(ctx, s.store.DB(), "chats")
-}
-
-func (s *Store) Messages(ctx context.Context, chatID string, limit int, asc bool) ([]MessageRow, error) {
-	return s.MessagesInTimeRange(ctx, chatID, time.Time{}, time.Time{}, limit, asc)
-}
-
 func (s *Store) MessagesInTimeRange(ctx context.Context, chatID string, after, before time.Time, limit int, asc bool) ([]MessageRow, error) {
 	clauses := []string{}
 	args := []any{}
@@ -111,10 +103,6 @@ func (s *Store) MessagesInTimeRange(ctx context.Context, chatID string, after, b
 	}
 	defer func() { _ = rows.Close() }()
 	return scanMessages(rows)
-}
-
-func (s *Store) CountMessages(ctx context.Context, chatID string) (int64, error) {
-	return s.CountMessagesInTimeRange(ctx, chatID, time.Time{}, time.Time{})
 }
 
 func (s *Store) CountMessagesInTimeRange(ctx context.Context, chatID string, after, before time.Time) (int64, error) {
@@ -198,14 +186,6 @@ func (s *Store) OpenMessage(ctx context.Context, messageID string, contextLimit 
 	return out, nil
 }
 
-func (s *Store) Search(ctx context.Context, query string, limit int) ([]SearchResult, error) {
-	page, err := s.SearchPage(ctx, query, SearchOptions{Limit: limit})
-	if err != nil {
-		return nil, err
-	}
-	return page.Items, nil
-}
-
 func (s *Store) SearchPage(ctx context.Context, query string, options SearchOptions) (SearchPage, error) {
 	query = strings.TrimSpace(query)
 	if query == "" && !hasSearchFilter(options) {
@@ -281,10 +261,6 @@ func (s *Store) searchResults(ctx context.Context, query string, options SearchO
 		out[i].ChatConversationParticipantIdentities = conversationParticipantIdentities
 	}
 	return out, nil
-}
-
-func (s *Store) CountSearch(ctx context.Context, query string) (int64, error) {
-	return s.countSearch(ctx, query, SearchOptions{})
 }
 
 func (s *Store) countSearch(ctx context.Context, query string, options SearchOptions) (int64, error) {
