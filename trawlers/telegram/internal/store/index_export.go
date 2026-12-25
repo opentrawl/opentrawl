@@ -13,8 +13,9 @@ import (
 
 const telegramIndexBatchSize = 5000
 
-// ExportArchiveIndexChanges streams Telegram messages and chat short references
-// incrementally into core index.db using a monotonic rowid cursor.
+// ExportArchiveIndexChanges sends messages and the links of conversations to
+// core index.db. New and changed messages have rowids above the one in the
+// cursor, so only those go out while the names are unchanged.
 func (s *Store) ExportArchiveIndexChanges(
 	ctx context.Context,
 	sinceOpaqueCursor string,
