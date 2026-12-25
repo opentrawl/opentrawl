@@ -152,6 +152,11 @@ func (c *Crawler) Who(ctx context.Context, req *trawlkit.TrawlerCommandExecution
 	}
 	out := make([]*person.TrawlerPersonMatchCandidate, 0, len(resolution.Candidates))
 	for _, candidate := range resolution.Candidates {
+		// Empty for a person whose name and number WhatsApp hides.
+		candidate.Who = whatsappCounterpartyDisplayName(candidate.Who, strings.TrimPrefix(candidate.ParticipantKey, "jid:"))
+		if candidate.Who == "" {
+			continue
+		}
 		out = append(out, whoCandidate(candidate))
 	}
 	return &person.TrawlerPersonMatchResponse{PersonMatchCandidates: out}, nil
