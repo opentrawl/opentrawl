@@ -500,7 +500,7 @@ final class RemoteArchiveServerController {
     let hostName = RemoteArchiveEndpointConfiguration.shortDisplayHostName(for: normalizedURL)
     switch store.readResult() {
     case .unavailable(let status):
-      Self.logger.info("Skipping iCloud Keychain pairing publish (keychain unavailable, OSStatus \(status))")
+      Self.logger.notice("Skipping iCloud Keychain pairing publish (keychain unavailable, OSStatus \(status))")
       return
     case .found(let existing):
       if existing.serverBaseURLString == normalizedAddress,
@@ -510,14 +510,14 @@ final class RemoteArchiveServerController {
         )
       {
         publishedICloudPairingAddress = normalizedAddress
-        Self.logger.info("iCloud Keychain pairing record already up to date")
+        Self.logger.notice("iCloud Keychain pairing record already up to date")
         return
       }
       // Do not overwrite another Mac's active iCloud Keychain pairing record.
       if !existing.hostDisplayName.isEmpty,
         existing.hostDisplayName.caseInsensitiveCompare(hostName) != .orderedSame
       {
-        Self.logger.info(
+        Self.logger.notice(
           "Keeping existing iCloud Keychain pairing for \(existing.hostDisplayName, privacy: .public) rather than overwriting from \(hostName, privacy: .public)"
         )
         return
@@ -554,7 +554,7 @@ final class RemoteArchiveServerController {
         self.isPublishingICloudPairing = false
         if status == errSecSuccess {
           self.publishedICloudPairingAddress = normalizedAddress
-          Self.logger.info("Published automatic iCloud Keychain pairing record for \(hostName, privacy: .public)")
+          Self.logger.notice("Published automatic iCloud Keychain pairing record for \(hostName, privacy: .public)")
         } else {
           Self.logger.warning(
             "Failed to write iCloud Keychain pairing record (OSStatus \(status)); revoked newly minted token"
@@ -736,17 +736,28 @@ private final class ManagedServerProcess: @unchecked Sendable {
   }
 
   private func drainPipeLines(_ handle: FileHandle, forwardLines: Bool) {
+    // Use POSIX read(2) instead of FileHandle.read(upToCount:) because
+    // Foundation's read(upToCount: 4096) loops until 4096 bytes or EOF,
+    // blocking indefinitely on long-lived servers whose startup banner is
+    // shorter than 4 KiB.
+    let fileDescriptor = handle.fileDescriptor
+    var rawBuffer = [UInt8](repeating: 0, count: 4096)
     var lineBuffer = Data()
     while true {
-      let chunk: Data
-      do {
-        chunk = try handle.read(upToCount: 4096) ?? Data()
-      } catch {
+      let bytesRead = rawBuffer.withUnsafeMutableBytes { pointer -> Int in
+        guard let baseAddress = pointer.baseAddress else { return -1 }
+        return Darwin.read(fileDescriptor, baseAddress, pointer.count)
+      }
+      if bytesRead < 0 {
+        if errno == EINTR {
+          continue
+        }
         break
       }
-      if chunk.isEmpty {
+      if bytesRead == 0 {
         break
       }
+      let chunk = Data(rawBuffer[..<bytesRead])
       appendDiagnosticBytes(chunk)
       if forwardLines {
         lineBuffer.append(chunk)
