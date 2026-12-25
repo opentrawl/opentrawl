@@ -61,11 +61,13 @@ from transaction reads. Without a source as-of date, lists and open show that
 read time. An account without a balance observation displays an unknown balance.
 
 Each import applies in one database transaction. An invalid import stays in
-place and fails the update through the normal run log; other valid imports can
-still apply. Imports already applied do not create duplicate records. A fresh
-Money database automatically replays retained imports in collection-time order,
-with directory-name order breaking timestamp ties. Originals and imports are
-source archives; the SQLite database is their rebuildable projection.
+place and fails the update through the normal run log. Other valid imports
+still apply and the banks are still read, but `trawl search` shows the new
+records only after an update succeeds. Imports already applied do not create
+duplicate records. A fresh Money database automatically replays retained
+imports in collection-time order, with directory-name order breaking timestamp
+ties. Originals and imports are source archives; the SQLite database is their
+rebuildable projection.
 
 ## Enable Banking collector
 

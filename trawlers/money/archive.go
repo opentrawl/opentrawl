@@ -542,21 +542,23 @@ func classifyMovementDiff(old []byte, record proto.Message) (added, changed bool
 	return false, !proto.Equal(oldRecord, record), nil
 }
 
+// Update applies the completed imports, reads the banks, then applies what the
+// reads produced. An import or a bank that fails does not hold up the others,
+// but it does make the update fail.
 func (app *App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*update.TrawlerArchiveUpdateReport, error) {
 	first, firstError := app.applyCompletedImports(ctx, req)
-	if firstError != nil {
-		return first, firstError
+	if first == nil {
+		return nil, firstError
 	}
-	if err := collectEnableBanking(ctx, req); err != nil {
-		return first, err
-	}
+	collectError := collectEnableBanking(ctx, req)
+	// This also reports again an import that failed the first time.
 	second, secondError := app.applyCompletedImports(ctx, req)
 	if second != nil {
 		first.ArchiveRecordCountAddedByThisUpdate = proto.Uint64(first.GetArchiveRecordCountAddedByThisUpdate() + second.GetArchiveRecordCountAddedByThisUpdate())
 		first.ArchiveRecordCountUpdatedByThisUpdate = proto.Uint64(first.GetArchiveRecordCountUpdatedByThisUpdate() + second.GetArchiveRecordCountUpdatedByThisUpdate())
 		first.ArchiveRecordCountRemovedByThisUpdate = proto.Uint64(first.GetArchiveRecordCountRemovedByThisUpdate() + second.GetArchiveRecordCountRemovedByThisUpdate())
 	}
-	return first, secondError
+	return first, errors.Join(collectError, secondError)
 }
 
 func (*App) RecordSuccessfullyCompletedArchiveUpdate(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) error {
