@@ -124,8 +124,6 @@ CREATE TABLE IF NOT EXISTS indexed_archive_metadata (
 	value TEXT NOT NULL
 );
 
-DROP TABLE IF EXISTS indexed_trawler_monthly_counts;
-
 CREATE TABLE IF NOT EXISTS indexed_trawler_weekly_counts (
 	trawler                     TEXT NOT NULL,
 	utc_week_start_unix_seconds INTEGER NOT NULL,
@@ -156,9 +154,6 @@ func EnsureUnifiedIndexSchema(ctx context.Context, db *sql.DB) error {
 	}
 	if _, err := db.ExecContext(ctx, unifiedIndexSchemaSQL); err != nil {
 		return fmt.Errorf("ensure unified index schema: %w", err)
-	}
-	if err := backfillMissingTrawlerWeeklyHistories(ctx, db); err != nil {
-		return fmt.Errorf("backfill unified index weekly histories: %w", err)
 	}
 	return nil
 }

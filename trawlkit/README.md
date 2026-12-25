@@ -46,7 +46,7 @@ TrawlKit organizes provider-neutral mechanics by concern so every trawler, CLI c
 - **`cache`** — Safe read-only copies and snapshots of live application databases.
 - **`state`** & **`config`** — Durable sync cursor/state storage and state-root configuration paths.
 - **`shortref`** — Globally routable links and compact per-trawler short references.
-- **`unifiedindex`** & **`semantic`** — Cross-archive unified SQLite FTS5 index, materialized monthly history summaries, and hybrid semantic search.
+- **`unifiedindex`** & **`semantic`** — Cross-archive unified SQLite FTS5 index, weekly record counts per source, and hybrid semantic search.
 - **`whomatch`**, **`openrecord`**, **`mailparse`** — Person resolution matching, opened-record validation, and RFC5322 email decoding.
 - **`render`** & **`output`** — Single shared human/CLI output renderer.
 - **`control`**, **`log`**, **`secrets`**, **`prototransport`**, **`pluginruntime`**, **`pluginproxy`**, **`pluginsandbox`** — Manifests, structured logging, encrypted plugin secrets, protobuf framing, and sandboxed external plugin execution.

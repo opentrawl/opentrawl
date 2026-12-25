@@ -4,75 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 	"time"
 
 	status "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
-
-func backfillMissingTrawlerWeeklyHistories(ctx context.Context, db *sql.DB) error {
-	rows, err := db.QueryContext(ctx, `
-select s.trawler
-from indexed_trawler_state s
-where s.indexed_at_utc <> ''
-  and (
-    not exists (
-      select 1 from indexed_trawler_history_summary h where h.trawler = s.trawler
-    )
-    or (
-      not exists (
-        select 1 from indexed_trawler_weekly_counts w where w.trawler = s.trawler
-      )
-      and exists (
-        select 1 from indexed_archive_records r
-        where r.trawler = s.trawler
-          and r.occurred_unix is not null
-          and r.occurred_unix <> 0
-      )
-    )
-  )
-order by s.trawler asc
-`)
-	if err != nil {
-		return fmt.Errorf("list trawlers missing weekly history: %w", err)
-	}
-	var missing []string
-	for rows.Next() {
-		var trawler string
-		if scanErr := rows.Scan(&trawler); scanErr != nil {
-			_ = rows.Close()
-			return fmt.Errorf("scan trawler missing weekly history: %w", scanErr)
-		}
-		if trimmed := strings.TrimSpace(trawler); trimmed != "" {
-			missing = append(missing, trimmed)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-	if len(missing) == 0 {
-		return nil
-	}
-
-	indexWriteMutex.Lock()
-	defer indexWriteMutex.Unlock()
-
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin weekly history backfill transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	for _, trawler := range missing {
-		if err := refreshTrawlerWeeklyHistoryInsideTx(ctx, tx, trawler); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
 
 func refreshTrawlerWeeklyHistoryInsideTx(ctx context.Context, tx *sql.Tx, trawler string) error {
 	if _, err := tx.ExecContext(ctx, `delete from indexed_trawler_weekly_counts where trawler = ?`, trawler); err != nil {
@@ -126,8 +62,6 @@ where trawler = ?
 
 // ReadAllTrawlerWeeklyHistories reads the precomputed per-week record counts
 // and undated totals from index.db without writing to the database.
-// If the read-only database predates the weekly history tables, it returns
-// (nil, nil) so callers treat those archives as unmeasured until the next update.
 func ReadAllTrawlerWeeklyHistories(
 	ctx context.Context,
 	db *sql.DB,
@@ -135,19 +69,6 @@ func ReadAllTrawlerWeeklyHistories(
 	if db == nil {
 		return nil, nil
 	}
-	var tableCount int
-	if err := db.QueryRowContext(ctx, `
-select count(*)
-from sqlite_master
-where type = 'table'
-  and name in ('indexed_trawler_weekly_counts', 'indexed_trawler_history_summary')
-`).Scan(&tableCount); err != nil {
-		return nil, fmt.Errorf("check weekly history tables: %w", err)
-	}
-	if tableCount < 2 {
-		return nil, nil
-	}
-
 	histories := make(map[string]*status.ArchiveWeeklyHistory, 16)
 
 	summaryRows, err := db.QueryContext(ctx, `
