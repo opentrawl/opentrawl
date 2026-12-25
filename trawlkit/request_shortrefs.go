@@ -97,19 +97,6 @@ func (r *TrawlerCommandExecutionRequest) LocalShortReferencesForCanonicalArchive
 	if r == nil {
 		return nil, errors.New("trawler command request is missing")
 	}
-	if r.readOnlyShortReferenceCatalog != nil {
-		wanted := make(map[string]bool, len(refs))
-		for _, ref := range refs {
-			wanted[CanonicalArchiveRecordReferenceText(ref)] = true
-		}
-		var matches []CanonicalArchiveRecordReferenceWithLocalTrawlerShortReference
-		for _, entry := range r.readOnlyShortReferenceCatalog {
-			if wanted[CanonicalArchiveRecordReferenceText(entry.CanonicalArchiveRecordReference)] {
-				matches = append(matches, entry)
-			}
-		}
-		return matches, nil
-	}
 	if r.coreShortReferenceStore == nil {
 		return nil, errors.New("short reference store is not open")
 	}
@@ -222,15 +209,6 @@ func (r *TrawlerCommandExecutionRequest) lookupShortRef(ctx context.Context, ali
 			return matches, nil
 		}
 	}
-	if r.readOnlyShortReferenceCatalog != nil {
-		var matches []string
-		for _, entry := range r.readOnlyShortReferenceCatalog {
-			if strings.HasPrefix(LocalTrawlerShortReferenceText(entry.LocalTrawlerShortReference), alias) {
-				matches = append(matches, CanonicalArchiveRecordReferenceText(entry.CanonicalArchiveRecordReference))
-			}
-		}
-		return matches, nil
-	}
 	if r.coreShortReferenceStore == nil {
 		// A trawler without an index has no links yet, and the host passes a
 		// plugin the links it knows before it starts it.
@@ -248,61 +226,4 @@ func (r *TrawlerCommandExecutionRequest) readShortRefAliases(
 		return nil, nil
 	}
 	return shortref.NewScopedSQLiteIndex(r.coreShortReferenceStore.DB(), r.registeredTrawlerIdentityText).Aliases(ctx, refs)
-}
-
-// BuildReadOnlyShortReferenceCatalog compiles the shared links for a
-// source-native archive whose records are read without storing a derived link
-// index. Callers may cache the returned immutable slice across requests while
-// the archive snapshot is unchanged.
-func BuildReadOnlyShortReferenceCatalog(
-	canonicalRecordReferences []*CanonicalArchiveRecordReference,
-) ([]CanonicalArchiveRecordReferenceWithLocalTrawlerShortReference, error) {
-	references := make([]string, 0, len(canonicalRecordReferences))
-	for _, reference := range canonicalRecordReferences {
-		references = append(references, CanonicalArchiveRecordReferenceText(reference))
-	}
-	entries, err := shortref.BuildSlice(references)
-	if err != nil {
-		return nil, err
-	}
-	catalog := make([]CanonicalArchiveRecordReferenceWithLocalTrawlerShortReference, 0, len(entries))
-	for _, entry := range entries {
-		catalog = append(catalog, CanonicalArchiveRecordReferenceWithLocalTrawlerShortReference{
-			CanonicalArchiveRecordReference: NewCanonicalArchiveRecordReference(entry.FullRef),
-			LocalTrawlerShortReference:      NewLocalTrawlerShortReference(entry.Alias),
-		})
-	}
-	return catalog, nil
-}
-
-// HasReadOnlyShortReferenceCatalog reports whether a read-only short-reference
-// catalog has already been attached to this command request.
-func (r *TrawlerCommandExecutionRequest) HasReadOnlyShortReferenceCatalog() bool {
-	return r != nil && r.readOnlyShortReferenceCatalog != nil
-}
-
-// SetPrecomputedReadOnlyShortReferenceCatalog attaches an immutable catalog
-// produced by BuildReadOnlyShortReferenceCatalog without rebuilding it.
-func (r *TrawlerCommandExecutionRequest) SetPrecomputedReadOnlyShortReferenceCatalog(
-	catalog []CanonicalArchiveRecordReferenceWithLocalTrawlerShortReference,
-) {
-	if r == nil {
-		return
-	}
-	if catalog == nil {
-		r.readOnlyShortReferenceCatalog = []CanonicalArchiveRecordReferenceWithLocalTrawlerShortReference{}
-		return
-	}
-	r.readOnlyShortReferenceCatalog = catalog
-}
-
-// SetReadOnlyShortReferenceCatalog builds the shared links for a source-native
-// archive whose records are read without storing a derived link index.
-func (r *TrawlerCommandExecutionRequest) SetReadOnlyShortReferenceCatalog(canonicalRecordReferences []*CanonicalArchiveRecordReference) error {
-	catalog, err := BuildReadOnlyShortReferenceCatalog(canonicalRecordReferences)
-	if err != nil {
-		return err
-	}
-	r.SetPrecomputedReadOnlyShortReferenceCatalog(catalog)
-	return nil
 }

@@ -2,28 +2,9 @@ package photosarchive
 
 import (
 	"context"
-	"fmt"
-	identity "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/identity"
 	photo "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/photo"
 	"strings"
 )
-
-func (photosArchive *PhotosArchive) ReadPresentPhotoCanonicalRecordReferences(ctx context.Context) ([]*identity.CanonicalArchiveRecordReference, error) {
-	rows, err := photosArchive.database.QueryContext(ctx, `select apple_photo_uuid from apple_library_photo where absent_from_apple_library_since_time_utc is null order by apple_photo_uuid`)
-	if err != nil {
-		return nil, fmt.Errorf("read present photo links: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var references []*identity.CanonicalArchiveRecordReference
-	for rows.Next() {
-		var uuid string
-		if err := rows.Scan(&uuid); err != nil {
-			return nil, fmt.Errorf("read present photo link: %w", err)
-		}
-		references = append(references, &identity.CanonicalArchiveRecordReference{CanonicalArchiveRecordReference: "photos:" + uuid})
-	}
-	return references, rows.Err()
-}
 
 func (photosArchive *PhotosArchive) ReadTripsForPhotoFacts(ctx context.Context, facts []*photo.AppleLibraryPhotoFacts) ([]*photo.AppleLibraryTrip, error) {
 	selectedUUIDs := map[string]bool{}

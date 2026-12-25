@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
-	"iter"
 	"math"
 	"math/bits"
 	"sort"
@@ -78,27 +77,6 @@ func ValidAlias(alias string) bool {
 	return true
 }
 
-func Build(fullRefs iter.Seq[string]) ([]ShortReferenceEntry, error) {
-	if fullRefs == nil {
-		return nil, nil
-	}
-	refs := make([]string, 0)
-	for fullRef := range fullRefs {
-		refs = append(refs, fullRef)
-	}
-	return buildWithAlias(refs, 0, Alias)
-}
-
-func BuildSlice(fullRefs []string) ([]ShortReferenceEntry, error) {
-	return Build(func(yield func(string) bool) {
-		for _, fullRef := range fullRefs {
-			if !yield(fullRef) {
-				return
-			}
-		}
-	})
-}
-
 // BuildSliceAvoidingAliases builds display entries whose aliases do not collide
 // with reservedAliases.
 func BuildSliceAvoidingAliases(fullRefs []string, reservedAliases map[string]struct{}) ([]ShortReferenceEntry, error) {
@@ -125,10 +103,6 @@ func LookupEntries(displayEntries []ShortReferenceEntry) []ShortReferenceEntry {
 		return lookupEntries[i].Alias < lookupEntries[j].Alias
 	})
 	return lookupEntries
-}
-
-func buildWithAlias(fullRefs []string, startLength int, alias aliasFunc) ([]ShortReferenceEntry, error) {
-	return buildWithAliasAvoidingAliases(fullRefs, startLength, alias, nil)
 }
 
 func buildWithAliasAvoidingAliases(fullRefs []string, startLength int, alias aliasFunc, reservedAliases map[string]struct{}) ([]ShortReferenceEntry, error) {

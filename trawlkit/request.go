@@ -90,7 +90,6 @@ type TrawlerCommandExecutionRequest struct {
 	// RequestOpenBrowserURL asks the host to open an approved HTTPS sign-in URL.
 	RequestOpenBrowserURL           func(url string) error
 	preResolvedLocalShortReferences map[string]string
-	readOnlyShortReferenceCatalog   []CanonicalArchiveRecordReferenceWithLocalTrawlerShortReference
 	coreShortReferenceStore         *store.Store
 	registeredTrawlerIdentityText   string
 	registeredTrawlerDisplayName    string

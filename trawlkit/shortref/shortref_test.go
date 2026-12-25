@@ -14,7 +14,7 @@ func TestALinkGivenOutBeforeStillNamesItsRecord(t *testing.T) {
 }
 
 func TestBuildExtendsCollisions(t *testing.T) {
-	entries, err := buildWithAlias([]string{"source:b", "source:c", "source:a"}, MinLength, craftedAlias)
+	entries, err := buildWithAliasAvoidingAliases([]string{"source:b", "source:c", "source:a"}, MinLength, craftedAlias, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

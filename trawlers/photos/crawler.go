@@ -37,9 +37,6 @@ type Crawler struct {
 	runCommandFlags     photosStepRunCommandFlags
 	photoListFlags      photoFieldListCommandFlags
 
-	readOnlyShortReferenceCatalogMu     sync.Mutex
-	cachedReadOnlyShortReferenceCatalog cachedPhotoReadOnlyShortReferenceCatalog
-
 	onDemandPictureFetchesMu         sync.Mutex
 	inFlightOnDemandPictureFetches   map[onDemandPictureFetchKey]*inFlightOnDemandPictureFetch
 	onDemandPictureFetchPersistMu    sync.Mutex
