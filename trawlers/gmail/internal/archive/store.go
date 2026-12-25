@@ -333,7 +333,7 @@ func (s *Store) WriteGmailLabels(ctx context.Context, labels []gmailapi.GmailLab
 }
 
 func (s *Store) ArchivedGmailMessagesWithOlderParse(ctx context.Context, currentEmailParserRevision string) ([]ArchivedGmailMessageWithOlderParse, error) {
-	rows, err := s.store.DB().QueryContext(ctx, `select id, raw_email_original_sha256 from messages where email_parser_revision <> ?`, currentEmailParserRevision)
+	rows, err := s.store.DB().QueryContext(ctx, `select id, raw_email_original_sha256 from messages where email_parser_revision <> ? order by rowid`, currentEmailParserRevision)
 	if err != nil {
 		return nil, fmt.Errorf("read messages with an older parse: %w", err)
 	}
