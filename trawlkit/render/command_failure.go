@@ -7,7 +7,6 @@ import (
 
 	"github.com/opentrawl/opentrawl/trawlkit/output"
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
-	photosstep "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/photos/step"
 )
 
 // A command fails in one of four ways. The library words every failure: one
@@ -39,7 +38,6 @@ type CommandFailure struct {
 	commandFailureSentence               string
 	possiblyMatchingPeopleInDisplayOrder []*federation.FederatedPersonMatchCandidate
 	nextCommandsAfterFailure             []NextCommand
-	photosStepsNotBuilt                  []photosstep.PhotosStepName
 }
 
 // WithHelpCommand ends a failure with the help for the command the reader
@@ -95,9 +93,8 @@ func archiveOrOperationFailed(sentence string) CommandFailure {
 // child process wire; the code tells the CLI which kind it is.
 func (failure CommandFailure) ErrorDescription() output.ErrorDescription {
 	return output.ErrorDescription{
-		Code:                trawlerErrorCodeForCommandFailureKind[failure.commandFailureKind],
-		Message:             failure.commandFailureSentence,
-		PhotosStepsNotBuilt: failure.photosStepsNotBuilt,
+		Code:    trawlerErrorCodeForCommandFailureKind[failure.commandFailureKind],
+		Message: failure.commandFailureSentence,
 	}
 }
 
@@ -364,9 +361,6 @@ func CommandFailureFromTrawler(kind CommandFailureKind, trawlerSentence string) 
 func TrawlerOperationDidNotComplete(failure *federation.TrawlerOperationFailure) CommandFailure {
 	trawlerDisplayName := strings.TrimSpace(failure.GetRegisteredTrawlerDisplayName())
 	failureMessage := strings.TrimSpace(failure.GetFailureMessage())
-	if len(failure.GetPhotosStepsNotBuilt()) > 0 {
-		return archiveOrOperationFailed(photosStepsNotBuiltSentence(failure.GetPhotosStepsNotBuilt()))
-	}
 	switch {
 	case failureMessage != "" && libraryWordsMessagesWithFailureCode(failure.GetFailureCode()):
 		return archiveOrOperationFailed(completeFailureSentence(failureMessage))

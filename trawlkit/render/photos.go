@@ -35,22 +35,6 @@ func ApplePhotosDoesNotAllowPictureFetching() CommandFailure {
 func PhotosPictureMirrorFolderIsMissing(pictureMirrorFolderPath string) CommandFailure {
 	return archiveOrOperationFailed("The picture mirror folder " + pictureMirrorFolderPath + " is not there.")
 }
-func PhotosStepsNotBuilt(steps []photosstep.PhotosStepName) CommandFailure {
-	failure := archiveOrOperationFailed(photosStepsNotBuiltSentence(steps))
-	failure.photosStepsNotBuilt = append([]photosstep.PhotosStepName(nil), steps...)
-	return failure
-}
-func photosStepsNotBuiltSentence(steps []photosstep.PhotosStepName) string {
-	names := make([]string, 0, len(steps))
-	for _, step := range steps {
-		names = append(names, photosStepCommandName(step))
-	}
-	if len(names) == 1 {
-		return "The Photos step " + names[0] + " is not built yet."
-	}
-	return "These Photos steps are not built yet: " + strings.Join(names, ", ") + "."
-}
-
 func writePhotosStepRunResponse(writer io.Writer, response *photosstep.PhotosStepRunResponse) error {
 	if path := response.GetExactInputAndOutputFilePath(); path != "" {
 		return writeLine(writer, "The exact input and output is too large to print. It is in "+path+".")
@@ -84,16 +68,8 @@ func writePhotosStepRunResponse(writer io.Writer, response *photosstep.PhotosSte
 			return err
 		}
 	}
-	switch response.GetStopReason() {
-	case photosstep.PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_STEP_NOT_IMPLEMENTED:
-		return writeLine(writer, "output: none; "+photosStepCommandName(response.GetPhotosStepName())+" is not built yet.")
-	case photosstep.PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_NOTHING_PENDING:
-		if response.GetCompletedItemCount() == 0 {
-			return writeLine(writer, "Nothing is waiting for "+photosStepCommandName(response.GetPhotosStepName())+".")
-		}
-	case photosstep.PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_CARD_RUNS_NOT_APPROVED:
-		return writeLine(writer, "Card generation runs are not approved yet.")
-	case photosstep.PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_UNSPECIFIED:
+	if response.GetCompletedItemCount() == 0 {
+		return writeLine(writer, "Nothing is waiting for "+photosStepCommandName(response.GetPhotosStepName())+".")
 	}
 	return nil
 }
@@ -116,38 +92,6 @@ func writeExactPhotosStepMessage(writer io.Writer, role string, message proto.Me
 	}
 	_, err = fmt.Fprintln(writer, "}")
 	return err
-}
-
-func writePhotosPipelineStatus(writer io.Writer, pipeline *photosstep.PhotosPipelineStatus) error {
-	if pipeline == nil {
-		return nil
-	}
-	var unavailable []photosstep.PhotosStepName
-	for _, step := range pipeline.GetStepsInExecutionOrder() {
-		if !step.GetStepIsBuilt() {
-			unavailable = append(unavailable, step.GetPhotosStepName())
-		}
-	}
-	return writeLines(writer, Wrap(photosUnavailableFeaturesSentence(unavailable), OutputWidth(writer)))
-}
-
-func photosUnavailableFeaturesSentence(steps []photosstep.PhotosStepName) string {
-	var features []string
-	for _, step := range steps {
-		switch step {
-		case photosstep.PhotosStepName_PHOTOS_STEP_NAME_FETCH_PICTURE:
-			features = append(features, "picture fetching")
-		case photosstep.PhotosStepName_PHOTOS_STEP_NAME_LOOK_UP_PLACES_NEAR_SPOT:
-			features = append(features, "nearby-place lookups")
-		case photosstep.PhotosStepName_PHOTOS_STEP_NAME_WRITE_PHOTO_CARD:
-			features = append(features, "generated descriptions")
-		default:
-		}
-	}
-	if len(features) == 0 {
-		return ""
-	}
-	return "Not available yet: " + strings.Join(features, ", ") + "."
 }
 
 // PreparePhotosStepRunResponseForTransport retains large exact output in the
@@ -173,7 +117,7 @@ func PreparePhotosStepRunResponseForTransport(response *photosstep.PhotosStepRun
 		return nil, err
 	}
 	return &photosstep.PhotosStepRunResponse{
-		PhotosStepName: response.GetPhotosStepName(), CompletedItemCount: response.GetCompletedItemCount(), StopReason: response.GetStopReason(),
+		PhotosStepName: response.GetPhotosStepName(), CompletedItemCount: response.GetCompletedItemCount(),
 		ExactInputAndOutputFilePath: path,
 	}, nil
 }

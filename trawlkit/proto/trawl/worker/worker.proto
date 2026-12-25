@@ -34,7 +34,6 @@ import "trawl/command/command.proto";
 import "trawl/identity/identity.proto";
 import "trawl/index/index.proto";
 import "trawl/person/person.proto";
-import "trawl/photos/step/photos_step.proto";
 import "trawl/update/update.proto";
 
 // go_package points at trawlkit's module path. The proto package stays
@@ -139,5 +138,4 @@ message Error {
   // fanning out over several trawlers can name which archive is busy. Empty
   // for every other failure.
   string lock_path = 3;
-  repeated trawl.photos.step.PhotosStepName photos_steps_not_built = 4;
 }

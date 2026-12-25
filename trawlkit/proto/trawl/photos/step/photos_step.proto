@@ -21,8 +21,6 @@ enum PhotosStepName {
 enum PhotosStepRunStopReason {
   PHOTOS_STEP_RUN_STOP_REASON_UNSPECIFIED = 0;
   PHOTOS_STEP_RUN_STOP_REASON_NOTHING_PENDING = 1;
-  PHOTOS_STEP_RUN_STOP_REASON_STEP_NOT_IMPLEMENTED = 2;
-  PHOTOS_STEP_RUN_STOP_REASON_CARD_RUNS_NOT_APPROVED = 3;
 }
 
 // Reads the whole library unless photos are selected or limited. Only a
@@ -84,18 +82,5 @@ message PhotosStepRunResponse {
   PhotosStepName photos_step_name = 1;
   repeated PhotosStepRunItem step_items = 2;
   uint64 completed_item_count = 3;
-  PhotosStepRunStopReason stop_reason = 4;
   string exact_input_and_output_file_path = 5;
-}
-
-message PhotosStepStatus {
-  PhotosStepName photos_step_name = 1;
-  bool step_is_built = 2;
-  optional uint64 waiting_item_count = 3;
-  bool waiting_on_earlier_steps = 4;
-  PhotosStepRunStopReason last_run_stop_reason = 5;
-}
-
-message PhotosPipelineStatus {
-  repeated PhotosStepStatus steps_in_execution_order = 1;
 }

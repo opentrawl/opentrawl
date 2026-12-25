@@ -6,8 +6,6 @@ import (
 	"io"
 	"os"
 	"strings"
-
-	photosstep "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/photos/step"
 )
 
 // ProcessOutputStreams connects the renderer or the wire protocol to stdout and stderr.
@@ -31,10 +29,9 @@ func (e UsageError) Unwrap() error {
 }
 
 type ErrorDescription struct {
-	Code                string
-	Message             string
-	LockPath            string
-	PhotosStepsNotBuilt []photosstep.PhotosStepName
+	Code     string
+	Message  string
+	LockPath string
 }
 
 type ErrorDescriptionProvider interface {

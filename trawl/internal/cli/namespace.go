@@ -268,9 +268,6 @@ func commandFailureFromTrawlerError(trawler InstalledTrawler, err error) render.
 		return failure
 	}
 	description := ckoutput.ErrorDescriptionFor(err)
-	if len(description.PhotosStepsNotBuilt) > 0 {
-		return render.PhotosStepsNotBuilt(description.PhotosStepsNotBuilt)
-	}
 	switch description.Code {
 	case "usage":
 		return render.CommandFailureFromTrawler(render.CommandFailureKindCommandIsWrong, description.Message)

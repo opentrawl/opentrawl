@@ -84,10 +84,8 @@ func (PhotosStepName) EnumDescriptor() ([]byte, []int) {
 type PhotosStepRunStopReason int32
 
 const (
-	PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_UNSPECIFIED            PhotosStepRunStopReason = 0
-	PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_NOTHING_PENDING        PhotosStepRunStopReason = 1
-	PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_STEP_NOT_IMPLEMENTED   PhotosStepRunStopReason = 2
-	PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_CARD_RUNS_NOT_APPROVED PhotosStepRunStopReason = 3
+	PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_UNSPECIFIED     PhotosStepRunStopReason = 0
+	PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_NOTHING_PENDING PhotosStepRunStopReason = 1
 )
 
 // Enum value maps for PhotosStepRunStopReason.
@@ -95,14 +93,10 @@ var (
 	PhotosStepRunStopReason_name = map[int32]string{
 		0: "PHOTOS_STEP_RUN_STOP_REASON_UNSPECIFIED",
 		1: "PHOTOS_STEP_RUN_STOP_REASON_NOTHING_PENDING",
-		2: "PHOTOS_STEP_RUN_STOP_REASON_STEP_NOT_IMPLEMENTED",
-		3: "PHOTOS_STEP_RUN_STOP_REASON_CARD_RUNS_NOT_APPROVED",
 	}
 	PhotosStepRunStopReason_value = map[string]int32{
-		"PHOTOS_STEP_RUN_STOP_REASON_UNSPECIFIED":            0,
-		"PHOTOS_STEP_RUN_STOP_REASON_NOTHING_PENDING":        1,
-		"PHOTOS_STEP_RUN_STOP_REASON_STEP_NOT_IMPLEMENTED":   2,
-		"PHOTOS_STEP_RUN_STOP_REASON_CARD_RUNS_NOT_APPROVED": 3,
+		"PHOTOS_STEP_RUN_STOP_REASON_UNSPECIFIED":     0,
+		"PHOTOS_STEP_RUN_STOP_REASON_NOTHING_PENDING": 1,
 	}
 )
 
@@ -664,12 +658,11 @@ func (*PhotosStepRunItem_NearbyPlacesLookupResult) isPhotosStepRunItem_StepOutpu
 func (*PhotosStepRunItem_PhotoCard) isPhotosStepRunItem_StepOutput() {}
 
 type PhotosStepRunResponse struct {
-	state                       protoimpl.MessageState  `protogen:"open.v1"`
-	PhotosStepName              PhotosStepName          `protobuf:"varint,1,opt,name=photos_step_name,json=photosStepName,proto3,enum=trawl.photos.step.PhotosStepName" json:"photos_step_name,omitempty"`
-	StepItems                   []*PhotosStepRunItem    `protobuf:"bytes,2,rep,name=step_items,json=stepItems,proto3" json:"step_items,omitempty"`
-	CompletedItemCount          uint64                  `protobuf:"varint,3,opt,name=completed_item_count,json=completedItemCount,proto3" json:"completed_item_count,omitempty"`
-	StopReason                  PhotosStepRunStopReason `protobuf:"varint,4,opt,name=stop_reason,json=stopReason,proto3,enum=trawl.photos.step.PhotosStepRunStopReason" json:"stop_reason,omitempty"`
-	ExactInputAndOutputFilePath string                  `protobuf:"bytes,5,opt,name=exact_input_and_output_file_path,json=exactInputAndOutputFilePath,proto3" json:"exact_input_and_output_file_path,omitempty"`
+	state                       protoimpl.MessageState `protogen:"open.v1"`
+	PhotosStepName              PhotosStepName         `protobuf:"varint,1,opt,name=photos_step_name,json=photosStepName,proto3,enum=trawl.photos.step.PhotosStepName" json:"photos_step_name,omitempty"`
+	StepItems                   []*PhotosStepRunItem   `protobuf:"bytes,2,rep,name=step_items,json=stepItems,proto3" json:"step_items,omitempty"`
+	CompletedItemCount          uint64                 `protobuf:"varint,3,opt,name=completed_item_count,json=completedItemCount,proto3" json:"completed_item_count,omitempty"`
+	ExactInputAndOutputFilePath string                 `protobuf:"bytes,5,opt,name=exact_input_and_output_file_path,json=exactInputAndOutputFilePath,proto3" json:"exact_input_and_output_file_path,omitempty"`
 	unknownFields               protoimpl.UnknownFields
 	sizeCache                   protoimpl.SizeCache
 }
@@ -725,138 +718,11 @@ func (x *PhotosStepRunResponse) GetCompletedItemCount() uint64 {
 	return 0
 }
 
-func (x *PhotosStepRunResponse) GetStopReason() PhotosStepRunStopReason {
-	if x != nil {
-		return x.StopReason
-	}
-	return PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_UNSPECIFIED
-}
-
 func (x *PhotosStepRunResponse) GetExactInputAndOutputFilePath() string {
 	if x != nil {
 		return x.ExactInputAndOutputFilePath
 	}
 	return ""
-}
-
-type PhotosStepStatus struct {
-	state                 protoimpl.MessageState  `protogen:"open.v1"`
-	PhotosStepName        PhotosStepName          `protobuf:"varint,1,opt,name=photos_step_name,json=photosStepName,proto3,enum=trawl.photos.step.PhotosStepName" json:"photos_step_name,omitempty"`
-	StepIsBuilt           bool                    `protobuf:"varint,2,opt,name=step_is_built,json=stepIsBuilt,proto3" json:"step_is_built,omitempty"`
-	WaitingItemCount      *uint64                 `protobuf:"varint,3,opt,name=waiting_item_count,json=waitingItemCount,proto3,oneof" json:"waiting_item_count,omitempty"`
-	WaitingOnEarlierSteps bool                    `protobuf:"varint,4,opt,name=waiting_on_earlier_steps,json=waitingOnEarlierSteps,proto3" json:"waiting_on_earlier_steps,omitempty"`
-	LastRunStopReason     PhotosStepRunStopReason `protobuf:"varint,5,opt,name=last_run_stop_reason,json=lastRunStopReason,proto3,enum=trawl.photos.step.PhotosStepRunStopReason" json:"last_run_stop_reason,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
-}
-
-func (x *PhotosStepStatus) Reset() {
-	*x = PhotosStepStatus{}
-	mi := &file_trawl_photos_step_photos_step_proto_msgTypes[7]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PhotosStepStatus) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PhotosStepStatus) ProtoMessage() {}
-
-func (x *PhotosStepStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_photos_step_photos_step_proto_msgTypes[7]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PhotosStepStatus.ProtoReflect.Descriptor instead.
-func (*PhotosStepStatus) Descriptor() ([]byte, []int) {
-	return file_trawl_photos_step_photos_step_proto_rawDescGZIP(), []int{7}
-}
-
-func (x *PhotosStepStatus) GetPhotosStepName() PhotosStepName {
-	if x != nil {
-		return x.PhotosStepName
-	}
-	return PhotosStepName_PHOTOS_STEP_NAME_UNSPECIFIED
-}
-
-func (x *PhotosStepStatus) GetStepIsBuilt() bool {
-	if x != nil {
-		return x.StepIsBuilt
-	}
-	return false
-}
-
-func (x *PhotosStepStatus) GetWaitingItemCount() uint64 {
-	if x != nil && x.WaitingItemCount != nil {
-		return *x.WaitingItemCount
-	}
-	return 0
-}
-
-func (x *PhotosStepStatus) GetWaitingOnEarlierSteps() bool {
-	if x != nil {
-		return x.WaitingOnEarlierSteps
-	}
-	return false
-}
-
-func (x *PhotosStepStatus) GetLastRunStopReason() PhotosStepRunStopReason {
-	if x != nil {
-		return x.LastRunStopReason
-	}
-	return PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_UNSPECIFIED
-}
-
-type PhotosPipelineStatus struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	StepsInExecutionOrder []*PhotosStepStatus    `protobuf:"bytes,1,rep,name=steps_in_execution_order,json=stepsInExecutionOrder,proto3" json:"steps_in_execution_order,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
-}
-
-func (x *PhotosPipelineStatus) Reset() {
-	*x = PhotosPipelineStatus{}
-	mi := &file_trawl_photos_step_photos_step_proto_msgTypes[8]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PhotosPipelineStatus) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PhotosPipelineStatus) ProtoMessage() {}
-
-func (x *PhotosPipelineStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_photos_step_photos_step_proto_msgTypes[8]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PhotosPipelineStatus.ProtoReflect.Descriptor instead.
-func (*PhotosPipelineStatus) Descriptor() ([]byte, []int) {
-	return file_trawl_photos_step_photos_step_proto_rawDescGZIP(), []int{8}
-}
-
-func (x *PhotosPipelineStatus) GetStepsInExecutionOrder() []*PhotosStepStatus {
-	if x != nil {
-		return x.StepsInExecutionOrder
-	}
-	return nil
 }
 
 var File_trawl_photos_step_photos_step_proto protoreflect.FileDescriptor
@@ -902,35 +768,22 @@ const file_trawl_photos_step_photos_step_proto_rawDesc = "" +
 	"photo_card\x18\b \x01(\v2\x16.trawl.photo.PhotoCardH\x01R\tphotoCardB\f\n" +
 	"\n" +
 	"step_inputB\r\n" +
-	"\vstep_output\"\xef\x02\n" +
+	"\vstep_output\"\xa2\x02\n" +
 	"\x15PhotosStepRunResponse\x12K\n" +
 	"\x10photos_step_name\x18\x01 \x01(\x0e2!.trawl.photos.step.PhotosStepNameR\x0ephotosStepName\x12C\n" +
 	"\n" +
 	"step_items\x18\x02 \x03(\v2$.trawl.photos.step.PhotosStepRunItemR\tstepItems\x120\n" +
-	"\x14completed_item_count\x18\x03 \x01(\x04R\x12completedItemCount\x12K\n" +
-	"\vstop_reason\x18\x04 \x01(\x0e2*.trawl.photos.step.PhotosStepRunStopReasonR\n" +
-	"stopReason\x12E\n" +
-	" exact_input_and_output_file_path\x18\x05 \x01(\tR\x1bexactInputAndOutputFilePath\"\xe3\x02\n" +
-	"\x10PhotosStepStatus\x12K\n" +
-	"\x10photos_step_name\x18\x01 \x01(\x0e2!.trawl.photos.step.PhotosStepNameR\x0ephotosStepName\x12\"\n" +
-	"\rstep_is_built\x18\x02 \x01(\bR\vstepIsBuilt\x121\n" +
-	"\x12waiting_item_count\x18\x03 \x01(\x04H\x00R\x10waitingItemCount\x88\x01\x01\x127\n" +
-	"\x18waiting_on_earlier_steps\x18\x04 \x01(\bR\x15waitingOnEarlierSteps\x12[\n" +
-	"\x14last_run_stop_reason\x18\x05 \x01(\x0e2*.trawl.photos.step.PhotosStepRunStopReasonR\x11lastRunStopReasonB\x15\n" +
-	"\x13_waiting_item_count\"t\n" +
-	"\x14PhotosPipelineStatus\x12\\\n" +
-	"\x18steps_in_execution_order\x18\x01 \x03(\v2#.trawl.photos.step.PhotosStepStatusR\x15stepsInExecutionOrder*\xd5\x01\n" +
+	"\x14completed_item_count\x18\x03 \x01(\x04R\x12completedItemCount\x12E\n" +
+	" exact_input_and_output_file_path\x18\x05 \x01(\tR\x1bexactInputAndOutputFilePath*\xd5\x01\n" +
 	"\x0ePhotosStepName\x12 \n" +
 	"\x1cPHOTOS_STEP_NAME_UNSPECIFIED\x10\x00\x12'\n" +
 	"#PHOTOS_STEP_NAME_READ_APPLE_LIBRARY\x10\x01\x12\"\n" +
 	"\x1ePHOTOS_STEP_NAME_FETCH_PICTURE\x10\x02\x12-\n" +
 	")PHOTOS_STEP_NAME_LOOK_UP_PLACES_NEAR_SPOT\x10\x03\x12%\n" +
-	"!PHOTOS_STEP_NAME_WRITE_PHOTO_CARD\x10\x04*\xe5\x01\n" +
+	"!PHOTOS_STEP_NAME_WRITE_PHOTO_CARD\x10\x04*w\n" +
 	"\x17PhotosStepRunStopReason\x12+\n" +
 	"'PHOTOS_STEP_RUN_STOP_REASON_UNSPECIFIED\x10\x00\x12/\n" +
-	"+PHOTOS_STEP_RUN_STOP_REASON_NOTHING_PENDING\x10\x01\x124\n" +
-	"0PHOTOS_STEP_RUN_STOP_REASON_STEP_NOT_IMPLEMENTED\x10\x02\x126\n" +
-	"2PHOTOS_STEP_RUN_STOP_REASON_CARD_RUNS_NOT_APPROVED\x10\x03BLZJgithub.com/opentrawl/opentrawl/trawlkit/proto/trawl/photos/step;photosstepb\x06proto3"
+	"+PHOTOS_STEP_RUN_STOP_REASON_NOTHING_PENDING\x10\x01BLZJgithub.com/opentrawl/opentrawl/trawlkit/proto/trawl/photos/step;photosstepb\x06proto3"
 
 var (
 	file_trawl_photos_step_photos_step_proto_rawDescOnce sync.Once
@@ -945,7 +798,7 @@ func file_trawl_photos_step_photos_step_proto_rawDescGZIP() []byte {
 }
 
 var file_trawl_photos_step_photos_step_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_trawl_photos_step_photos_step_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_trawl_photos_step_photos_step_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_trawl_photos_step_photos_step_proto_goTypes = []any{
 	(PhotosStepName)(0),                    // 0: trawl.photos.step.PhotosStepName
 	(PhotosStepRunStopReason)(0),           // 1: trawl.photos.step.PhotosStepRunStopReason
@@ -956,43 +809,37 @@ var file_trawl_photos_step_photos_step_proto_goTypes = []any{
 	(*WritePhotoCardRequest)(nil),          // 6: trawl.photos.step.WritePhotoCardRequest
 	(*PhotosStepRunItem)(nil),              // 7: trawl.photos.step.PhotosStepRunItem
 	(*PhotosStepRunResponse)(nil),          // 8: trawl.photos.step.PhotosStepRunResponse
-	(*PhotosStepStatus)(nil),               // 9: trawl.photos.step.PhotosStepStatus
-	(*PhotosPipelineStatus)(nil),           // 10: trawl.photos.step.PhotosPipelineStatus
-	(*photo.AppleLibraryPhotoFacts)(nil),   // 11: trawl.photo.AppleLibraryPhotoFacts
-	(*photo.AppleLibraryTrip)(nil),         // 12: trawl.photo.AppleLibraryTrip
-	(*timestamppb.Timestamp)(nil),          // 13: google.protobuf.Timestamp
-	(photo.PlaceProvider)(0),               // 14: trawl.photo.PlaceProvider
-	(*photo.PhotoCardModelInput)(nil),      // 15: trawl.photo.PhotoCardModelInput
-	(*photo.PictureFetchResult)(nil),       // 16: trawl.photo.PictureFetchResult
-	(*photo.NearbyPlacesLookupResult)(nil), // 17: trawl.photo.NearbyPlacesLookupResult
-	(*photo.PhotoCard)(nil),                // 18: trawl.photo.PhotoCard
+	(*photo.AppleLibraryPhotoFacts)(nil),   // 9: trawl.photo.AppleLibraryPhotoFacts
+	(*photo.AppleLibraryTrip)(nil),         // 10: trawl.photo.AppleLibraryTrip
+	(*timestamppb.Timestamp)(nil),          // 11: google.protobuf.Timestamp
+	(photo.PlaceProvider)(0),               // 12: trawl.photo.PlaceProvider
+	(*photo.PhotoCardModelInput)(nil),      // 13: trawl.photo.PhotoCardModelInput
+	(*photo.PictureFetchResult)(nil),       // 14: trawl.photo.PictureFetchResult
+	(*photo.NearbyPlacesLookupResult)(nil), // 15: trawl.photo.NearbyPlacesLookupResult
+	(*photo.PhotoCard)(nil),                // 16: trawl.photo.PhotoCard
 }
 var file_trawl_photos_step_photos_step_proto_depIdxs = []int32{
-	11, // 0: trawl.photos.step.AppleLibrarySnapshot.apple_library_photos_newest_first:type_name -> trawl.photo.AppleLibraryPhotoFacts
-	12, // 1: trawl.photos.step.AppleLibrarySnapshot.apple_library_trips:type_name -> trawl.photo.AppleLibraryTrip
-	13, // 2: trawl.photos.step.FetchPictureRequest.capture_time_utc:type_name -> google.protobuf.Timestamp
-	13, // 3: trawl.photos.step.FetchPictureRequest.apple_adjustment_time_utc:type_name -> google.protobuf.Timestamp
-	14, // 4: trawl.photos.step.LookUpPlacesNearSpotRequest.place_provider:type_name -> trawl.photo.PlaceProvider
-	15, // 5: trawl.photos.step.WritePhotoCardRequest.photo_card_model_input:type_name -> trawl.photo.PhotoCardModelInput
+	9,  // 0: trawl.photos.step.AppleLibrarySnapshot.apple_library_photos_newest_first:type_name -> trawl.photo.AppleLibraryPhotoFacts
+	10, // 1: trawl.photos.step.AppleLibrarySnapshot.apple_library_trips:type_name -> trawl.photo.AppleLibraryTrip
+	11, // 2: trawl.photos.step.FetchPictureRequest.capture_time_utc:type_name -> google.protobuf.Timestamp
+	11, // 3: trawl.photos.step.FetchPictureRequest.apple_adjustment_time_utc:type_name -> google.protobuf.Timestamp
+	12, // 4: trawl.photos.step.LookUpPlacesNearSpotRequest.place_provider:type_name -> trawl.photo.PlaceProvider
+	13, // 5: trawl.photos.step.WritePhotoCardRequest.photo_card_model_input:type_name -> trawl.photo.PhotoCardModelInput
 	2,  // 6: trawl.photos.step.PhotosStepRunItem.read_apple_library_request:type_name -> trawl.photos.step.ReadAppleLibraryRequest
 	4,  // 7: trawl.photos.step.PhotosStepRunItem.fetch_picture_request:type_name -> trawl.photos.step.FetchPictureRequest
 	5,  // 8: trawl.photos.step.PhotosStepRunItem.look_up_places_near_spot_request:type_name -> trawl.photos.step.LookUpPlacesNearSpotRequest
 	6,  // 9: trawl.photos.step.PhotosStepRunItem.write_photo_card_request:type_name -> trawl.photos.step.WritePhotoCardRequest
 	3,  // 10: trawl.photos.step.PhotosStepRunItem.apple_library_snapshot:type_name -> trawl.photos.step.AppleLibrarySnapshot
-	16, // 11: trawl.photos.step.PhotosStepRunItem.picture_fetch_result:type_name -> trawl.photo.PictureFetchResult
-	17, // 12: trawl.photos.step.PhotosStepRunItem.nearby_places_lookup_result:type_name -> trawl.photo.NearbyPlacesLookupResult
-	18, // 13: trawl.photos.step.PhotosStepRunItem.photo_card:type_name -> trawl.photo.PhotoCard
+	14, // 11: trawl.photos.step.PhotosStepRunItem.picture_fetch_result:type_name -> trawl.photo.PictureFetchResult
+	15, // 12: trawl.photos.step.PhotosStepRunItem.nearby_places_lookup_result:type_name -> trawl.photo.NearbyPlacesLookupResult
+	16, // 13: trawl.photos.step.PhotosStepRunItem.photo_card:type_name -> trawl.photo.PhotoCard
 	0,  // 14: trawl.photos.step.PhotosStepRunResponse.photos_step_name:type_name -> trawl.photos.step.PhotosStepName
 	7,  // 15: trawl.photos.step.PhotosStepRunResponse.step_items:type_name -> trawl.photos.step.PhotosStepRunItem
-	1,  // 16: trawl.photos.step.PhotosStepRunResponse.stop_reason:type_name -> trawl.photos.step.PhotosStepRunStopReason
-	0,  // 17: trawl.photos.step.PhotosStepStatus.photos_step_name:type_name -> trawl.photos.step.PhotosStepName
-	1,  // 18: trawl.photos.step.PhotosStepStatus.last_run_stop_reason:type_name -> trawl.photos.step.PhotosStepRunStopReason
-	9,  // 19: trawl.photos.step.PhotosPipelineStatus.steps_in_execution_order:type_name -> trawl.photos.step.PhotosStepStatus
-	20, // [20:20] is the sub-list for method output_type
-	20, // [20:20] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_trawl_photos_step_photos_step_proto_init() }
@@ -1012,14 +859,13 @@ func file_trawl_photos_step_photos_step_proto_init() {
 		(*PhotosStepRunItem_NearbyPlacesLookupResult)(nil),
 		(*PhotosStepRunItem_PhotoCard)(nil),
 	}
-	file_trawl_photos_step_photos_step_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_trawl_photos_step_photos_step_proto_rawDesc), len(file_trawl_photos_step_photos_step_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   9,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -93,10 +93,9 @@ func writeTerminalPluginError(writer *serializedPluginFrameWriter, err error) in
 		Kind: &plugincontract.PluginStreamFrame_Result{
 			Result: &plugincontract.PluginInvocationResult{
 				Error: &worker.Error{
-					Code:                description.Code,
-					Message:             description.Message,
-					LockPath:            description.LockPath,
-					PhotosStepsNotBuilt: description.PhotosStepsNotBuilt,
+					Code:     description.Code,
+					Message:  description.Message,
+					LockPath: description.LockPath,
 				},
 			},
 		},

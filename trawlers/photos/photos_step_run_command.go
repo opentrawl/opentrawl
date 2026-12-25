@@ -44,9 +44,6 @@ func (c *Crawler) runPhotosStepCommand(ctx context.Context, req *trawlkit.Trawle
 	if !ok {
 		return nil, output.UsageError{Err: render.PhotosStepNameIsUnknown(req.TrawlerCommandPositionalArguments[0])}
 	}
-	if !photospipeline.PhotosStepIsBuilt(photosStepName) {
-		return nil, render.PhotosStepsNotBuilt([]photosstep.PhotosStepName{photosStepName})
-	}
 
 	runFlags := c.runCommandFlags
 	if runFlags.onlyApplePhotoUUID != "" {
@@ -135,7 +132,6 @@ func (c *Crawler) runPhotosStepCommand(ctx context.Context, req *trawlkit.Trawle
 		return nil, err
 	}
 	stepResponse.CompletedItemCount = uint64(stepRunResult.ItemCount)
-	stepResponse.StopReason = stepRunResult.StopReason
 	return &command.TrawlerCommandResponse{
 		TypedTrawlerCommandResponse: &command.TrawlerCommandResponse_PhotosStepRunResponse{PhotosStepRunResponse: stepResponse},
 	}, nil

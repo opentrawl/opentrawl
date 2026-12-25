@@ -233,8 +233,7 @@ trip rows and search-index content unchanged; only last-run bookkeeping advances
 
 The CLI presents these as `app`, `archive`, `last updated` and `works`.
 Photos reports the successful Apple-library read independently of later
-steps. Updating Photos refreshes Apple's facts and does not write cards. Running
-an unbuilt step directly exits non-zero and explains that it is not built.
+steps. Updating Photos refreshes Apple's facts and does not write cards.
 Failures are separate typed operation failures, not extra status text.
 
 ## Search and people

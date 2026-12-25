@@ -63,24 +63,3 @@ func ParsePhotosStepCommandName(photosStepCommandName string) (photosstep.Photos
 	}
 	return photosstep.PhotosStepName(photosStepName), true
 }
-
-func AllPhotosStepNamesInOrder() []photosstep.PhotosStepName {
-	return []photosstep.PhotosStepName{
-		photosstep.PhotosStepName_PHOTOS_STEP_NAME_READ_APPLE_LIBRARY,
-		photosstep.PhotosStepName_PHOTOS_STEP_NAME_FETCH_PICTURE,
-		photosstep.PhotosStepName_PHOTOS_STEP_NAME_LOOK_UP_PLACES_NEAR_SPOT,
-		photosstep.PhotosStepName_PHOTOS_STEP_NAME_WRITE_PHOTO_CARD,
-	}
-}
-
-func PhotosStepIsBuilt(photosStepName photosstep.PhotosStepName) bool {
-	switch photosStepName {
-	case photosstep.PhotosStepName_PHOTOS_STEP_NAME_READ_APPLE_LIBRARY,
-		photosstep.PhotosStepName_PHOTOS_STEP_NAME_FETCH_PICTURE,
-		photosstep.PhotosStepName_PHOTOS_STEP_NAME_LOOK_UP_PLACES_NEAR_SPOT,
-		photosstep.PhotosStepName_PHOTOS_STEP_NAME_WRITE_PHOTO_CARD:
-		return true
-	default:
-		return false
-	}
-}

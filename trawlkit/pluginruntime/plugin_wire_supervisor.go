@@ -375,10 +375,9 @@ func finalizePluginInvocationOutcome(
 			return pluginInvocationOutcome{ExitCode: exitCode, StderrExcerpt: stderrText}, errors.New("plugin result combined both success and error")
 		}
 		description := output.ErrorDescription{
-			Code:                workerErr.GetCode(),
-			Message:             workerErr.GetMessage(),
-			LockPath:            workerErr.GetLockPath(),
-			PhotosStepsNotBuilt: workerErr.GetPhotosStepsNotBuilt(),
+			Code:     workerErr.GetCode(),
+			Message:  workerErr.GetMessage(),
+			LockPath: workerErr.GetLockPath(),
 		}
 		return pluginInvocationOutcome{Result: terminalResult, ExitCode: exitCode, StderrExcerpt: stderrText},
 			trawlkit.ExternalPluginRunErrorFromDescription(description, exitCode)

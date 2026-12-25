@@ -36,7 +36,6 @@ type PhotosStepRunOptions struct {
 type PhotosStepRunResult struct {
 	PhotosStepName photosstep.PhotosStepName
 	ItemCount      int
-	StopReason     photosstep.PhotosStepRunStopReason
 }
 
 // PhotosPipeline runs the built Photos steps against their archive bindings.
@@ -109,50 +108,23 @@ func (photosPipeline *PhotosPipeline) RunPhotosStep(
 	}
 }
 
-// RunPhotosUpdateChain refreshes Apple's facts, runs configured automatic
-// enrichment steps, and reports steps that are not built yet. fetch_picture
-// runs explicitly via `trawl photos run` until carding waves exist, and
-// look_up_places_near_spot joins automatic updates only when photon_base_url
-// is explicitly configured.
-func (photosPipeline *PhotosPipeline) RunPhotosUpdateChain(ctx context.Context, photosRunLog *cklog.Run) ([]PhotosStepRunResult, error) {
+// RunPhotosUpdateChain refreshes Apple's facts, and looks up places when
+// photon_base_url names a server. Pictures are fetched and cards are written
+// only by `trawl photos run`.
+func (photosPipeline *PhotosPipeline) RunPhotosUpdateChain(ctx context.Context, photosRunLog *cklog.Run) error {
 	runOptions := PhotosStepRunOptions{
 		WorkSelection:    PhotosStepWorkSelection{Limit: photosarchive.NoWorkListLimit, SelectionTime: time.Now()},
 		StoreStepOutputs: true,
 		PhotosRunLog:     photosRunLog,
 	}
-	readAppleLibraryResult, err := photosPipeline.RunPhotosStep(ctx, photosstep.PhotosStepName_PHOTOS_STEP_NAME_READ_APPLE_LIBRARY, runOptions)
-	if err != nil {
-		return nil, err
+	if _, err := photosPipeline.RunPhotosStep(ctx, photosstep.PhotosStepName_PHOTOS_STEP_NAME_READ_APPLE_LIBRARY, runOptions); err != nil {
+		return err
 	}
-	stepRunResults := []PhotosStepRunResult{readAppleLibraryResult}
-	for _, photosStepName := range AllPhotosStepNamesInOrder()[1:] {
-		if !PhotosStepIsBuilt(photosStepName) {
-			stepRunResults = append(stepRunResults, PhotosStepRunResult{
-				PhotosStepName: photosStepName,
-				StopReason:     photosstep.PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_STEP_NOT_IMPLEMENTED,
-			})
-			continue
-		}
-		if photosStepName == photosstep.PhotosStepName_PHOTOS_STEP_NAME_FETCH_PICTURE {
-			continue
-		}
-		if photosStepName == photosstep.PhotosStepName_PHOTOS_STEP_NAME_WRITE_PHOTO_CARD {
-			stepRunResults = append(stepRunResults, PhotosStepRunResult{
-				PhotosStepName: photosStepName,
-				StopReason:     photosstep.PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_CARD_RUNS_NOT_APPROVED,
-			})
-			continue
-		}
-		if photosStepName == photosstep.PhotosStepName_PHOTOS_STEP_NAME_LOOK_UP_PLACES_NEAR_SPOT && !photosPipeline.runPlaceLookupDuringUpdate {
-			continue
-		}
-		stepRunResult, err := photosPipeline.RunPhotosStep(ctx, photosStepName, runOptions)
-		if err != nil {
-			return nil, err
-		}
-		stepRunResults = append(stepRunResults, stepRunResult)
+	if !photosPipeline.runPlaceLookupDuringUpdate {
+		return nil
 	}
-	return stepRunResults, nil
+	_, err := photosPipeline.RunPhotosStep(ctx, photosstep.PhotosStepName_PHOTOS_STEP_NAME_LOOK_UP_PLACES_NEAR_SPOT, runOptions)
+	return err
 }
 
 // runWritePhotoCard selects ready photos once and re-fetches any picture the
@@ -273,7 +245,6 @@ func runPhotosStep[StepInput, StepOutput proto.Message](
 		writePhotosRunLogLine(runOptions.PhotosRunLog, runResult.PhotosStepName, "step_item_finished",
 			fmt.Sprintf("duration_ms=%d stored=%t", time.Since(itemStartedTime).Milliseconds(), runOptions.StoreStepOutputs))
 	}
-	runResult.StopReason = photosstep.PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_NOTHING_PENDING
 	writePhotosRunLogLine(runOptions.PhotosRunLog, runResult.PhotosStepName, "step_finished",
 		fmt.Sprintf("items=%d duration_ms=%d", runResult.ItemCount, time.Since(runStartedTime).Milliseconds()))
 	return runResult, recordPhotosStepLastRunWhenItCoveredAllWork(ctx, photosArchive, runOptions, runResult, runStartedTime)
@@ -296,7 +267,7 @@ func recordPhotosStepLastRunWhenItCoveredAllWork(
 		LastRunStartedTime:  runStartedTime,
 		LastRunFinishedTime: time.Now(),
 		LastRunItemCount:    runResult.ItemCount,
-		LastRunStopReason:   runResult.StopReason,
+		LastRunStopReason:   photosstep.PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_NOTHING_PENDING,
 	})
 }
 

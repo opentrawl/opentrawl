@@ -7,7 +7,6 @@
 package status
 
 import (
-	step "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/photos/step"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -457,9 +456,8 @@ func (x *TrawlerArchiveStatus) GetFirstConsecutiveArchiveUpdateFailureTime() *ti
 }
 
 type TrawlerStatusResponse struct {
-	state                protoimpl.MessageState     `protogen:"open.v1"`
-	TrawlerArchiveStatus *TrawlerArchiveStatus      `protobuf:"bytes,1,opt,name=trawler_archive_status,json=trawlerArchiveStatus,proto3" json:"trawler_archive_status,omitempty"`
-	PhotosPipelineStatus *step.PhotosPipelineStatus `protobuf:"bytes,2,opt,name=photos_pipeline_status,json=photosPipelineStatus,proto3" json:"photos_pipeline_status,omitempty"`
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	TrawlerArchiveStatus *TrawlerArchiveStatus  `protobuf:"bytes,1,opt,name=trawler_archive_status,json=trawlerArchiveStatus,proto3" json:"trawler_archive_status,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -501,18 +499,11 @@ func (x *TrawlerStatusResponse) GetTrawlerArchiveStatus() *TrawlerArchiveStatus 
 	return nil
 }
 
-func (x *TrawlerStatusResponse) GetPhotosPipelineStatus() *step.PhotosPipelineStatus {
-	if x != nil {
-		return x.PhotosPipelineStatus
-	}
-	return nil
-}
-
 var File_trawl_status_status_proto protoreflect.FileDescriptor
 
 const file_trawl_status_status_proto_rawDesc = "" +
 	"\n" +
-	"\x19trawl/status/status.proto\x12\ftrawl.status\x1a\x1fgoogle/protobuf/timestamp.proto\x1a#trawl/photos/step/photos_step.proto\"\xf2\x01\n" +
+	"\x19trawl/status/status.proto\x12\ftrawl.status\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf2\x01\n" +
 	"7ArchiveContentCountAfterLastSuccessfullyCompletedUpdate\x129\n" +
 	"\x19archive_content_kind_name\x18\x01 \x01(\tR\x16archiveContentKindName\x12H\n" +
 	"!archive_content_kind_display_name\x18\x02 \x01(\tR\x1darchiveContentKindDisplayName\x122\n" +
@@ -533,10 +524,9 @@ const file_trawl_status_status_proto_rawDesc = "" +
 	"#archive_live_sync_credential_status\x18\x06 \x01(\x0e2-.trawl.status.ArchiveLiveSyncCredentialStatusR\x1farchiveLiveSyncCredentialStatus\x12X\n" +
 	"\x16archive_weekly_history\x18\a \x01(\v2\".trawl.status.ArchiveWeeklyHistoryR\x14archiveWeeklyHistory\x12i\n" +
 	"\x1carchive_coverage_limitations\x18\b \x03(\x0e2'.trawl.status.ArchiveCoverageLimitationR\x1aarchiveCoverageLimitations\x12{\n" +
-	"-first_consecutive_archive_update_failure_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR(firstConsecutiveArchiveUpdateFailureTime\"\xd0\x01\n" +
+	"-first_consecutive_archive_update_failure_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR(firstConsecutiveArchiveUpdateFailureTime\"q\n" +
 	"\x15TrawlerStatusResponse\x12X\n" +
-	"\x16trawler_archive_status\x18\x01 \x01(\v2\".trawl.status.TrawlerArchiveStatusR\x14trawlerArchiveStatus\x12]\n" +
-	"\x16photos_pipeline_status\x18\x02 \x01(\v2'.trawl.photos.step.PhotosPipelineStatusR\x14photosPipelineStatus*\xd4\x01\n" +
+	"\x16trawler_archive_status\x18\x01 \x01(\v2\".trawl.status.TrawlerArchiveStatusR\x14trawlerArchiveStatus*\xd4\x01\n" +
 	"\x15SourceAppSyncLiveness\x12(\n" +
 	"$SOURCE_APP_SYNC_LIVENESS_UNSPECIFIED\x10\x00\x12+\n" +
 	"'SOURCE_APP_SYNC_LIVENESS_NOT_APPLICABLE\x10\x01\x12/\n" +
@@ -576,7 +566,6 @@ var file_trawl_status_status_proto_goTypes = []any{
 	(*TrawlerArchiveStatus)(nil),                                    // 6: trawl.status.TrawlerArchiveStatus
 	(*TrawlerStatusResponse)(nil),                                   // 7: trawl.status.TrawlerStatusResponse
 	(*timestamppb.Timestamp)(nil),                                   // 8: google.protobuf.Timestamp
-	(*step.PhotosPipelineStatus)(nil),                               // 9: trawl.photos.step.PhotosPipelineStatus
 }
 var file_trawl_status_status_proto_depIdxs = []int32{
 	8,  // 0: trawl.status.ArchiveWeeklyHistory.oldest_archived_record_time:type_name -> google.protobuf.Timestamp
@@ -590,12 +579,11 @@ var file_trawl_status_status_proto_depIdxs = []int32{
 	2,  // 8: trawl.status.TrawlerArchiveStatus.archive_coverage_limitations:type_name -> trawl.status.ArchiveCoverageLimitation
 	8,  // 9: trawl.status.TrawlerArchiveStatus.first_consecutive_archive_update_failure_time:type_name -> google.protobuf.Timestamp
 	6,  // 10: trawl.status.TrawlerStatusResponse.trawler_archive_status:type_name -> trawl.status.TrawlerArchiveStatus
-	9,  // 11: trawl.status.TrawlerStatusResponse.photos_pipeline_status:type_name -> trawl.photos.step.PhotosPipelineStatus
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_trawl_status_status_proto_init() }

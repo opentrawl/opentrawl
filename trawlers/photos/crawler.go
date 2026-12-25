@@ -290,8 +290,7 @@ func (c *Crawler) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 		c.hasConfiguredPhotonBaseURL(),
 		photospipeline.PhotoCardWriting{},
 	)
-	stepRunResults, err := photosPipeline.RunPhotosUpdateChain(ctx, req.TrawlerCommandLog)
-	if err != nil {
+	if err := photosPipeline.RunPhotosUpdateChain(ctx, req.TrawlerCommandLog); err != nil {
 		return nil, err
 	}
 	storeCounts := photosPipeline.LastAppleLibrarySnapshotStoreCounts()
@@ -305,16 +304,5 @@ func (c *Crawler) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 		ArchiveRecordCountAddedByThisUpdate:   proto.Uint64(uint64(storeCounts.PhotosAdded)),
 		ArchiveRecordCountUpdatedByThisUpdate: proto.Uint64(uint64(storeCounts.PhotosUpdated)),
 		ArchiveRecordCountRemovedByThisUpdate: proto.Uint64(uint64(storeCounts.PhotosMarkedAbsent)),
-		PhotosStepsNotBuilt:                   photosStepNamesStoppedBecauseNotImplemented(stepRunResults),
 	}, nil
-}
-
-func photosStepNamesStoppedBecauseNotImplemented(stepRunResults []photospipeline.PhotosStepRunResult) []photosstep.PhotosStepName {
-	var notImplementedStepCommandNames []photosstep.PhotosStepName
-	for _, stepRunResult := range stepRunResults {
-		if stepRunResult.StopReason == photosstep.PhotosStepRunStopReason_PHOTOS_STEP_RUN_STOP_REASON_STEP_NOT_IMPLEMENTED {
-			notImplementedStepCommandNames = append(notImplementedStepCommandNames, stepRunResult.PhotosStepName)
-		}
-	}
-	return notImplementedStepCommandNames
 }

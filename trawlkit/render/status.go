@@ -60,14 +60,6 @@ func (output TrawlCommandOutput) WriteStatus(operation *federation.FederatedTraw
 		return err
 	}
 	for _, result := range operation.GetTrawlerStatusResults() {
-		if result.GetTrawlerStatusResponse().GetPhotosPipelineStatus() != nil && result.GetTrawlerStatusResponse().GetTrawlerArchiveStatus().GetTrawlerArchiveCanAnswerCurrentCommands() {
-			if err := writeLines(writer, Wrap("Photos searches, lists and opens metadata archived from Apple Photos.", OutputWidth(writer))); err != nil {
-				return err
-			}
-		}
-		if err := writePhotosPipelineStatus(writer, result.GetTrawlerStatusResponse().GetPhotosPipelineStatus()); err != nil {
-			return err
-		}
 		for _, limitation := range result.GetTrawlerStatusResponse().GetTrawlerArchiveStatus().GetArchiveCoverageLimitations() {
 			if sentence := archiveCoverageLimitationSentence(limitation); sentence != "" {
 				if err := writeLines(writer, Wrap(sentence, OutputWidth(writer))); err != nil {

@@ -53,7 +53,6 @@ func FailureForError(
 		RegisteredTrawlerDisplayName: trawlerDisplayName(manifest),
 		FailureCode:                  code,
 		FailureMessage:               description.Message,
-		PhotosStepsNotBuilt:          description.PhotosStepsNotBuilt,
 	}
 }
 

@@ -29,7 +29,7 @@ func (output TrawlCommandOutput) WriteArchiveUpdate(operation *federation.Federa
 		rows = append(rows, archiveUpdateHumanRow{
 			trawler: strings.TrimSpace(result.GetRegisteredTrawlerDisplayName()),
 			status:  "updated",
-			changes: archiveUpdateChanges(result),
+			changes: archiveRecordChanges(result),
 		})
 	}
 	for _, failure := range operation.GetOperationFailures() {
@@ -37,9 +37,7 @@ func (output TrawlCommandOutput) WriteArchiveUpdate(operation *federation.Federa
 			continue
 		}
 		reason := ""
-		if len(failure.GetPhotosStepsNotBuilt()) > 0 {
-			reason = photosStepsNotBuiltSentence(failure.GetPhotosStepsNotBuilt())
-		} else if failure.GetFailureCode() == federation.FailureCode_FAILURE_CODE_LIBRARY_WORDED_OPERATION_FAILURE {
+		if failure.GetFailureCode() == federation.FailureCode_FAILURE_CODE_LIBRARY_WORDED_OPERATION_FAILURE {
 			reason = failure.GetFailureMessage()
 		}
 		rows = append(rows, archiveUpdateHumanRow{
@@ -71,17 +69,6 @@ func writeArchiveUpdateHumanRows(writer io.Writer, rows []archiveUpdateHumanRow)
 		{Header: "update"},
 		{Header: "changes", Wrap: true},
 	}, tableRows, 2)
-}
-
-func archiveUpdateChanges(result *federation.TrawlerArchiveUpdateResult) string {
-	changes := archiveRecordChanges(result)
-	if unbuiltPhotosSteps := result.GetTrawlerArchiveUpdateReport().GetPhotosStepsNotBuilt(); len(unbuiltPhotosSteps) > 0 {
-		if changes != "" {
-			changes = "; " + changes
-		}
-		return "Apple Photos metadata refreshed" + changes + ". " + photosUnavailableFeaturesSentence(unbuiltPhotosSteps)
-	}
-	return changes
 }
 
 func archiveRecordChanges(result *federation.TrawlerArchiveUpdateResult) string {
