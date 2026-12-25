@@ -3,32 +3,14 @@ import Foundation
 public struct TrawlerArchiveUpdateResult: Sendable, Equatable, Identifiable {
   public let registeredTrawler: RegisteredTrawlerIdentity
   public let registeredTrawlerDisplayName: String
-  public let archiveRecordCountAddedByThisUpdate: UInt64?
-  public let archiveRecordCountUpdatedByThisUpdate: UInt64?
-  public let archiveRecordCountRemovedByThisUpdate: UInt64?
 
   public var id: RegisteredTrawlerIdentity { registeredTrawler }
-
-  public init(
-    registeredTrawler: RegisteredTrawlerIdentity,
-    registeredTrawlerDisplayName: String,
-    archiveRecordCountAddedByThisUpdate: UInt64?,
-    archiveRecordCountUpdatedByThisUpdate: UInt64?,
-    archiveRecordCountRemovedByThisUpdate: UInt64?
-  ) {
-    self.registeredTrawler = registeredTrawler
-    self.registeredTrawlerDisplayName = registeredTrawlerDisplayName
-    self.archiveRecordCountAddedByThisUpdate = archiveRecordCountAddedByThisUpdate
-    self.archiveRecordCountUpdatedByThisUpdate = archiveRecordCountUpdatedByThisUpdate
-    self.archiveRecordCountRemovedByThisUpdate = archiveRecordCountRemovedByThisUpdate
-  }
 }
 
 public struct PeopleArchiveUpdateFailureAfterTrawlerArchiveUpdate:
   Sendable, Equatable, Identifiable
 {
   public let successfullyUpdatedTrawler: RegisteredTrawlerIdentity
-  public let successfullyUpdatedTrawlerDisplayName: String
 
   public var id: RegisteredTrawlerIdentity { successfullyUpdatedTrawler }
 }
@@ -39,20 +21,6 @@ public struct FederatedTrawlerArchiveUpdateOperation: Sendable, Equatable {
   public let peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate:
     [PeopleArchiveUpdateFailureAfterTrawlerArchiveUpdate]
   public let outcome: OperationOutcome
-
-  public init(
-    trawlerArchiveUpdateResults: [TrawlerArchiveUpdateResult],
-    operationFailures: [TrawlerOperationFailure],
-    peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate:
-      [PeopleArchiveUpdateFailureAfterTrawlerArchiveUpdate],
-    outcome: OperationOutcome
-  ) {
-    self.trawlerArchiveUpdateResults = trawlerArchiveUpdateResults
-    self.operationFailures = operationFailures
-    self.peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate =
-      peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate
-    self.outcome = outcome
-  }
 }
 
 public enum TrawlerArchiveUpdateProgress: Sendable, Equatable {

@@ -145,8 +145,6 @@ extension Trawl_Federation_RegisteredTrawlerCatalogEntry {
 extension Trawl_Status_ArchiveWeeklyHistory {
   fileprivate func decodedArchiveWeeklyHistory() -> ArchiveWeeklyHistory {
     ArchiveWeeklyHistory(
-      oldestArchivedRecordTime:
-        hasOldestArchivedRecordTime ? oldestArchivedRecordTime.date : nil,
       weeklyRecordCountsInChronologicalOrder:
         weeklyRecordCountsInChronologicalOrder.map {
           ArchiveWeeklyRecordCount(
@@ -191,9 +189,6 @@ extension Trawl_Federation_FederatedTrawlerStatusOperation {
         lastSuccessfullyCompletedArchiveUpdateTime:
           trawlerArchiveStatus.hasLastSuccessfullyCompletedArchiveUpdateTime
           ? trawlerArchiveStatus.lastSuccessfullyCompletedArchiveUpdateTime.date : nil,
-        newestArchivedRecordTime:
-          trawlerArchiveStatus.hasNewestArchivedRecordTime
-          ? trawlerArchiveStatus.newestArchivedRecordTime.date : nil,
         trawlerArchiveCanAnswerCurrentCommands:
           trawlerArchiveStatus.trawlerArchiveCanAnswerCurrentCommands,
         sourceAppSyncLiveness:
@@ -217,15 +212,6 @@ extension Trawl_Federation_FederatedTrawlerStatusOperation {
       outcome: try outcome.decodedOperationOutcome(),
       registeredTrawlerCatalog: registeredTrawlerCatalog,
       keepSourceAppsRunningForAutomaticUpdates: keepSourceAppsRunningForAutomaticUpdates)
-  }
-}
-
-extension Trawl_Federation_SearchPersonFilterResolution {
-  fileprivate func decodedSearchPersonFilterResolution() -> SearchPersonFilterResolution {
-    SearchPersonFilterResolution(
-      personFilterText: personFilterText,
-      resolvedExactPersonFilterIdentifiers:
-        resolvedExactPersonFilterIdentifiers.map { $0.decodedExactPersonFilterIdentifier })
   }
 }
 
@@ -256,8 +242,7 @@ extension Trawl_Search_SearchMatchPresentation {
                   displayOrder: fragmentIndex)
               },
             displayOrder: fieldIndex)
-        },
-      matchingRecordKindDisplayName: matchingRecordKindDisplayName)
+        })
   }
 }
 
@@ -280,18 +265,12 @@ extension Trawl_Federation_FederatedSearchMatch {
 }
 
 extension Trawl_Federation_TrawlerSearchResult {
-  fileprivate func decodedTrawlerSearchResult() throws -> TrawlerSearchResult {
+  fileprivate func decodedTrawlerSearchResult() -> TrawlerSearchResult {
     TrawlerSearchResult(
       registeredTrawler: registeredTrawler.decodedRegisteredTrawlerIdentity,
       registeredTrawlerDisplayName: registeredTrawlerDisplayName,
-      searchPersonFilterResolution:
-        hasSearchPersonFilterResolution
-        ? searchPersonFilterResolution.decodedSearchPersonFilterResolution() : nil,
-      searchMatchesFromTrawlerInDisplayOrder:
-        try searchMatchesFromTrawlerInDisplayOrder.map { try $0.decodedSearchMatch() },
       totalSearchMatches: totalSearchMatches,
-      totalSearchMatchesIsLowerBound: totalSearchMatchesIsLowerBound,
-      moreSearchMatchesExist: moreSearchMatchesExist)
+      totalSearchMatchesIsLowerBound: totalSearchMatchesIsLowerBound)
   }
 }
 
@@ -299,7 +278,7 @@ extension Trawl_Federation_FederatedTrawlerSearchOperation {
   func decodedFederatedTrawlerSearchOperation() throws -> FederatedTrawlerSearchOperation {
     FederatedTrawlerSearchOperation(
       trawlerSearchResults:
-        try trawlerSearchResults.map { try $0.decodedTrawlerSearchResult() },
+        trawlerSearchResults.map { $0.decodedTrawlerSearchResult() },
       searchMatchesInDisplayOrder: try searchMatchesInDisplayOrder.map {
         try $0.decodedSearchMatch()
       },
@@ -320,24 +299,13 @@ extension Trawl_Federation_FederatedTrawlerArchiveUpdateOperation {
     let trawlerArchiveUpdateResults = self.trawlerArchiveUpdateResults.map {
       TrawlerArchiveUpdateResult(
         registeredTrawler: $0.registeredTrawler.decodedRegisteredTrawlerIdentity,
-        registeredTrawlerDisplayName: $0.registeredTrawlerDisplayName,
-        archiveRecordCountAddedByThisUpdate:
-          $0.trawlerArchiveUpdateReport.hasArchiveRecordCountAddedByThisUpdate
-          ? $0.trawlerArchiveUpdateReport.archiveRecordCountAddedByThisUpdate : nil,
-        archiveRecordCountUpdatedByThisUpdate:
-          $0.trawlerArchiveUpdateReport.hasArchiveRecordCountUpdatedByThisUpdate
-          ? $0.trawlerArchiveUpdateReport.archiveRecordCountUpdatedByThisUpdate : nil,
-        archiveRecordCountRemovedByThisUpdate:
-          $0.trawlerArchiveUpdateReport.hasArchiveRecordCountRemovedByThisUpdate
-          ? $0.trawlerArchiveUpdateReport.archiveRecordCountRemovedByThisUpdate : nil)
+        registeredTrawlerDisplayName: $0.registeredTrawlerDisplayName)
     }
     let peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate =
       self.peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate.map {
         PeopleArchiveUpdateFailureAfterTrawlerArchiveUpdate(
           successfullyUpdatedTrawler:
-            $0.successfullyUpdatedTrawler.decodedRegisteredTrawlerIdentity,
-          successfullyUpdatedTrawlerDisplayName:
-            $0.successfullyUpdatedTrawlerDisplayName)
+            $0.successfullyUpdatedTrawler.decodedRegisteredTrawlerIdentity)
       }
     return FederatedTrawlerArchiveUpdateOperation(
       trawlerArchiveUpdateResults: trawlerArchiveUpdateResults,

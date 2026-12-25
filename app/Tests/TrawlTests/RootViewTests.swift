@@ -737,7 +737,6 @@ struct RootViewTests {
       registeredTrawlerManifest: manifest(id: "gmail", displayName: "Gmail"),
       archiveContentCountsAfterLastSuccessfullyCompletedUpdate: [],
       lastSuccessfullyCompletedArchiveUpdateTime: nil,
-      newestArchivedRecordTime: nil,
       trawlerArchiveCanAnswerCurrentCommands: false,
       sourceAppSyncLiveness: .notApplicable,
       archiveLiveSyncCredentialStatus: .notApplicable,
@@ -785,7 +784,6 @@ struct RootViewTests {
         )
       ],
       lastSuccessfullyCompletedArchiveUpdateTime: failedSince.addingTimeInterval(-3600),
-      newestArchivedRecordTime: failedSince.addingTimeInterval(-3600),
       trawlerArchiveCanAnswerCurrentCommands: true,
       sourceAppSyncLiveness: .notApplicable,
       archiveLiveSyncCredentialStatus: .available,
@@ -841,7 +839,6 @@ struct RootViewTests {
         )
       ],
       lastSuccessfullyCompletedArchiveUpdateTime: failedSince.addingTimeInterval(-3600),
-      newestArchivedRecordTime: failedSince.addingTimeInterval(-3600),
       trawlerArchiveCanAnswerCurrentCommands: true,
       sourceAppSyncLiveness: .sourceAppNotRunning,
       archiveLiveSyncCredentialStatus: .notApplicable,

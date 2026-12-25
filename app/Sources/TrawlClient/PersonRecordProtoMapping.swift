@@ -42,24 +42,6 @@ extension Trawl_Person_PersonContactMethod {
   }
 }
 
-extension Trawl_Person_PersonMessageCountFromTrawlerArchive {
-  func decodedPersonMessageCountFromTrawlerArchive() throws
-    -> PersonMessageCountFromTrawlerArchive
-  {
-    let registeredTrawler = registeredTrawler.decodedRegisteredTrawlerIdentity
-    guard isNonBlank(registeredTrawler.registeredTrawlerIdentity),
-      messageCountInvolvingPersonInTrawlerArchive > 0
-    else {
-      throw TrawlClientError.invalidProtobuf
-    }
-    return PersonMessageCountFromTrawlerArchive(
-      registeredTrawler: registeredTrawler,
-      registeredTrawlerDisplayName: registeredTrawlerDisplayName,
-      messageCountInvolvingPersonInTrawlerArchive:
-        messageCountInvolvingPersonInTrawlerArchive)
-  }
-}
-
 extension Trawl_Person_TrawlerContributingFactsToPersonRecord {
   func decodedTrawlerContributingFactsToPersonRecord() -> TrawlerContributingFactsToPersonRecord {
     TrawlerContributingFactsToPersonRecord(
@@ -111,12 +93,6 @@ extension Trawl_Person_PersonRecord {
         trawlersContributingFactsToPersonRecord.map {
           $0.decodedTrawlerContributingFactsToPersonRecord()
         },
-      personMessageCountsFromTrawlerArchives:
-        try personMessageCountsFromTrawlerArchives.map {
-          try $0.decodedPersonMessageCountFromTrawlerArchive()
-        },
-      messageCountInvolvingPersonAcrossTrawlers:
-        messageCountInvolvingPersonAcrossTrawlers,
       personRelationshipOrContextAnnotation:
         hasPersonRelationshipOrContextAnnotation
         ? try personRelationshipOrContextAnnotation

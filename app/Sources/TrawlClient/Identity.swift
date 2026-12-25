@@ -14,14 +14,6 @@ public struct CanonicalArchiveRecordReference: Sendable, Equatable, Hashable {
   }
 }
 
-public struct LocalTrawlerShortReference: Sendable, Equatable, Hashable {
-  public let localTrawlerShortReference: String
-
-  public init(localTrawlerShortReference: String) {
-    self.localTrawlerShortReference = localTrawlerShortReference
-  }
-}
-
 public struct GloballyRoutableTrawlLink: Sendable, Equatable, Hashable {
   public let globallyRoutableTrawlLink: String
 
@@ -38,14 +30,6 @@ public struct RecordAnchorIdentifier: Sendable, Equatable, Hashable {
   }
 }
 
-public struct ExactPersonFilterIdentifier: Sendable, Equatable, Hashable {
-  public let exactPersonFilterIdentifier: String
-
-  public init(exactPersonFilterIdentifier: String) {
-    self.exactPersonFilterIdentifier = exactPersonFilterIdentifier
-  }
-}
-
 extension Trawl_Identity_RegisteredTrawlerIdentity {
   var decodedRegisteredTrawlerIdentity: RegisteredTrawlerIdentity {
     RegisteredTrawlerIdentity(registeredTrawlerIdentity: registeredTrawlerIdentity)
@@ -59,12 +43,6 @@ extension Trawl_Identity_CanonicalArchiveRecordReference {
   }
 }
 
-extension Trawl_Identity_LocalTrawlerShortReference {
-  var decodedLocalTrawlerShortReference: LocalTrawlerShortReference {
-    LocalTrawlerShortReference(localTrawlerShortReference: localTrawlerShortReference)
-  }
-}
-
 extension Trawl_Identity_GloballyRoutableTrawlLink {
   var decodedGloballyRoutableTrawlLink: GloballyRoutableTrawlLink {
     GloballyRoutableTrawlLink(globallyRoutableTrawlLink: globallyRoutableTrawlLink)
@@ -74,11 +52,5 @@ extension Trawl_Identity_GloballyRoutableTrawlLink {
 extension Trawl_Identity_RecordAnchorIdentifier {
   var decodedRecordAnchorIdentifier: RecordAnchorIdentifier {
     RecordAnchorIdentifier(recordAnchorIdentifier: recordAnchorIdentifier)
-  }
-}
-
-extension Trawl_Person_ExactPersonFilterIdentifier {
-  var decodedExactPersonFilterIdentifier: ExactPersonFilterIdentifier {
-    ExactPersonFilterIdentifier(exactPersonFilterIdentifier: exactPersonFilterIdentifier)
   }
 }

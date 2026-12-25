@@ -132,19 +132,8 @@ public struct OpenedMessageRecordWithConversationContext: Sendable, Equatable {
   public let conversationTrawlLink: GloballyRoutableTrawlLink
 }
 
-public struct ConversationParticipantIdentityObservedByTrawlerArchive:
-  Sendable, Equatable, Identifiable
-{
+public struct ConversationParticipantIdentityObservedByTrawlerArchive: Sendable, Equatable {
   public let personDisplayName: String
-  public let exactPersonFilterIdentifiersObservedByTrawlerArchive: [ExactPersonFilterIdentifier]
-
-  public var id: String {
-    ([personDisplayName]
-      + exactPersonFilterIdentifiersObservedByTrawlerArchive.map {
-        $0.exactPersonFilterIdentifier
-      })
-      .joined(separator: "\u{0}")
-  }
 }
 
 public struct ConversationRecord: Sendable, Equatable {
@@ -154,15 +143,6 @@ public struct ConversationRecord: Sendable, Equatable {
   public let mostRecentConversationActivityTime: Date?
   public let unreadMessageCount: UInt64?
   public let numberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive: UInt64?
-}
-
-public enum CalendarEventAvailability: Sendable, Equatable {
-  case notSupported
-  case busy
-  case free
-  case tentative
-  case unavailable
-  case unknown
 }
 
 public enum CalendarEventStatus: Sendable, Equatable {
@@ -195,14 +175,6 @@ public struct CalendarEventAttendee: Sendable, Equatable {
 
 public struct CalendarOwnerOrPurposeAnnotation: Sendable, Equatable {
   public let calendarOwnerOrPurposeDescription: String
-  public let calendarOwnerOrPurposeDescriptionStatedDate:
-    CalendarOwnerOrPurposeDescriptionStatedDate
-}
-
-public struct CalendarOwnerOrPurposeDescriptionStatedDate: Sendable, Equatable {
-  public let calendarYear: Int32
-  public let calendarMonthNumber: Int32
-  public let calendarDayOfMonth: Int32
 }
 
 public struct CalendarRecord: Sendable, Equatable {
@@ -219,7 +191,6 @@ public struct CalendarEventRecord: Sendable, Equatable {
   public let calendarDisplayName: String
   public let calendarAccountDisplayName: String
   public let calendarOwnerOrPurposeAnnotation: CalendarOwnerOrPurposeAnnotation?
-  public let calendarEventAvailability: CalendarEventAvailability?
   public let calendarEventLocation: CalendarEventLocation?
   public let calendarEventOrganizer: PersonRelatedToArchiveRecord?
   public let calendarEventAttendees: [CalendarEventAttendee]

@@ -116,19 +116,8 @@ public struct ArchiveWeeklyRecordCount: Sendable, Equatable, Identifiable {
 }
 
 public struct ArchiveWeeklyHistory: Sendable, Equatable {
-  public let oldestArchivedRecordTime: Date?
   public let weeklyRecordCountsInChronologicalOrder: [ArchiveWeeklyRecordCount]
   public let undatedRecordCount: UInt64
-
-  public init(
-    oldestArchivedRecordTime: Date?,
-    weeklyRecordCountsInChronologicalOrder: [ArchiveWeeklyRecordCount],
-    undatedRecordCount: UInt64
-  ) {
-    self.oldestArchivedRecordTime = oldestArchivedRecordTime
-    self.weeklyRecordCountsInChronologicalOrder = weeklyRecordCountsInChronologicalOrder
-    self.undatedRecordCount = undatedRecordCount
-  }
 }
 
 public struct TrawlerStatus: Sendable, Equatable, Identifiable {
@@ -136,7 +125,6 @@ public struct TrawlerStatus: Sendable, Equatable, Identifiable {
   public let archiveContentCountsAfterLastSuccessfullyCompletedUpdate:
     [ArchiveContentCountAfterLastSuccessfullyCompletedUpdate]
   public let lastSuccessfullyCompletedArchiveUpdateTime: Date?
-  public let newestArchivedRecordTime: Date?
   public let trawlerArchiveCanAnswerCurrentCommands: Bool
   public let sourceAppSyncLiveness: SourceAppSyncLiveness
   public let archiveLiveSyncCredentialStatus: ArchiveLiveSyncCredentialStatus
@@ -168,7 +156,6 @@ public struct TrawlerStatus: Sendable, Equatable, Identifiable {
     archiveContentCountsAfterLastSuccessfullyCompletedUpdate:
       [ArchiveContentCountAfterLastSuccessfullyCompletedUpdate],
     lastSuccessfullyCompletedArchiveUpdateTime: Date?,
-    newestArchivedRecordTime: Date?,
     trawlerArchiveCanAnswerCurrentCommands: Bool,
     sourceAppSyncLiveness: SourceAppSyncLiveness,
     archiveLiveSyncCredentialStatus: ArchiveLiveSyncCredentialStatus,
@@ -179,7 +166,6 @@ public struct TrawlerStatus: Sendable, Equatable, Identifiable {
     self.archiveContentCountsAfterLastSuccessfullyCompletedUpdate =
       archiveContentCountsAfterLastSuccessfullyCompletedUpdate
     self.lastSuccessfullyCompletedArchiveUpdateTime = lastSuccessfullyCompletedArchiveUpdateTime
-    self.newestArchivedRecordTime = newestArchivedRecordTime
     self.trawlerArchiveCanAnswerCurrentCommands = trawlerArchiveCanAnswerCurrentCommands
     self.sourceAppSyncLiveness = sourceAppSyncLiveness
     self.archiveLiveSyncCredentialStatus = archiveLiveSyncCredentialStatus
@@ -195,11 +181,6 @@ public struct FederatedTrawlerStatusOperation: Sendable, Equatable {
   public let outcome: OperationOutcome
   public let registeredTrawlerCatalog: [RegisteredTrawlerCatalogEntry]
   public let keepSourceAppsRunningForAutomaticUpdates: Bool
-}
-
-public struct SearchPersonFilterResolution: Sendable, Equatable {
-  public let personFilterText: String
-  public let resolvedExactPersonFilterIdentifiers: [ExactPersonFilterIdentifier]
 }
 
 public struct SearchMatchTextFragment: Sendable, Equatable, Identifiable {
@@ -226,7 +207,6 @@ public struct SearchMatchPresentation: Sendable, Equatable {
   public let digitalContainerNamesNearestToBroadest: [String]
   public let physicalPlaceNamesSpecificToBroadest: [String]
   public let searchMatchTextFieldsInDisplayOrder: [SearchMatchTextField]
-  public let matchingRecordKindDisplayName: String
 }
 
 public struct SearchMatchIdentifier: Sendable, Hashable {
@@ -254,15 +234,11 @@ public struct SearchMatch: Sendable, Equatable, Identifiable {
   }
 
   public var registeredTrawler: RegisteredTrawlerIdentity? {
-    parseGloballyRoutableTrawlLink(trawlLink)?.registeredTrawler
+    parseGloballyRoutableTrawlLink(trawlLink)
   }
 
   public var title: String {
     searchMatchPresentation.matchingRecordDisplayName
-  }
-
-  public var matchingRecordKindDisplayName: String {
-    searchMatchPresentation.matchingRecordKindDisplayName
   }
 
   public var time: Date? {
@@ -285,11 +261,8 @@ public struct SearchMatch: Sendable, Equatable, Identifiable {
 public struct TrawlerSearchResult: Sendable, Equatable {
   public let registeredTrawler: RegisteredTrawlerIdentity
   public let registeredTrawlerDisplayName: String
-  public let searchPersonFilterResolution: SearchPersonFilterResolution?
-  public let searchMatchesFromTrawlerInDisplayOrder: [SearchMatch]
   public let totalSearchMatches: UInt64
   public let totalSearchMatchesIsLowerBound: Bool
-  public let moreSearchMatchesExist: Bool
 }
 
 public struct TrawlArchiveSearchRequest: Sendable, Equatable {

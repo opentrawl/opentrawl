@@ -1,16 +1,11 @@
 import Foundation
 
-struct GloballyRoutableTrawlLinkRoute {
-  let registeredTrawler: RegisteredTrawlerIdentity
-  let localShortReference: LocalTrawlerShortReference
-}
-
 private let globallyRoutableTrawlLinkLocalShortReferenceAlphabet =
   Set("23456789abcdefghjkmnpqrstuvwxyz")
 
 func parseGloballyRoutableTrawlLink(
   _ globallyRoutableTrawlLink: GloballyRoutableTrawlLink
-) -> GloballyRoutableTrawlLinkRoute? {
+) -> RegisteredTrawlerIdentity? {
   let trimmedGloballyRoutableTrawlLink =
     globallyRoutableTrawlLink.globallyRoutableTrawlLink.trimmingCharacters(
     in: .whitespacesAndNewlines)
@@ -33,9 +28,6 @@ func parseGloballyRoutableTrawlLink(
     "\(registeredTrawlerManifestIdentity):\(localShortReferenceAcceptedByRegisteredTrawler)"
   guard canonicalGloballyRoutableTrawlLink == trimmedGloballyRoutableTrawlLink else { return nil }
 
-  return GloballyRoutableTrawlLinkRoute(
-    registeredTrawler: RegisteredTrawlerIdentity(
-      registeredTrawlerIdentity: registeredTrawlerManifestIdentity),
-    localShortReference: LocalTrawlerShortReference(
-      localTrawlerShortReference: localShortReferenceAcceptedByRegisteredTrawler))
+  return RegisteredTrawlerIdentity(
+    registeredTrawlerIdentity: registeredTrawlerManifestIdentity)
 }

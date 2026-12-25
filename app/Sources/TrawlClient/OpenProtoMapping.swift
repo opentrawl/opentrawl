@@ -16,7 +16,7 @@ extension Trawl_Open_OpenRecord {
     case .calendarEventRecord(let calendarEventRecord):
       openedRecordContent = .calendarEvent(try calendarEventRecord.decodedCalendarEventRecord())
     case .calendarRecord(let calendarRecord):
-      openedRecordContent = .calendar(try calendarRecord.decodedCalendarRecord())
+      openedRecordContent = .calendar(calendarRecord.decodedCalendarRecord())
     case .openedNoteRecord(let openedNoteRecord):
       openedRecordContent = .note(try openedNoteRecord.decodedOpenedNoteRecord())
     case .trawlerSpecificOpenedRecordPresentation(let trawlerSpecificOpenedRecordPresentation):
@@ -195,11 +195,7 @@ extension Trawl_Conversation_ConversationRecord {
       conversationParticipantIdentitiesObservedByTrawlerArchive:
         conversationParticipantIdentitiesObservedByTrawlerArchive.map {
           ConversationParticipantIdentityObservedByTrawlerArchive(
-            personDisplayName: $0.personDisplayName,
-            exactPersonFilterIdentifiersObservedByTrawlerArchive:
-              $0.exactPersonFilterIdentifiersObservedByTrawlerArchive.map {
-                $0.decodedExactPersonFilterIdentifier
-              })
+            personDisplayName: $0.personDisplayName)
         },
       mostRecentConversationActivityTime:
         hasMostRecentConversationActivityTime ? mostRecentConversationActivityTime.date : nil,
@@ -207,20 +203,6 @@ extension Trawl_Conversation_ConversationRecord {
       numberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive:
         hasNumberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive
         ? numberOfDistinctConversationParticipantRecordsObservedByTrawlerArchive : nil)
-  }
-}
-
-extension Trawl_CalendarEvent_CalendarEventAvailability {
-  fileprivate func decodedCalendarEventAvailability() -> CalendarEventAvailability? {
-    switch self {
-    case .notSupported: .notSupported
-    case .busy: .busy
-    case .free: .free
-    case .tentative: .tentative
-    case .unavailable: .unavailable
-    case .unknown: .unknown
-    case .unspecified, .UNRECOGNIZED: nil
-    }
   }
 }
 
@@ -255,13 +237,13 @@ extension Trawl_CalendarEvent_CalendarEventAttendeeAttendanceStatus {
 }
 
 extension Trawl_Calendar_CalendarRecord {
-  fileprivate func decodedCalendarRecord() throws -> CalendarRecord {
+  fileprivate func decodedCalendarRecord() -> CalendarRecord {
     CalendarRecord(
       calendarDisplayName: calendarDisplayName,
       calendarAccountDisplayName: calendarAccountDisplayName,
       calendarOwnerOrPurposeAnnotation:
         hasCalendarOwnerOrPurposeAnnotation
-        ? try calendarOwnerOrPurposeAnnotation.decodedCalendarOwnerOrPurposeAnnotation() : nil,
+        ? calendarOwnerOrPurposeAnnotation.decodedCalendarOwnerOrPurposeAnnotation() : nil,
       activeOrFutureCalendarEventCount: activeOrFutureCalendarEventCount)
   }
 }
@@ -280,10 +262,8 @@ extension Trawl_CalendarEvent_CalendarEventRecord {
       calendarAccountDisplayName: calendarAccountDisplayName,
       calendarOwnerOrPurposeAnnotation:
         hasCalendarOwnerOrPurposeAnnotation
-        ? try calendarOwnerOrPurposeAnnotation.decodedCalendarOwnerOrPurposeAnnotation()
+        ? calendarOwnerOrPurposeAnnotation.decodedCalendarOwnerOrPurposeAnnotation()
         : nil,
-      calendarEventAvailability:
-        calendarEventAvailability.decodedCalendarEventAvailability(),
       calendarEventLocation:
         hasCalendarEventLocation
         ? CalendarEventLocation(
@@ -310,21 +290,9 @@ extension Trawl_CalendarEvent_CalendarEventRecord {
 }
 
 extension Trawl_Calendar_CalendarOwnerOrPurposeAnnotation {
-  fileprivate func decodedCalendarOwnerOrPurposeAnnotation() throws
-    -> CalendarOwnerOrPurposeAnnotation
-  {
-    guard hasCalendarOwnerOrPurposeDescriptionStatedDate else {
-      throw TrawlClientError.invalidProtobuf
-    }
-    return CalendarOwnerOrPurposeAnnotation(
-      calendarOwnerOrPurposeDescription: calendarOwnerOrPurposeDescription,
-      calendarOwnerOrPurposeDescriptionStatedDate:
-        CalendarOwnerOrPurposeDescriptionStatedDate(
-          calendarYear: calendarOwnerOrPurposeDescriptionStatedDate.calendarYear,
-          calendarMonthNumber:
-            calendarOwnerOrPurposeDescriptionStatedDate.calendarMonthNumber,
-          calendarDayOfMonth:
-            calendarOwnerOrPurposeDescriptionStatedDate.calendarDayOfMonth))
+  fileprivate func decodedCalendarOwnerOrPurposeAnnotation() -> CalendarOwnerOrPurposeAnnotation {
+    CalendarOwnerOrPurposeAnnotation(
+      calendarOwnerOrPurposeDescription: calendarOwnerOrPurposeDescription)
   }
 }
 

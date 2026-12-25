@@ -411,8 +411,7 @@ public struct HTTPTrawlClient: TrawlClient {
 
   public func photoImageData(for link: GloballyRoutableTrawlLink) async throws -> Data? {
     guard
-      let route = parseGloballyRoutableTrawlLink(link),
-      route.registeredTrawler.registeredTrawlerIdentity == "photos"
+      parseGloballyRoutableTrawlLink(link)?.registeredTrawlerIdentity == "photos"
     else {
       throw TrawlClientError.invalidProtobuf
     }
