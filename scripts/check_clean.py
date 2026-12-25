@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import re
 import subprocess
 import sys
@@ -14,10 +13,6 @@ from pathlib import Path
 
 MAX_SOURCE_BYTES = 1_000_000
 ARCHIVE_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".mbox")
-ALLOWED_ARCHIVES = {
-    "trawlers/telegram/internal/telegramdesktop/postbox/testdata/sqlcipher_v4.db":
-        "91339dac348ae4e20d1b52c6acfa50a11f25b87af79a5e578f7fc52d008a325c",
-}
 PLACEHOLDER_USERS = {"you", "yourname", "example", "user", "username", "runner"}
 PHONE = re.compile(r"\+[0-9]{10,13}")
 HOME = re.compile(r"(?:/Users|/home)/([a-z][a-z0-9]+)/", re.IGNORECASE)
@@ -104,21 +99,15 @@ def inspect_blob(blob: Blob, data: bytes) -> list[str]:
         findings.append(f"{path}: file exceeds 1 MB")
 
     if path.lower().endswith(ARCHIVE_SUFFIXES):
-        expected = ALLOWED_ARCHIVES.get(path)
-        digest = hashlib.sha256(data).hexdigest()
-        if expected is None:
-            findings.append(f"{path}: archive-like files are not allowed")
-        elif digest != expected:
-            findings.append(f"{path}: approved synthetic fixture content changed")
+        findings.append(f"{path}: archive-like files are not allowed")
 
     if path.endswith((".sum", ".lock")) or b"\0" in data:
         return findings
 
     text = data.decode("utf-8", errors="replace")
     for line_number, line in enumerate(text.splitlines(), start=1):
-        for match in PHONE.finditer(line):
-            if not match.group().startswith("+1555"):
-                findings.append(f"{path}:{line_number}: use a +1555 synthetic phone number")
+        if PHONE.search(line):
+            findings.append(f"{path}:{line_number}: remove this phone number")
         for match in HOME.finditer(line):
             if match.group(1).lower() not in PLACEHOLDER_USERS:
                 findings.append(f"{path}:{line_number}: replace a named home path with ~ or $HOME")
@@ -129,15 +118,9 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Inspect the staged tree, or an explicit Git tree, for public-repository hazards."
     )
-    source = parser.add_mutually_exclusive_group()
-    source.add_argument(
+    parser.add_argument(
         "--tree",
         help="Git commit or tree to inspect exactly; defaults to the current index",
-    )
-    source.add_argument(
-        "--range",
-        dest="revision_range",
-        help="Git revision range whose commit trees must all be inspected",
     )
     return parser.parse_args()
 
@@ -145,21 +128,12 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").decode().strip())
-    if args.revision_range:
-        trees = git(root, "rev-list", "--reverse", args.revision_range).decode().splitlines()
-    else:
-        trees = [args.tree or git(root, "write-tree").decode().strip()]
-
-    findings: list[str] = []
-    for tree in trees:
-        blobs = tree_blobs(root, tree)
-        contents = blob_contents(root, blobs)
-        prefix = f"{tree[:12]} " if args.revision_range else ""
-        findings.extend(
-            prefix + finding
-            for blob in blobs
-            for finding in inspect_blob(blob, contents[blob.oid])
-        )
+    tree = args.tree or git(root, "write-tree").decode().strip()
+    blobs = tree_blobs(root, tree)
+    contents = blob_contents(root, blobs)
+    findings = [
+        finding for blob in blobs for finding in inspect_blob(blob, contents[blob.oid])
+    ]
     if findings:
         print("check-clean found public-repository hazards:")
         for finding in findings:

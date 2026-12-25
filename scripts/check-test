@@ -17,6 +17,9 @@ done < <(
     sort
 )
 
+echo "test: scripts/check_clean.py"
+python3 scripts/check_clean_test.py
+
 for module in "${modules[@]}"; do
   echo "test: $module"
   (
