@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlkit"
+	"github.com/opentrawl/opentrawl/trawlkit/mailparse"
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
 	"github.com/opentrawl/opentrawl/trawlkit/unifiedindex"
 )
@@ -122,7 +123,7 @@ func (s *Store) ExportArchiveIndexChanges(
 			HasTimeOfDay:                   true,
 			Title:                          strings.TrimSpace(subject),
 			BodyText:                       strings.TrimSpace(body),
-			Participants:                   buildGmailParticipants(fromName, fromAddr, toAddr, ccAddr),
+			Participants:                   mailparse.EmailRecordParticipants(fromName, fromAddr, toAddr, ccAddr),
 			ObservedSourceLabels:           observedLabels,
 			MechanicalJoinAnchors:          buildGmailAnchors(rfcID, fromAddr, subject, body),
 		})
@@ -198,30 +199,6 @@ func gmailObservedRole(labels []string) indexcontract.ObservedArchiveRecordRole 
 		}
 	}
 	return indexcontract.ObservedArchiveRecordRole_OBSERVED_ARCHIVE_RECORD_ROLE_RECEIVED
-}
-
-func buildGmailParticipants(fromName, fromAddr, toAddr, ccAddr string) []*indexcontract.ArchiveRecordParticipant {
-	var out []*indexcontract.ArchiveRecordParticipant
-	if strings.TrimSpace(fromName) != "" || strings.TrimSpace(fromAddr) != "" {
-		out = append(out, &indexcontract.ArchiveRecordParticipant{
-			DisplayName:     strings.TrimSpace(fromName),
-			AddressOrHandle: strings.TrimSpace(fromAddr),
-			ParticipantRole: "from",
-		})
-	}
-	if strings.TrimSpace(toAddr) != "" {
-		out = append(out, &indexcontract.ArchiveRecordParticipant{
-			AddressOrHandle: strings.TrimSpace(toAddr),
-			ParticipantRole: "to",
-		})
-	}
-	if strings.TrimSpace(ccAddr) != "" {
-		out = append(out, &indexcontract.ArchiveRecordParticipant{
-			AddressOrHandle: strings.TrimSpace(ccAddr),
-			ParticipantRole: "cc",
-		})
-	}
-	return out
 }
 
 func buildGmailAnchors(rfcID, fromAddr, subject, body string) []*indexcontract.MechanicalJoinAnchor {
