@@ -19,15 +19,10 @@ public enum TrawlerArchiveUpdateProgressState: Sendable, Equatable {
   case failed(String)
 }
 
-public enum TrawlerArchiveUpdateTrigger: Sendable, Equatable {
-  case manual
-  case automatic
-}
-
 @MainActor
 @Observable
 public final class AppModel {
-  private static let automaticUpdateBaseDelay: Duration = .seconds(3_600)
+  private static let automaticUpdateInterval: Duration = .seconds(3_600)
 
   private let client: any TrawlClient
   private let prepareSourceAppsForUpdate: @MainActor ([RegisteredTrawlerManifest]) async -> Void
@@ -41,14 +36,12 @@ public final class AppModel {
   public private(set) var statusRefreshFailure: String?
   public private(set) var isUpdating = false
   public private(set) var lastSuccessfullyCompletedArchiveUpdateTime: Date?
-  public private(set) var updateMessage: String?
   public private(set) var trawlerArchiveUpdateResults: [TrawlerArchiveUpdateResult] = []
   public private(set) var updateOperationFailures: [TrawlerOperationFailure] = []
   public private(set) var updateProgress:
     [RegisteredTrawlerIdentity: TrawlerArchiveUpdateProgressState] = [:]
   public private(set) var diskAccess: FullDiskAccessStatus = .undetermined
   public private(set) var fullDiskAccessChoice: FullDiskAccessChoice
-  private var automaticUpdateFailureCounts: [RegisteredTrawlerIdentity: Int] = [:]
   private var refreshGeneration: UInt64 = 0
   private var hostRevision: UInt64 = 0
   private let defaults: UserDefaults
@@ -161,11 +154,9 @@ public final class AppModel {
     trawlersSkippedFromStatus = []
     statusRefreshFailure = nil
     lastSuccessfullyCompletedArchiveUpdateTime = nil
-    updateMessage = nil
     trawlerArchiveUpdateResults = []
     updateOperationFailures = []
     updateProgress = [:]
-    automaticUpdateFailureCounts = [:]
   }
 
   public func refresh() async {
@@ -225,46 +216,19 @@ public final class AppModel {
     }
   }
 
-  private func orderedUniqueRegisteredTrawlers(
-    _ values: [RegisteredTrawlerIdentity]
-  ) -> [RegisteredTrawlerIdentity] {
-    values.reduce(into: []) { result, registeredTrawler in
-      if !result.contains(registeredTrawler) { result.append(registeredTrawler) }
-    }
-  }
-
-  public func automaticUpdateFailureCount(
-    for registeredTrawler: RegisteredTrawlerIdentity
-  ) -> Int {
-    automaticUpdateFailureCounts[registeredTrawler, default: 0]
-  }
-
-  public func automaticUpdateDelay(
-    for registeredTrawler: RegisteredTrawlerIdentity
-  ) -> Duration {
-    let multiplier = min(
-      8, 1 << min(automaticUpdateFailureCount(for: registeredTrawler), 3))
-    return Self.automaticUpdateBaseDelay * multiplier
-  }
-
-  public func updateNow(
-    registeredTrawlers: [RegisteredTrawlerIdentity] = [],
-    trigger: TrawlerArchiveUpdateTrigger = .manual
-  ) async {
+  public func updateNow(registeredTrawlers: [RegisteredTrawlerIdentity] = []) async {
     guard !isUpdating else { return }
     let originatingHostRevision = hostRevision
     // Record disk access so the UI can surface optional Full Disk Access
     // recovery without blocking zero-FDA apps from updating.
     _ = checkDiskAccess()
     isUpdating = true
-    let previousUpdateMessage = updateMessage
     let previousUpdateResults = trawlerArchiveUpdateResults
     let previousUpdateFailures = updateOperationFailures
     let previousUpdateProgress = updateProgress
     let requestedTrawlers =
       registeredTrawlers.isEmpty ? trawlerStatuses.map(\.id) : registeredTrawlers
     let requestedSet = Set(requestedTrawlers)
-    updateMessage = nil
     if registeredTrawlers.isEmpty {
       trawlerArchiveUpdateResults = []
       updateOperationFailures = []
@@ -320,48 +284,13 @@ public final class AppModel {
         updateProgress[operationFailure.failedTrawler] =
           .failed(operationFailure.failureMessage)
       }
-      if let collision = result.operationFailures.first(where: {
-        $0.failureCode == .alreadyUpdating
-      }) {
-        updateMessage = collision.failureMessage
+      if result.operationFailures.contains(where: { $0.failureCode == .alreadyUpdating }) {
         trawlerArchiveUpdateResults = previousUpdateResults
         updateOperationFailures = previousUpdateFailures
         updateProgress = previousUpdateProgress
         return
       }
-      var archiveUpdateCompletionTime: Date?
-      switch result.outcome {
-      case .complete:
-        archiveUpdateCompletionTime = Date()
-        recordAutomaticUpdate(
-          successfullyUpdatedTrawlers: requestedSet,
-          registeredTrawlers: requestedTrawlers,
-          trigger: trigger)
-      case .partial:
-        if result.operationFailures.isEmpty,
-          !result.peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate.isEmpty
-        {
-          updateMessage = "People did not update."
-        } else if !result.peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate.isEmpty {
-          updateMessage = "Some apps and People did not update."
-        } else {
-          updateMessage = "Some apps could not update."
-        }
-        if !result.trawlerArchiveUpdateResults.isEmpty {
-          archiveUpdateCompletionTime = Date()
-        }
-        recordAutomaticUpdate(
-          successfullyUpdatedTrawlers: Set(
-            result.trawlerArchiveUpdateResults.map(\.registeredTrawler)),
-          registeredTrawlers: requestedTrawlers,
-          trigger: trigger)
-      case .failed:
-        updateMessage = "No app could update."
-        recordAutomaticUpdate(
-          successfullyUpdatedTrawlers: [],
-          registeredTrawlers: requestedTrawlers,
-          trigger: trigger)
-      }
+      let archiveUpdateCompletionTime = result.trawlerArchiveUpdateResults.isEmpty ? nil : Date()
       if result.operationFailures.contains(where: { $0.failureCode == .permission }) {
         checkDiskAccess()
       }
@@ -374,25 +303,18 @@ public final class AppModel {
       }
     } catch is CancellationError {
       guard hostRevision == originatingHostRevision else { return }
-      updateMessage = previousUpdateMessage
       trawlerArchiveUpdateResults = previousUpdateResults
       updateOperationFailures = previousUpdateFailures
       updateProgress = previousUpdateProgress
       return
     } catch TrawlClientError.cancelled {
       guard hostRevision == originatingHostRevision else { return }
-      updateMessage = previousUpdateMessage
       trawlerArchiveUpdateResults = previousUpdateResults
       updateOperationFailures = previousUpdateFailures
       updateProgress = previousUpdateProgress
       return
     } catch {
       guard hostRevision == originatingHostRevision else { return }
-      updateMessage = error.localizedDescription
-      recordAutomaticUpdate(
-        successfullyUpdatedTrawlers: [],
-        registeredTrawlers: requestedTrawlers,
-        trigger: trigger)
       for registeredTrawler in requestedTrawlers {
         switch updateProgress[registeredTrawler] {
         case .waiting, .building, .finalising:
@@ -410,57 +332,26 @@ public final class AppModel {
       return .zero
     }
     let elapsed = Duration.seconds(Date().timeIntervalSince(lastUpdateTime))
-    guard elapsed < Self.automaticUpdateBaseDelay else { return .zero }
-    return Self.automaticUpdateBaseDelay - elapsed
+    guard elapsed < Self.automaticUpdateInterval else { return .zero }
+    return Self.automaticUpdateInterval - elapsed
   }
 
   public func runAutomaticUpdateLoop(
     registeredTrawlers: [RegisteredTrawlerIdentity]
   ) async {
-    let registeredTrawlers = orderedUniqueRegisteredTrawlers(registeredTrawlers)
     guard !registeredTrawlers.isEmpty else { return }
-    // The first cycle is due immediately so the archive updates on launch.
+    // The first round is due immediately so the archive updates on launch.
     // After a recent successful update, such as the onboarding build that
-    // just finished, the loop instead waits out the remainder of the
-    // automatic delay. Each trawler then repeats on its own delay.
-    let initialDelay = initialAutomaticUpdateDelay
-    var remaining = Dictionary(
-      uniqueKeysWithValues: registeredTrawlers.map { ($0, initialDelay) }
-    )
-
-    while !Task.isCancelled {
-      guard let nextDelay = remaining.values.min() else { return }
+    // just finished, the loop instead waits out the rest of the hour.
+    var delay = initialAutomaticUpdateDelay
+    while true {
       do {
-        try await Task.sleep(for: nextDelay)
+        try await Task.sleep(for: delay)
       } catch {
         return
       }
-      guard !Task.isCancelled else { return }
-      for registeredTrawler in registeredTrawlers {
-        remaining[registeredTrawler] =
-          (remaining[registeredTrawler] ?? nextDelay) - nextDelay
-      }
-      let dueTrawlers = registeredTrawlers.filter { remaining[$0] == .zero }
-      guard !dueTrawlers.isEmpty, !Task.isCancelled else { continue }
-      await updateNow(registeredTrawlers: dueTrawlers, trigger: .automatic)
-      for registeredTrawler in dueTrawlers {
-        remaining[registeredTrawler] = automaticUpdateDelay(for: registeredTrawler)
-      }
-    }
-  }
-
-  private func recordAutomaticUpdate(
-    successfullyUpdatedTrawlers: Set<RegisteredTrawlerIdentity>,
-    registeredTrawlers: [RegisteredTrawlerIdentity],
-    trigger: TrawlerArchiveUpdateTrigger
-  ) {
-    guard trigger == .automatic else { return }
-    for registeredTrawler in registeredTrawlers {
-      if successfullyUpdatedTrawlers.contains(registeredTrawler) {
-        automaticUpdateFailureCounts[registeredTrawler] = 0
-      } else {
-        automaticUpdateFailureCounts[registeredTrawler, default: 0] += 1
-      }
+      await updateNow(registeredTrawlers: registeredTrawlers)
+      delay = Self.automaticUpdateInterval
     }
   }
 

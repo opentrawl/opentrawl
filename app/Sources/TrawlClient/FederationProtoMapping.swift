@@ -298,18 +298,10 @@ extension Trawl_Federation_FederatedTrawlerArchiveUpdateOperation {
         registeredTrawler: $0.registeredTrawler.decodedRegisteredTrawlerIdentity,
         registeredTrawlerDisplayName: $0.registeredTrawlerDisplayName)
     }
-    let peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate =
-      self.peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate.map {
-        PeopleArchiveUpdateFailureAfterTrawlerArchiveUpdate(
-          successfullyUpdatedTrawler:
-            $0.successfullyUpdatedTrawler.decodedRegisteredTrawlerIdentity)
-      }
     return FederatedTrawlerArchiveUpdateOperation(
       trawlerArchiveUpdateResults: trawlerArchiveUpdateResults,
       operationFailures:
         try operationFailures.map { try $0.decodedTrawlerOperationFailure() },
-      peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate:
-        peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate,
       outcome: try outcome.decodedOperationOutcome())
   }
 }

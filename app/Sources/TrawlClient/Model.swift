@@ -7,19 +7,9 @@ public struct TrawlerArchiveUpdateResult: Sendable, Equatable, Identifiable {
   public var id: RegisteredTrawlerIdentity { registeredTrawler }
 }
 
-public struct PeopleArchiveUpdateFailureAfterTrawlerArchiveUpdate:
-  Sendable, Equatable, Identifiable
-{
-  public let successfullyUpdatedTrawler: RegisteredTrawlerIdentity
-
-  public var id: RegisteredTrawlerIdentity { successfullyUpdatedTrawler }
-}
-
 public struct FederatedTrawlerArchiveUpdateOperation: Sendable, Equatable {
   public let trawlerArchiveUpdateResults: [TrawlerArchiveUpdateResult]
   public let operationFailures: [TrawlerOperationFailure]
-  public let peopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate:
-    [PeopleArchiveUpdateFailureAfterTrawlerArchiveUpdate]
   public let outcome: OperationOutcome
 }
 
