@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -39,6 +40,8 @@ const (
 	connectPreviewTokenPlaceholder = "<new-scoped-token>"
 	macOSAppBundledTrawlPath       = "/Applications/OpenTrawl.app/Contents/Helpers/trawl"
 )
+
+var agentAccessBearerTokenPattern = regexp.MustCompile(agentAccessBearerTokenPrefix + `[A-Za-z0-9_-]*`)
 
 type connectableAgentConfigFormat int
 
@@ -404,28 +407,37 @@ func buildOrApplyAgentMCPConfiguration(
 		return render.AgentConnectionConfigurationPresentation{}, err
 	}
 
-	tokenID := ""
+	var tokenID, revokedTokenID AgentAccessTokenIdentifier
 	displayConnection := connection
 	if write {
-		tokenRecord, bearerToken, tokenErr := createAgentAccessToken(stateRoot, agent.agentCommandName, allSourcesAllowed, allowedSourceIdentities, agentAccessTokenSurfaceLocal, time.Now(), nil)
+		surface := agentAccessTokenSurfaceStdio
+		if connection.transport == "http" {
+			surface = agentAccessTokenSurfaceLocal
+		}
+		tokenRecord, bearerToken, tokenErr := createAgentAccessToken(stateRoot, agent.agentCommandName, allSourcesAllowed, allowedSourceIdentities, surface, time.Now(), nil)
 		if tokenErr != nil {
 			return render.AgentConnectionConfigurationPresentation{}, tokenErr
 		}
-		tokenID = string(tokenRecord.AgentAccessTokenIdentifier)
+		tokenID = tokenRecord.AgentAccessTokenIdentifier
 		connection.bearerToken = bearerToken
-		displayConnection.bearerToken = "<minted token " + tokenID + ">"
+		displayConnection.bearerToken = "<minted token " + string(tokenID) + ">"
 	}
 
 	newSectionForDisplay := renderOpentrawlSection(agent.configFormat, displayConnection)
-	diffLines := buildUnifiedSectionDiff(configPath, redactBearerTokensInLines(oldSection), newSectionForDisplay)
+	diffLines := buildUnifiedSectionDiff(configPath, agentAccessBearerTokenPattern.ReplaceAllString(oldSection, "<existing-token>"), newSectionForDisplay)
 
 	if write {
-		updatedBytes, applyErr := applyOpentrawlSection(agent.configFormat, existingBytes, connection)
-		if applyErr != nil {
-			return render.AgentConnectionConfigurationPresentation{}, applyErr
+		updatedBytes, writeErr := applyOpentrawlSection(agent.configFormat, existingBytes, connection)
+		if writeErr == nil {
+			writeErr = writeFileAtomically(configPath, updatedBytes, 0o600)
 		}
-		if writeErr := writeFileAtomically(configPath, updatedBytes, 0o600); writeErr != nil {
-			return render.AgentConnectionConfigurationPresentation{}, writeErr
+		if writeErr != nil {
+			_, revokeErr := revokeAgentAccessToken(stateRoot, tokenID, time.Now())
+			return render.AgentConnectionConfigurationPresentation{}, errors.Join(writeErr, revokeErr)
+		}
+		revokedTokenID, err = revokeReplacedAgentAccessToken(stateRoot, agent.agentCommandName, agentAccessBearerTokenPattern.FindString(oldSection))
+		if err != nil {
+			return render.AgentConnectionConfigurationPresentation{}, err
 		}
 	}
 
@@ -446,9 +458,25 @@ func buildOrApplyAgentMCPConfiguration(
 		AgentConnectionConfigurationPath:   configPath,
 		AgentConnectionConfigurationWasSet: write,
 		AgentConnectionStatusSentence:      status,
-		AgentConnectionTokenIdentifier:     tokenID,
+		AgentConnectionTokenIdentifier:     string(tokenID),
+		ReplacedAndRevokedTokenIdentifier:  string(revokedTokenID),
 		AgentConnectionDiffLines:           diffLines,
 	}, nil
+}
+
+// revokeReplacedAgentAccessToken revokes the token that stood in an agent's
+// configuration file until now. A token with another name, or from another
+// Mac's store, may still be in use elsewhere, so it is left alone.
+func revokeReplacedAgentAccessToken(stateRoot, agentName, replacedBearerToken string) (AgentAccessTokenIdentifier, error) {
+	replacedToken, err := findActiveAgentAccessToken(stateRoot, replacedBearerToken)
+	if errors.Is(err, errAgentAccessTokenNotRecognised) || err == nil && replacedToken.AgentName != agentName {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = revokeAgentAccessToken(stateRoot, replacedToken.AgentAccessTokenIdentifier, time.Now())
+	return replacedToken.AgentAccessTokenIdentifier, err
 }
 
 func buildOrApplyCanonicalSkill(skillPath string, write bool) (render.AgentConnectionConfigurationPresentation, error) {
@@ -783,32 +811,6 @@ func upsertHermesMCPServerBytes(existing []byte, yamlBlock string) []byte {
 		out = append(out, "", strings.TrimRight(yamlBlock, "\n"))
 	}
 	return []byte(strings.Join(out, "\n") + "\n")
-}
-
-func redactBearerTokensInLines(text string) string {
-	if !strings.Contains(text, agentAccessBearerTokenPrefix) {
-		return text
-	}
-	lines := strings.Split(text, "\n")
-	for index, line := range lines {
-		for {
-			pos := strings.Index(line, agentAccessBearerTokenPrefix)
-			if pos < 0 {
-				break
-			}
-			end := pos + len(agentAccessBearerTokenPrefix)
-			for end < len(line) && isBearerTokenChar(line[end]) {
-				end++
-			}
-			line = line[:pos] + "<existing-token>" + line[end:]
-		}
-		lines[index] = line
-	}
-	return strings.Join(lines, "\n")
-}
-
-func isBearerTokenChar(char byte) bool {
-	return (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || char == '-' || char == '_'
 }
 
 func buildUnifiedSectionDiff(path, beforeText, afterText string) []string {

@@ -24,9 +24,12 @@ import (
 type AgentAccessTokenIdentifier string
 
 // agentAccessTokenSurface names which transport listener may accept a token.
+// No listener accepts a stdio token: only trawl mcp on this Mac does. The Mac
+// app shares the archive with other Macs when a local token exists.
 type agentAccessTokenSurface string
 
 const (
+	agentAccessTokenSurfaceStdio agentAccessTokenSurface = "stdio"
 	agentAccessTokenSurfaceLocal agentAccessTokenSurface = "local"
 	agentAccessTokenSurfaceRelay agentAccessTokenSurface = "relay"
 )

@@ -32,6 +32,7 @@ type AgentConnectionConfigurationPresentation struct {
 	AgentConnectionConfigurationWasSet bool
 	AgentConnectionStatusSentence      string
 	AgentConnectionTokenIdentifier     string
+	ReplacedAndRevokedTokenIdentifier  string
 	AgentConnectionInstructionSentence string
 	AgentConnectionDiffLines           []string
 }
@@ -142,6 +143,12 @@ func (output TrawlCommandOutput) WriteAgentConnectionSetup(setup AgentConnection
 		}
 		if tokenID := strings.TrimSpace(configuration.AgentConnectionTokenIdentifier); tokenID != "" {
 			if err := writeLines(writer, Wrap("Token id: "+tokenID, OutputWidth(writer))); err != nil {
+				return err
+			}
+		}
+		if replacedTokenID := configuration.ReplacedAndRevokedTokenIdentifier; replacedTokenID != "" {
+			sentence := "Revoked the token this replaces, " + replacedTokenID + ". Restart " + configuration.AgentDisplayName + " if it is running."
+			if err := writeLines(writer, Wrap(sentence, OutputWidth(writer))); err != nil {
 				return err
 			}
 		}
