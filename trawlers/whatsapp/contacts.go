@@ -27,7 +27,11 @@ func exportPeopleWithMessageActivity(
 	identities := make([]*person.TrawlerPersonIdentity, 0, len(peopleWithMessageActivity))
 	for _, personWithMessageActivity := range peopleWithMessageActivity {
 		trawlerOwnedPersonIdentifier := personWithMessageActivity.ParticipantKey
-		personDisplayName := humanParticipantLabel(outputField(personWithMessageActivity.Who))
+		// Empty for a person whose name and number WhatsApp hides.
+		personDisplayName := whatsappCounterpartyDisplayName(
+			personWithMessageActivity.Who,
+			strings.TrimPrefix(trawlerOwnedPersonIdentifier, "jid:"),
+		)
 		if !strings.HasPrefix(trawlerOwnedPersonIdentifier, "jid:") || personDisplayName == "" || personDisplayName == "me" {
 			continue
 		}

@@ -169,7 +169,7 @@ func (c *Crawler) Who(ctx context.Context, req *trawlkit.TrawlerCommandExecution
 
 func whoCandidate(candidate store.WhoCandidate) *person.TrawlerPersonMatchCandidate {
 	personMatchCandidate := &person.TrawlerPersonMatchCandidate{
-		PersonDisplayName: humanParticipantLabel(outputField(candidate.Who)),
+		PersonDisplayName: outputField(candidate.Who),
 		PersonMatchFactsFromTrawlers: []*person.PersonMatchFactsFromTrawler{{
 			RegisteredTrawler: trawlkit.NewRegisteredTrawlerIdentity("whatsapp"),
 			ExactPersonFilterIdentifiersObservedByTrawlerArchive: trawlkit.NewExactPersonFilterIdentifiers(candidate.Identifiers),

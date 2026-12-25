@@ -12,9 +12,8 @@ import (
 )
 
 const (
-	messageRefPrefix          = store.MessageRefPrefix
-	openWindowEachSide        = 10
-	unknownPrivacyParticipant = "unknown participant (privacy id)"
+	messageRefPrefix   = store.MessageRefPrefix
+	openWindowEachSide = 10
 )
 
 type whatsappMessageMediaHumanProjection struct {
@@ -327,18 +326,6 @@ func whatsappCounterpartyDisplayName(name string, jid string) string {
 		return ""
 	}
 	return label
-}
-
-func privacyID(value string) bool {
-	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(value)), "@lid")
-}
-
-func humanParticipantLabel(value string) string {
-	value = outputField(value)
-	if privacyID(value) {
-		return unknownPrivacyParticipant
-	}
-	return value
 }
 
 func resolvedParticipantNames(values []string) []string {
