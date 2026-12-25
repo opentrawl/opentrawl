@@ -374,37 +374,22 @@ func TrawlerOperationDidNotComplete(failure *federation.TrawlerOperationFailure)
 }
 
 // WriteTrawlerOperationFailures writes one line on standard error for each
-// trawler that failed or did not run while the rest of a command succeeded.
+// trawler that failed while the rest of a command succeeded.
 // Archive availability is left out where the output already shows it.
 func (output TrawlCommandOutput) WriteTrawlerOperationFailures(
 	failures []*federation.TrawlerOperationFailure,
-	skippedTrawlers []*federation.TrawlerSkippedFromOperation,
 	outputAlreadyShowsArchiveAvailability bool,
 ) error {
 	writer := output.standardError
-	reportedTrawlerDisplayNames := make(map[string]struct{}, len(failures)+len(skippedTrawlers))
 	for _, failure := range failures {
 		trawlerDisplayName := strings.TrimSpace(failure.GetRegisteredTrawlerDisplayName())
 		if failure == nil || trawlerDisplayName == "" {
 			continue
 		}
-		reportedTrawlerDisplayNames[strings.ToLower(trawlerDisplayName)] = struct{}{}
 		if outputAlreadyShowsArchiveAvailability && trawlerOperationFailureMeansArchiveIsUnavailable(failure.GetFailureCode()) {
 			continue
 		}
 		if err := writeLines(writer, Wrap(TrawlerOperationDidNotComplete(failure).commandFailureSentence, OutputWidth(writer))); err != nil {
-			return err
-		}
-	}
-	for _, skippedTrawler := range skippedTrawlers {
-		trawlerDisplayName := strings.TrimSpace(skippedTrawler.GetRegisteredTrawlerDisplayName())
-		if skippedTrawler == nil || trawlerDisplayName == "" {
-			continue
-		}
-		if _, alreadyReported := reportedTrawlerDisplayNames[strings.ToLower(trawlerDisplayName)]; alreadyReported {
-			continue
-		}
-		if err := writeLines(writer, Wrap("The command did not run for "+trawlerDisplayName+".", OutputWidth(writer))); err != nil {
 			return err
 		}
 	}

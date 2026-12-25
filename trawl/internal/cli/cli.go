@@ -52,7 +52,6 @@ type Runtime struct {
 	now                                 func() time.Time
 	timeout                             time.Duration
 	log                                 *logRun
-	canonicalObserver                   canonicalConsumerObserver
 	stateRoot                           string
 }
 
@@ -80,7 +79,7 @@ func (trawlVersionDisplayFlag) BeforeReset(output render.TrawlCommandOutput, par
 // process exit code. Every failure is written by the output library here.
 func ExecuteWithTrawlInvocationDisplay(args []string, stdout, stderr io.Writer, trawlInvocationDisplay string) int {
 	output := render.NewTrawlCommandOutput(stdout, stderr, trawlInvocationDisplay)
-	err := execute(args, output, stdout, registeredTrawlerCommandTimeout, nil)
+	err := execute(args, output, stdout, registeredTrawlerCommandTimeout)
 	if err == nil {
 		return 0
 	}
@@ -125,7 +124,6 @@ func execute(
 	output render.TrawlCommandOutput,
 	machineReadableProtocolOutputStream io.Writer,
 	timeout time.Duration,
-	observer canonicalConsumerObserver,
 ) (err error) {
 	stateRoot, err := trawlkit.ResolveStateRoot("")
 	if err != nil {
@@ -198,13 +196,12 @@ func execute(
 	// A first token that is not a built-in command opens a trawler namespace.
 	if token, ok := namespaceCandidate(args); ok {
 		runtime := &Runtime{
-			ctx:               signalContext,
-			output:            output,
-			root:              namespaceRoot(args),
-			now:               time.Now,
-			timeout:           timeout,
-			canonicalObserver: observer,
-			stateRoot:         stateRoot,
+			ctx:       signalContext,
+			output:    output,
+			root:      namespaceRoot(args),
+			now:       time.Now,
+			timeout:   timeout,
+			stateRoot: stateRoot,
 		}
 		defer func() {
 			err = runtime.finishLogRun(err)
@@ -246,7 +243,6 @@ func execute(
 		root:                                &root,
 		now:                                 time.Now,
 		timeout:                             timeout,
-		canonicalObserver:                   observer,
 		stateRoot:                           stateRoot,
 	}
 	if !commandServesAgents(args) && firstNonFlag(args) != "skill" {

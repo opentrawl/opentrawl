@@ -25,7 +25,7 @@ func (r *Runtime) resolveExactlyOnePerson(
 	}
 	if len(resolution.OperationFailures) > 0 {
 		if len(resolution.TrawlersConsulted) == 0 {
-			r.logFederationOutcomes(resolution.OperationFailures, nil)
+			r.logTrawlerFailures(resolution.OperationFailures)
 			return personMatchCandidate{}, render.TrawlerOperationDidNotComplete(resolution.OperationFailures[0])
 		}
 		if err := r.reportWhoFailures(resolution); err != nil {

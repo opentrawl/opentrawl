@@ -3,7 +3,7 @@ package cli
 import "testing"
 
 func TestRegisteredTrawlerCatalogBuildsWithoutErrors(t *testing.T) {
-	snapshot := buildRegisteredTrawlerManifestSnapshot(true)
+	snapshot := buildRegisteredTrawlerManifestSnapshot()
 	if snapshot.registeredTrawlerCatalogConstructionError != nil {
 		t.Fatalf("buildRegisteredTrawlerManifestSnapshot returned error: %v", snapshot.registeredTrawlerCatalogConstructionError)
 	}

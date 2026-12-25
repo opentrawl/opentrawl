@@ -23,7 +23,7 @@ func (r *Runtime) federationStatusTrawlers(installedTrawlers []InstalledTrawler)
 		manifest := cloneRegisteredTrawlerManifest(installedTrawler.RegisteredTrawlerManifest)
 		if installedTrawler.TrawlerDiscoveryError != nil {
 			trawlers = append(trawlers, federation.StatusTrawler{Manifest: manifest, Run: func(context.Context) (*status.TrawlerStatusResponse, *federationcontract.TrawlerOperationFailure) {
-				return nil, federation.FailureForError(manifest, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS, installedTrawler.TrawlerDiscoveryError)
+				return nil, federation.FailureForError(manifest, installedTrawler.TrawlerDiscoveryError)
 			}})
 			continue
 		}
@@ -32,14 +32,11 @@ func (r *Runtime) federationStatusTrawlers(installedTrawlers []InstalledTrawler)
 		}
 		trawlers = append(trawlers, federation.StatusTrawler{Manifest: manifest, Run: func(ctx context.Context) (*status.TrawlerStatusResponse, *federationcontract.TrawlerOperationFailure) {
 			if installedTrawler.Trawler == nil {
-				return nil, federation.FailureForError(manifest, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS, errors.New("status command has no trawler"))
+				return nil, federation.FailureForError(manifest, errors.New("status command has no trawler"))
 			}
 			statusResponse, err := r.trawlerExecutor().Status(ctx, installedTrawler.Trawler)
-			if isTimeoutError(err) {
-				err = context.DeadlineExceeded
-			}
 			if err != nil {
-				return nil, federation.FailureForError(manifest, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS, err)
+				return nil, federation.FailureForError(manifest, err)
 			}
 			if archiveStatus := statusResponse.GetTrawlerArchiveStatus(); archiveStatus != nil {
 				if archiveStatus.GetSourceAppSyncLiveness() == status.SourceAppSyncLiveness_SOURCE_APP_SYNC_LIVENESS_UNSPECIFIED {
@@ -96,7 +93,7 @@ func (r *Runtime) federationSearchTrawlers(installedTrawlers []InstalledTrawler)
 		manifest := cloneRegisteredTrawlerManifest(installedTrawler.RegisteredTrawlerManifest)
 		if installedTrawler.TrawlerDiscoveryError != nil {
 			trawlers = append(trawlers, federation.SearchTrawler{Manifest: manifest, Run: func(context.Context, trawlkit.Query) (*search.TrawlerSearchResponse, []trawlkit.CanonicalArchiveRecordReferenceWithLocalTrawlerShortReference, *federationcontract.TrawlerOperationFailure) {
-				return nil, nil, federation.FailureForError(manifest, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_SEARCH, installedTrawler.TrawlerDiscoveryError)
+				return nil, nil, federation.FailureForError(manifest, installedTrawler.TrawlerDiscoveryError)
 			}})
 			continue
 		}
@@ -105,11 +102,8 @@ func (r *Runtime) federationSearchTrawlers(installedTrawlers []InstalledTrawler)
 		}
 		trawlers = append(trawlers, federation.SearchTrawler{Manifest: manifest, Run: func(ctx context.Context, query trawlkit.Query) (*search.TrawlerSearchResponse, []trawlkit.CanonicalArchiveRecordReferenceWithLocalTrawlerShortReference, *federationcontract.TrawlerOperationFailure) {
 			result, localShortReferencesByCanonicalRecordReference, err := r.trawlerExecutor().Search(ctx, installedTrawler.Trawler, query)
-			if isTimeoutError(err) {
-				err = context.DeadlineExceeded
-			}
 			if err != nil {
-				return nil, nil, federation.FailureForError(manifest, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_SEARCH, err)
+				return nil, nil, federation.FailureForError(manifest, err)
 			}
 			return result, localShortReferencesByCanonicalRecordReference, nil
 		}})
@@ -128,7 +122,7 @@ func (r *Runtime) federationOpenTrawlers(installedTrawlers []InstalledTrawler) [
 				*trawlkit.LocalTrawlerShortReference,
 				*trawlkit.RecordAnchorIdentifier,
 			) (*open.OpenRecord, *federationcontract.TrawlerOperationFailure) {
-				return nil, federation.FailureForError(manifest, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, installedTrawler.TrawlerDiscoveryError)
+				return nil, federation.FailureForError(manifest, installedTrawler.TrawlerDiscoveryError)
 			}})
 			continue
 		}
@@ -146,25 +140,21 @@ func (r *Runtime) federationOpenTrawlers(installedTrawlers []InstalledTrawler) [
 				localShortReference,
 				recordAnchor,
 			)
-			if isTimeoutError(err) {
-				err = context.DeadlineExceeded
-			}
 			if err != nil {
-				return nil, federation.FailureForError(manifest, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, err)
+				return nil, federation.FailureForError(manifest, err)
 			}
 			if openedPersonRecord := record.GetPersonRecord(); openedPersonRecord != nil {
 				personMatchResponse, err := r.trawlerExecutor().Who(ctx, installedTrawler.Trawler,
 					trawlkit.CanonicalArchiveRecordReferenceText(record.GetCanonicalRecordReference()))
 				if err != nil {
-					return nil, federation.FailureForError(manifest, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, err)
+					return nil, federation.FailureForError(manifest, err)
 				}
 				openedPersonCandidates := whoCandidatesFromMatches(personMatchResponse, "")
 				if len(openedPersonCandidates) != 1 {
-					return nil, federation.FailureForError(manifest, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN,
-						errors.New("opened person reference must resolve to one person"))
+					return nil, federation.FailureForError(manifest, errors.New("opened person reference must resolve to one person"))
 				}
 				// A source that cannot answer keeps the count Contacts stored.
-				r.logFederationOutcomes(r.readPersonMessageCountsFromTrawlers(installedTrawlers, openedPersonCandidates), nil)
+				r.logTrawlerFailures(r.readPersonMessageCountsFromTrawlers(installedTrawlers, openedPersonCandidates))
 				openedPersonRecord.MessageCountInvolvingPersonAcrossTrawlers = uint64(openedPersonCandidates[0].MessageCountInvolvingPerson)
 				openedPersonRecord.PersonMessageCountsFromTrawlerArchives = personMessageCountsWithTrawlerDisplayNames(
 					openedPersonCandidates[0].PersonMessageCountsFromTrawlerArchives,

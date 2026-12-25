@@ -37,11 +37,7 @@ func (r *Runtime) appStatusResponse(
 		FailureCode:                  federationcontract.FailureCode_FAILURE_CODE_INTERNAL,
 		FailureMessage:               registeredTrawlerManifestSnapshot.registeredTrawlerCatalogConstructionError.Error(),
 	})
-	response.Outcome = federatedOperationOutcome(
-		len(response.TrawlerStatusResults),
-		len(response.OperationFailures),
-		len(response.TrawlersSkippedFromOperation),
-	)
+	response.Outcome = federation.OutcomeForCounts(len(response.TrawlerStatusResults), len(response.OperationFailures))
 	return response
 }
 
@@ -59,7 +55,7 @@ func (r *Runtime) appSearchResponse(
 		"",
 		nil,
 	)
-	r.logFederationOutcomes(response.GetOperationFailures(), response.GetTrawlersSkippedFromOperation())
+	r.logTrawlerFailures(response.GetOperationFailures())
 	for _, match := range response.GetSearchMatchesInDisplayOrder() {
 		render.PrepareSearchMatchMonetaryAmountForApp(match.GetSearchMatchPresentation())
 		if presentation := match.GetSearchMatchPresentation(); presentation != nil && presentation.GetAppleLibraryPhotoFacts() != nil {

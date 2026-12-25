@@ -46,11 +46,7 @@ func resolveWhoThroughContacts(
 	contactsResult := r.whoSource(contacts, query)
 	if contactsResult.Err != nil {
 		resolution.OperationFailures = []*federationcontract.TrawlerOperationFailure{
-			federation.FailureForError(
-				contacts.RegisteredTrawlerManifest,
-				federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_WHO,
-				contactsResult.Err,
-			),
+			federation.FailureForError(contacts.RegisteredTrawlerManifest, contactsResult.Err),
 		}
 		return resolution
 	}
@@ -149,7 +145,6 @@ func (r *Runtime) whoSource(trawler InstalledTrawler, query string) whoTrawlerRe
 		return result
 	}
 	candidates, err := r.trawlerExecutor().Who(r.ctx, trawler.Trawler, query)
-	err = trawlerExecutionError("who", err)
 	if err != nil {
 		result.Err = err
 		return result
@@ -367,5 +362,6 @@ func personMatchFactsForTrawlerFromFacts(
 }
 
 func (r *Runtime) reportWhoFailures(resolution federatedWhoResolution) error {
-	return r.reportFederationOutcomes(resolution.OperationFailures, nil)
+	r.logTrawlerFailures(resolution.OperationFailures)
+	return r.output.WriteTrawlerOperationFailures(resolution.OperationFailures, false)
 }

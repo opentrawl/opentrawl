@@ -107,28 +107,15 @@ func (c *SearchCmd) execute(r *Runtime) (searchCommandExecution, error) {
 		}
 		selectedTrawlers = trawlersApplicableToResolvedPerson
 	}
-	var response *federation.FederatedTrawlerSearchOperation
-	if r.canonicalObserver != nil {
-		adapters := r.federationSearchTrawlers(selectedTrawlers)
-		if whoResolved != nil {
-			adapters = applyExactResolvedPersonFiltersToSearchTrawlers(
-				adapters,
-				resolvedWhoName(whoResolved),
-				resolvedPersonMatchFactsFromTrawlers,
-			)
-		}
-		response = r.canonicalSearch(adapters, crawlQuery, limit)
-	} else {
-		response = r.runUnifiedAndFederatedSearch(
-			r.ctx,
-			selectedTrawlers,
-			crawlQuery,
-			limit,
-			resolvedWhoName(whoResolved),
-			resolvedPersonMatchFactsFromTrawlers,
-		)
-	}
-	r.logFederationOutcomes(response.GetOperationFailures(), response.GetTrawlersSkippedFromOperation())
+	response := r.runUnifiedAndFederatedSearch(
+		r.ctx,
+		selectedTrawlers,
+		crawlQuery,
+		limit,
+		resolvedWhoName(whoResolved),
+		resolvedPersonMatchFactsFromTrawlers,
+	)
+	r.logTrawlerFailures(response.GetOperationFailures())
 	if searchWasExplicitlyScopedToOneTrawler {
 		if err := userInputErrorFromFederatedTrawlerOperationFailures(response.GetOperationFailures()); err != nil {
 			return searchCommandExecution{}, err
@@ -181,7 +168,7 @@ func (c *SearchCmd) Run(r *Runtime) error {
 			return err
 		}
 	}
-	if err := r.output.WriteTrawlerOperationFailures(response.GetOperationFailures(), response.GetTrawlersSkippedFromOperation(), false); err != nil {
+	if err := r.output.WriteTrawlerOperationFailures(response.GetOperationFailures(), false); err != nil {
 		return err
 	}
 	return outcomeExit(response.GetOutcome())

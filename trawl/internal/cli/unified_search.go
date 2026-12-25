@@ -341,7 +341,6 @@ func mergeUnifiedAndFallbackSearchOperations(
 	if fallbackResp != nil {
 		fallbackMatches = fallbackResp.GetSearchMatchesInDisplayOrder()
 		op.OperationFailures = append(op.OperationFailures, fallbackResp.GetOperationFailures()...)
-		op.TrawlersSkippedFromOperation = append(op.TrawlersSkippedFromOperation, fallbackResp.GetTrawlersSkippedFromOperation()...)
 	}
 
 	// Trawlers without an index export have no comparable score, so their

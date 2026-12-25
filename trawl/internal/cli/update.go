@@ -61,7 +61,7 @@ func (c *UpdateCmd) Run(r *Runtime) error {
 	if err := userInputErrorFromFederatedTrawlerOperationFailures(operation.GetOperationFailures()); err != nil {
 		return err
 	}
-	r.logFederationOutcomes(operation.GetOperationFailures(), operation.GetTrawlersSkippedFromOperation())
+	r.logTrawlerFailures(operation.GetOperationFailures())
 	if err := r.output.WriteArchiveUpdate(operation); err != nil {
 		return err
 	}
@@ -87,35 +87,24 @@ func (r *Runtime) updateTrawler(
 	ctx context.Context,
 	trawler InstalledTrawler,
 	trawlerArguments []string,
-) (*federationcontract.TrawlerArchiveUpdateResult, *federationcontract.TrawlerOperationFailure, *federationcontract.TrawlerSkippedFromOperation) {
+) (*federationcontract.TrawlerArchiveUpdateResult, *federationcontract.TrawlerOperationFailure) {
 	started := r.logTrawlerStart(trawler, "update")
 	if trawler.TrawlerDiscoveryError != nil {
 		r.logTrawlerDone(trawler, "update", started, trawler.TrawlerDiscoveryError)
-		return nil, federation.FailureForError(
-			trawler.RegisteredTrawlerManifest,
-			federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE,
-			trawler.TrawlerDiscoveryError,
-		), nil
+		return nil, federation.FailureForError(trawler.RegisteredTrawlerManifest, trawler.TrawlerDiscoveryError)
 	}
 	report, err := r.runTrawlerUpdateContext(ctx, trawler, trawlerArguments)
 	if err != nil {
 		r.logTrawlerDone(trawler, "update", started, err)
 		failureError := err
-		if isTimeoutError(err) {
-			failureError = context.DeadlineExceeded
-		}
-		return nil, federation.FailureForError(
-			trawler.RegisteredTrawlerManifest,
-			federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE,
-			failureError,
-		), nil
+		return nil, federation.FailureForError(trawler.RegisteredTrawlerManifest, failureError)
 	}
 	r.logTrawlerDone(trawler, "update", started, nil)
 	return &federationcontract.TrawlerArchiveUpdateResult{
 		RegisteredTrawler:            trawler.RegisteredTrawlerManifest.GetRegisteredTrawler(),
 		RegisteredTrawlerDisplayName: trawlerHumanName(trawler),
 		TrawlerArchiveUpdateReport:   report,
-	}, nil, nil
+	}, nil
 }
 
 func (r *Runtime) runTrawlerUpdateContext(

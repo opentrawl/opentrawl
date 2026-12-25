@@ -2,7 +2,6 @@ package federation
 
 import (
 	"context"
-	"strings"
 
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 )
@@ -10,7 +9,6 @@ import (
 type statusRunResult struct {
 	statusResult *federation.TrawlerStatusResult
 	failure      *federation.TrawlerOperationFailure
-	skip         *federation.TrawlerSkippedFromOperation
 }
 
 func Status(ctx context.Context, trawlers []StatusTrawler) *federation.FederatedTrawlerStatusOperation {
@@ -33,12 +31,8 @@ func Status(ctx context.Context, trawlers []StatusTrawler) *federation.Federated
 			remaining--
 		case <-ctx.Done():
 			for index := range trawlers {
-				if results[index].statusResult == nil && results[index].failure == nil && results[index].skip == nil {
-					results[index].failure = FailureForError(
-						trawlers[index].Manifest,
-						federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS,
-						ctx.Err(),
-					)
+				if results[index].statusResult == nil && results[index].failure == nil {
+					results[index].failure = FailureForError(trawlers[index].Manifest, ctx.Err())
 				}
 			}
 			remaining = 0
@@ -48,8 +42,6 @@ func Status(ctx context.Context, trawlers []StatusTrawler) *federation.Federated
 	successfulTrawlerCount := 0
 	for _, result := range results {
 		switch {
-		case result.skip != nil:
-			operation.TrawlersSkippedFromOperation = append(operation.TrawlersSkippedFromOperation, result.skip)
 		case result.failure != nil:
 			operation.OperationFailures = append(operation.OperationFailures, result.failure)
 		case result.statusResult != nil:
@@ -57,35 +49,14 @@ func Status(ctx context.Context, trawlers []StatusTrawler) *federation.Federated
 			successfulTrawlerCount++
 		}
 	}
-	operation.Outcome = aggregateOutcome(
-		successfulTrawlerCount,
-		len(operation.OperationFailures),
-		len(operation.TrawlersSkippedFromOperation),
-	)
+	operation.Outcome = OutcomeForCounts(successfulTrawlerCount, len(operation.OperationFailures))
 	return operation
 }
 
 func runStatusTrawler(ctx context.Context, trawler StatusTrawler) (result statusRunResult) {
-	if strings.TrimSpace(trawler.SkipReason) != "" {
-		result.skip = skippedTrawler(trawler.Manifest, trawler.SkipReason)
-		return result
-	}
-	if trawler.Run == nil {
-		result.failure = operationFailure(
-			trawler.Manifest,
-			federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS,
-			"callback is nil",
-			federation.FailureCode_FAILURE_CODE_INTERNAL,
-		)
-		return result
-	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			result = statusRunResult{failure: panicFailure(
-				trawler.Manifest,
-				federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS,
-				recovered,
-			)}
+			result = statusRunResult{failure: panicFailure(trawler.Manifest, recovered)}
 		}
 	}()
 	statusResponse, failure := trawler.Run(ctx)
@@ -94,20 +65,11 @@ func runStatusTrawler(ctx context.Context, trawler StatusTrawler) (result status
 		return result
 	}
 	if ctx.Err() != nil {
-		result.failure = FailureForError(
-			trawler.Manifest,
-			federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS,
-			ctx.Err(),
-		)
+		result.failure = FailureForError(trawler.Manifest, ctx.Err())
 		return result
 	}
 	if statusResponse == nil || statusResponse.GetTrawlerArchiveStatus() == nil {
-		result.failure = operationFailure(
-			trawler.Manifest,
-			federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS,
-			"trawler returned no typed status",
-			federation.FailureCode_FAILURE_CODE_INTERNAL,
-		)
+		result.failure = operationFailure(trawler.Manifest, "trawler returned no typed status", federation.FailureCode_FAILURE_CODE_INTERNAL)
 		return result
 	}
 	result.statusResult = &federation.TrawlerStatusResult{

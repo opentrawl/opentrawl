@@ -141,11 +141,7 @@ func (output TrawlCommandOutput) WritePersonMatches(
 	} else if err := writeNextCommands(writer, nextCommandShowingMorePeople); err != nil {
 		return err
 	}
-	return output.WriteTrawlerOperationFailures(
-		operation.GetOperationFailures(),
-		operation.GetTrawlersSkippedFromOperation(),
-		false,
-	)
+	return output.WriteTrawlerOperationFailures(operation.GetOperationFailures(), false)
 }
 
 // writePossiblyMatchingPeople lists the people a failed name could mean.

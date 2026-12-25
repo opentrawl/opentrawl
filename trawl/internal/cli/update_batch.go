@@ -8,10 +8,11 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/opentrawl/opentrawl/trawl/internal/federation"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	cklog "github.com/opentrawl/opentrawl/trawlkit/log"
 	ckoutput "github.com/opentrawl/opentrawl/trawlkit/output"
-	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
+	federationcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 )
 
 const updateBatchLockName = "update.lock"
@@ -29,11 +30,11 @@ func (r *Runtime) runUpdateBatch(
 	allInstalledTrawlers []InstalledTrawler,
 	started func([]InstalledTrawler),
 	progress func(InstalledTrawler, updatePhase),
-) (*federation.FederatedTrawlerArchiveUpdateOperation, error) {
+) (*federationcontract.FederatedTrawlerArchiveUpdateOperation, error) {
 	if err := r.ctx.Err(); err != nil {
 		return nil, err
 	}
-	trawlers, err := trawlersForSharedOperation(trawlers, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE, false)
+	trawlers, err := trawlersForSharedOperation(trawlers, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE, false)
 	if err != nil {
 		return nil, err
 	}
@@ -49,10 +50,9 @@ func (r *Runtime) runUpdateBatch(
 
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
-	results := make([]*federation.TrawlerArchiveUpdateResult, len(trawlers))
-	failures := make([]*federation.TrawlerOperationFailure, len(trawlers))
-	skipped := make([]*federation.TrawlerSkippedFromOperation, len(trawlers))
-	peopleArchiveUpdateFailures := make([]*federation.PeopleArchiveUpdateFailureAfterTrawlerArchiveUpdate, len(trawlers))
+	results := make([]*federationcontract.TrawlerArchiveUpdateResult, len(trawlers))
+	failures := make([]*federationcontract.TrawlerOperationFailure, len(trawlers))
+	peopleArchiveUpdateFailures := make([]*federationcontract.PeopleArchiveUpdateFailureAfterTrawlerArchiveUpdate, len(trawlers))
 	var waitForTrawlers sync.WaitGroup
 	waitForTrawlers.Add(len(trawlers))
 	for index, trawler := range trawlers {
@@ -62,7 +62,7 @@ func (r *Runtime) runUpdateBatch(
 			if progress != nil {
 				progress(trawler, updatePhaseBuilding)
 			}
-			results[index], failures[index], skipped[index] = r.updateTrawler(ctx, trawler, trawlerArguments)
+			results[index], failures[index] = r.updateTrawler(ctx, trawler, trawlerArguments)
 		}()
 	}
 	waitForTrawlers.Wait()
@@ -82,23 +82,20 @@ func (r *Runtime) runUpdateBatch(
 				"trawler_people_update_failed",
 				trawlerField(trawler)+" error="+logQuote(cklog.InternalErrorLogMessage(err)),
 			)
-			peopleArchiveUpdateFailures[index] = &federation.PeopleArchiveUpdateFailureAfterTrawlerArchiveUpdate{
+			peopleArchiveUpdateFailures[index] = &federationcontract.PeopleArchiveUpdateFailureAfterTrawlerArchiveUpdate{
 				SuccessfullyUpdatedTrawler:            trawler.RegisteredTrawlerManifest.GetRegisteredTrawler(),
 				SuccessfullyUpdatedTrawlerDisplayName: trawlerHumanName(trawler),
 			}
 		}
 	}
 
-	operation := &federation.FederatedTrawlerArchiveUpdateOperation{}
+	operation := &federationcontract.FederatedTrawlerArchiveUpdateOperation{}
 	for index := range trawlers {
 		if results[index] != nil {
 			operation.TrawlerArchiveUpdateResults = append(operation.TrawlerArchiveUpdateResults, results[index])
 		}
 		if failures[index] != nil {
 			operation.OperationFailures = append(operation.OperationFailures, failures[index])
-		}
-		if skipped[index] != nil {
-			operation.TrawlersSkippedFromOperation = append(operation.TrawlersSkippedFromOperation, skipped[index])
 		}
 		if peopleArchiveUpdateFailures[index] != nil {
 			operation.PeopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate = append(
@@ -107,22 +104,8 @@ func (r *Runtime) runUpdateBatch(
 			)
 		}
 	}
-	operation.Outcome = federatedOperationOutcome(
-		len(operation.TrawlerArchiveUpdateResults),
-		len(operation.OperationFailures)+len(operation.PeopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate),
-		len(operation.TrawlersSkippedFromOperation),
-	)
+	operation.Outcome = federation.OutcomeForCounts(len(operation.TrawlerArchiveUpdateResults), len(operation.OperationFailures)+len(operation.PeopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate))
 	return operation, nil
-}
-
-func federatedOperationOutcome(successes, failures, skipped int) federation.OperationOutcome {
-	if successes > 0 && failures == 0 && skipped == 0 {
-		return federation.OperationOutcome_OPERATION_OUTCOME_COMPLETE
-	}
-	if successes > 0 || failures == 0 && skipped > 0 {
-		return federation.OperationOutcome_OPERATION_OUTCOME_PARTIAL
-	}
-	return federation.OperationOutcome_OPERATION_OUTCOME_FAILED
 }
 
 func canonicalUpdateTrawlers(trawlers []InstalledTrawler) []InstalledTrawler {

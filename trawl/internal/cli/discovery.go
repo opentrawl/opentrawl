@@ -22,7 +22,7 @@ func discoverInstalledTrawlers(ctx context.Context) []InstalledTrawler {
 	if serving, isAgentRequest := agentServingContextFrom(ctx); isAgentRequest {
 		return serving.agentSourceScope.installedTrawlersAllowed(serving.installedTrawlersDiscoveredAtServerStart)
 	}
-	return buildRegisteredTrawlerManifestSnapshotForContext(ctx, "", false).installedTrawlers
+	return buildRegisteredTrawlerManifestSnapshotForContext(ctx, "").installedTrawlers
 }
 
 func installedTrawlerIdentityText(trawler InstalledTrawler) string {

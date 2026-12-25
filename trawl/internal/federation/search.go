@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -17,12 +16,6 @@ import (
 type searchRunResult struct {
 	searchMatchesFromTrawler *federation.TrawlerSearchResult
 	failure                  *federation.TrawlerOperationFailure
-	skip                     *federation.TrawlerSkippedFromOperation
-}
-
-type mergedFederatedSearchMatch struct {
-	searchMatch  *federation.FederatedSearchMatch
-	trawlerIndex int
 }
 
 func Search(
@@ -32,14 +25,6 @@ func Search(
 	resultLimit uint32,
 ) *federation.FederatedTrawlerSearchOperation {
 	response := &federation.FederatedTrawlerSearchOperation{ResultLimit: resultLimit}
-	if resultLimit == 0 {
-		response.Outcome = federation.OperationOutcome_OPERATION_OUTCOME_FAILED
-		response.OperationFailures = append(response.OperationFailures, &federation.TrawlerOperationFailure{
-			FailureCode:    federation.FailureCode_FAILURE_CODE_INVALID_INPUT,
-			FailureMessage: "One non-zero global result limit is required.",
-		})
-		return response
-	}
 	query.Limit = int(resultLimit)
 	searchRunResults := make([]searchRunResult, len(trawlers))
 	var waitForTrawlers sync.WaitGroup
@@ -52,13 +37,9 @@ func Search(
 	}
 	waitForTrawlers.Wait()
 
-	mergedSearchMatches := make([]mergedFederatedSearchMatch, 0)
+	mergedSearchMatches := make([]*federation.FederatedSearchMatch, 0)
 	successfulTrawlerCount := 0
-	for trawlerIndex, searchRunResult := range searchRunResults {
-		if searchRunResult.skip != nil {
-			response.TrawlersSkippedFromOperation = append(response.TrawlersSkippedFromOperation, searchRunResult.skip)
-			continue
-		}
+	for _, searchRunResult := range searchRunResults {
 		if searchRunResult.failure != nil {
 			response.OperationFailures = append(response.OperationFailures, searchRunResult.failure)
 			continue
@@ -70,13 +51,7 @@ func Search(
 				uint64(len(trawlerSearchMatches.GetSearchMatchesFromTrawlerInDisplayOrder())) {
 			response.MoreSearchMatchesExist = true
 		}
-		searchMatchesFromTrawlerInDisplayOrder := trawlerSearchMatches.GetSearchMatchesFromTrawlerInDisplayOrder()
-		for _, searchMatch := range searchMatchesFromTrawlerInDisplayOrder {
-			mergedSearchMatches = append(mergedSearchMatches, mergedFederatedSearchMatch{
-				searchMatch:  searchMatch,
-				trawlerIndex: trawlerIndex,
-			})
-		}
+		mergedSearchMatches = append(mergedSearchMatches, trawlerSearchMatches.GetSearchMatchesFromTrawlerInDisplayOrder()...)
 		successfulTrawlerCount++
 	}
 	sortCrossTrawlerSearchMatchesByNewestAssociatedTime(mergedSearchMatches, time.Now())
@@ -84,38 +59,15 @@ func Search(
 		mergedSearchMatches = mergedSearchMatches[:int(resultLimit)]
 		response.MoreSearchMatchesExist = true
 	}
-	for _, mergedFederatedSearchMatch := range mergedSearchMatches {
-		response.SearchMatchesInDisplayOrder = append(response.SearchMatchesInDisplayOrder, mergedFederatedSearchMatch.searchMatch)
-	}
-	response.Outcome = aggregateOutcome(
-		successfulTrawlerCount,
-		len(response.OperationFailures),
-		len(response.TrawlersSkippedFromOperation),
-	)
+	response.SearchMatchesInDisplayOrder = mergedSearchMatches
+	response.Outcome = OutcomeForCounts(successfulTrawlerCount, len(response.OperationFailures))
 	return response
 }
 
 func runSearchTrawler(ctx context.Context, trawler SearchTrawler, query trawlkit.Query) (searchRun searchRunResult) {
-	if strings.TrimSpace(trawler.SkipReason) != "" {
-		searchRun.skip = skippedTrawler(trawler.Manifest, trawler.SkipReason)
-		return searchRun
-	}
-	if trawler.Run == nil {
-		searchRun.failure = operationFailure(
-			trawler.Manifest,
-			federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_SEARCH,
-			"callback is nil",
-			federation.FailureCode_FAILURE_CODE_INTERNAL,
-		)
-		return searchRun
-	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			searchRun = searchRunResult{failure: panicFailure(
-				trawler.Manifest,
-				federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_SEARCH,
-				recovered,
-			)}
+			searchRun = searchRunResult{failure: panicFailure(trawler.Manifest, recovered)}
 		}
 	}()
 	trawlerSearchResponse, localShortReferencesByCanonicalRecordReference, failure := trawler.Run(ctx, query)
@@ -135,11 +87,7 @@ func runSearchTrawler(ctx context.Context, trawler SearchTrawler, query trawlkit
 		localShortReferencesByCanonicalRecordReference,
 	)
 	if err != nil {
-		searchRun.failure = projectionFailure(
-			trawler.Manifest,
-			federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_SEARCH,
-			err,
-		)
+		searchRun.failure = operationFailure(trawler.Manifest, err.Error(), federation.FailureCode_FAILURE_CODE_INTERNAL)
 		return searchRun
 	}
 	if resolvedPersonFilter := query.PersonFilter.ResolvedPersonFilter(); resolvedPersonFilter != nil {
@@ -200,14 +148,12 @@ func convertTrawlerSearchResponseToFederationTrawlerSearchResult(
 }
 
 func sortCrossTrawlerSearchMatchesByNewestAssociatedTime(
-	searchMatches []mergedFederatedSearchMatch,
+	searchMatches []*federation.FederatedSearchMatch,
 	referenceTime time.Time,
 ) {
 	sort.SliceStable(searchMatches, func(leftIndex, rightIndex int) bool {
-		leftFederatedSearchMatch := searchMatches[leftIndex]
-		rightFederatedSearchMatch := searchMatches[rightIndex]
-		leftTime, leftHasAssociatedTime := searchResultAssociatedTimeForCrossTrawlerMerge(leftFederatedSearchMatch.searchMatch.GetSearchMatchPresentation())
-		rightTime, rightHasAssociatedTime := searchResultAssociatedTimeForCrossTrawlerMerge(rightFederatedSearchMatch.searchMatch.GetSearchMatchPresentation())
+		leftTime, leftHasAssociatedTime := searchResultAssociatedTimeForCrossTrawlerMerge(searchMatches[leftIndex].GetSearchMatchPresentation())
+		rightTime, rightHasAssociatedTime := searchResultAssociatedTimeForCrossTrawlerMerge(searchMatches[rightIndex].GetSearchMatchPresentation())
 		if leftHasAssociatedTime != rightHasAssociatedTime {
 			return leftHasAssociatedTime
 		}
@@ -221,9 +167,6 @@ func sortCrossTrawlerSearchMatchesByNewestAssociatedTime(
 				return leftTime.Before(rightTime)
 			}
 			return leftTime.After(rightTime)
-		}
-		if leftFederatedSearchMatch.trawlerIndex != rightFederatedSearchMatch.trawlerIndex {
-			return leftFederatedSearchMatch.trawlerIndex < rightFederatedSearchMatch.trawlerIndex
 		}
 		return false
 	})

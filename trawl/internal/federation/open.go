@@ -3,7 +3,6 @@ package federation
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/openrecord"
@@ -31,31 +30,22 @@ func Open(
 		return response
 	}
 	if trawlkit.LocalTrawlerShortReferenceText(localShortReference) == "" {
-		response.Failure = operationFailure(trawler.Manifest, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, "a local short reference is required", federation.FailureCode_FAILURE_CODE_INVALID_INPUT)
-	} else if strings.TrimSpace(trawler.SkipReason) != "" {
-		response.Failure = &federation.TrawlerOperationFailure{
-			FailedTrawler:                trawler.Manifest.GetRegisteredTrawler(),
-			RegisteredTrawlerDisplayName: trawlerDisplayName(trawler.Manifest),
-			FailureCode:                  federation.FailureCode_FAILURE_CODE_UNAVAILABLE,
-			FailureMessage:               trawler.SkipReason,
-		}
-	} else if trawler.Run == nil {
-		response.Failure = operationFailure(trawler.Manifest, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, "callback is nil", federation.FailureCode_FAILURE_CODE_INTERNAL)
+		response.Failure = operationFailure(trawler.Manifest, "a local short reference is required", federation.FailureCode_FAILURE_CODE_INVALID_INPUT)
 	} else if err := ctx.Err(); err != nil {
-		response.Failure = FailureForError(trawler.Manifest, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, err)
+		response.Failure = FailureForError(trawler.Manifest, err)
 	} else {
 		record, failure := runOpen(ctx, trawler, localShortReference, requestedRecordAnchor)
 		switch {
 		case failure != nil:
 			response.Failure = callbackFailure(ctx, trawler.Manifest, failure)
 		case ctx.Err() != nil:
-			response.Failure = FailureForError(trawler.Manifest, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, ctx.Err())
+			response.Failure = FailureForError(trawler.Manifest, ctx.Err())
 		case record == nil:
-			response.Failure = operationFailure(trawler.Manifest, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, "trawler returned no record", federation.FailureCode_FAILURE_CODE_INTERNAL)
+			response.Failure = operationFailure(trawler.Manifest, "trawler returned no record", federation.FailureCode_FAILURE_CODE_INTERNAL)
 		case openrecord.Validate(record) != nil:
-			response.Failure = operationFailure(trawler.Manifest, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, "record is invalid", federation.FailureCode_FAILURE_CODE_INTERNAL)
+			response.Failure = operationFailure(trawler.Manifest, "record is invalid", federation.FailureCode_FAILURE_CODE_INTERNAL)
 		case trawlkit.RegisteredTrawlerIdentityText(record.GetRecordTrawler()) != registeredTrawlerIdentityText(trawler.Manifest):
-			response.Failure = operationFailure(trawler.Manifest, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, "record trawler does not match selected trawler", federation.FailureCode_FAILURE_CODE_INTERNAL)
+			response.Failure = operationFailure(trawler.Manifest, "record trawler does not match selected trawler", federation.FailureCode_FAILURE_CODE_INTERNAL)
 		default:
 			response.Record = record
 			response.Outcome = federation.OperationOutcome_OPERATION_OUTCOME_COMPLETE
@@ -75,11 +65,7 @@ func runOpen(
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			record = nil
-			failure = panicFailure(
-				trawler.Manifest,
-				federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN,
-				recovered,
-			)
+			failure = panicFailure(trawler.Manifest, recovered)
 		}
 	}()
 	return trawler.Run(ctx, localShortReference, requestedRecordAnchor)

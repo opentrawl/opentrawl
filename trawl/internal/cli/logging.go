@@ -72,7 +72,7 @@ func (r *Runtime) logTrawlerDone(trawler InstalledTrawler, commandName string, s
 	}
 	if err != nil {
 		switch {
-		case isTimeoutError(err):
+		case errors.Is(err, context.DeadlineExceeded):
 			out = append(out, "outcome=timeout")
 		case errors.Is(err, context.Canceled):
 			out = append(out, "outcome=cancelled")
@@ -92,19 +92,6 @@ func (r *Runtime) verbosity() int {
 		return 0
 	}
 	return r.root.Verbose
-}
-
-type trawlerTimeoutError struct {
-	command string
-}
-
-func (e trawlerTimeoutError) Error() string {
-	return e.command + " timed out"
-}
-
-func isTimeoutError(err error) bool {
-	var timeout trawlerTimeoutError
-	return errors.As(err, &timeout)
 }
 
 func trawlerField(trawler InstalledTrawler) string {

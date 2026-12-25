@@ -122,6 +122,7 @@ func (c *Crawler) RegisteredTrawlerDeclaration() trawlkit.RegisteredTrawlerDecla
 			BundleIdentifier:        "com.apple.Photos",
 			ArtworkBundleIdentifier: "com.apple.Photos",
 		},
+		SourceFreshnessDependency: federation.SourceFreshnessDependency_SOURCE_FRESHNESS_DEPENDENCY_NONE,
 	}
 }
 

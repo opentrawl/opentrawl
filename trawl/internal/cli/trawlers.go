@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/calendar"
@@ -24,42 +23,21 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const allTrawlersEnvironmentKey = "OPENTRAWL_ALL_TRAWLERS"
-
-type trawlerRegistration struct {
-	factory func() trawlkit.Trawler
-	beta    bool
-	// Temporary fallback only for trawlers whose declarations have not yet moved
-	// branding and freshness metadata into RegisteredTrawlerDeclaration.
-	fallbackBranding                  *federation.TrawlerBranding
-	fallbackSourceFreshnessDependency federation.SourceFreshnessDependency
-}
-
-type registeredTrawlerManifestEntry struct {
-	trawler                                    trawlkit.Trawler
-	registeredTrawlerManifest                  *federation.RegisteredTrawlerManifest
-	registeredTrawlerManifestConstructionError error
-	registeredTrawlerIsEnabled                 bool
-	registeredTrawlerReleaseState              federation.RegisteredTrawlerReleaseState
-}
-
 type registeredTrawlerManifestSnapshot struct {
 	installedTrawlers                         []InstalledTrawler
 	registeredTrawlerCatalogEntries           []*federation.RegisteredTrawlerCatalogEntry
 	registeredTrawlerCatalogConstructionError error
 }
 
-// trawlerFactories is the single trawler registration and ordering authority.
-// Every human command and private app operation uses registeredTrawlers, so
-// beta visibility stays the same in help, operations, namespaces and AppWire.
-// The environment override enables local development beyond the beta set.
-var trawlerFactories = []trawlerRegistration{
-	{factory: func() trawlkit.Trawler { return imessage.New() }, beta: true},
-	{factory: func() trawlkit.Trawler { return contacts.New() }, beta: true},
-	{factory: func() trawlkit.Trawler { return mail.New() }, beta: true},
-	{factory: func() trawlkit.Trawler { return gmail.New() }, beta: true},
-	{factory: func() trawlkit.Trawler { return calendar.New() }, beta: true},
-	{factory: func() trawlkit.Trawler { return photos.New() }, beta: true, fallbackBranding: macAppBranding("photo.on.rectangle.angled", "#007AFF", "com.apple.Photos", "com.apple.mobileslideshow"), fallbackSourceFreshnessDependency: federation.SourceFreshnessDependency_SOURCE_FRESHNESS_DEPENDENCY_NONE},
+// trawlerFactories lists the trawlers that run inside trawl, in display order.
+// bundledMultiCallPlugins and installed plugins follow them.
+var trawlerFactories = []func() trawlkit.Trawler{
+	func() trawlkit.Trawler { return imessage.New() },
+	func() trawlkit.Trawler { return contacts.New() },
+	func() trawlkit.Trawler { return mail.New() },
+	func() trawlkit.Trawler { return gmail.New() },
+	func() trawlkit.Trawler { return calendar.New() },
+	func() trawlkit.Trawler { return photos.New() },
 }
 
 // bundledMultiCallPlugins lists first-party plugins compiled into the single
@@ -74,76 +52,37 @@ var bundledMultiCallPlugins = []pluginruntime.BundledMultiCallPluginRegistration
 	{PluginIdentifier: "whatsapp", Factory: func() trawlkit.Trawler { return whatsapp.New() }},
 }
 
-func macAppBranding(symbolName, accentColor, bundleIdentifier, artworkBundleIdentifier string) *federation.TrawlerBranding {
-	return &federation.TrawlerBranding{
-		SymbolName: symbolName, AccentColor: accentColor,
-		BundleIdentifier: bundleIdentifier, ArtworkBundleIdentifier: artworkBundleIdentifier,
-	}
+func buildRegisteredTrawlerManifestSnapshot() registeredTrawlerManifestSnapshot {
+	return buildRegisteredTrawlerManifestSnapshotForContext(context.Background(), "")
 }
 
-func buildRegisteredTrawlerManifestSnapshot(
-	includeDisabledTrawlersInRegisteredTrawlerCatalog bool,
-) registeredTrawlerManifestSnapshot {
-	return buildRegisteredTrawlerManifestSnapshotForContext(context.Background(), "", includeDisabledTrawlersInRegisteredTrawlerCatalog)
-}
-
-func buildRegisteredTrawlerManifestSnapshotForContext(
-	ctx context.Context,
-	stateRoot string,
-	includeDisabledTrawlersInRegisteredTrawlerCatalog bool,
-) registeredTrawlerManifestSnapshot {
+func buildRegisteredTrawlerManifestSnapshotForContext(ctx context.Context, stateRoot string) registeredTrawlerManifestSnapshot {
 	snapshot := registeredTrawlerManifestSnapshot{
 		installedTrawlers:               make([]InstalledTrawler, 0, len(trawlerFactories)),
 		registeredTrawlerCatalogEntries: make([]*federation.RegisteredTrawlerCatalogEntry, 0, len(trawlerFactories)),
 	}
-	allTrawlers := strings.TrimSpace(os.Getenv(allTrawlersEnvironmentKey)) == "1"
 	seenRegisteredTrawlerIdentities := make(map[string]struct{}, len(trawlerFactories))
-	for registrationIndex, registration := range trawlerFactories {
-		registeredTrawlerIsEnabled := registration.beta || allTrawlers
-		if !registeredTrawlerIsEnabled && !includeDisabledTrawlersInRegisteredTrawlerCatalog {
-			continue
-		}
-		registeredTrawlerManifestEntry := buildRegisteredTrawlerManifestEntry(registration)
-		registeredTrawlerManifestEntry.registeredTrawlerIsEnabled = registeredTrawlerIsEnabled
-		registeredTrawlerManifestEntry.registeredTrawlerReleaseState = federation.RegisteredTrawlerReleaseState_REGISTERED_TRAWLER_RELEASE_STATE_COMING_SOON
-		if registration.beta {
-			registeredTrawlerManifestEntry.registeredTrawlerReleaseState = federation.RegisteredTrawlerReleaseState_REGISTERED_TRAWLER_RELEASE_STATE_AVAILABLE
-		}
-		if registeredTrawlerManifestEntry.registeredTrawlerManifestConstructionError == nil {
-			registeredTrawlerIdentity := trawlkit.RegisteredTrawlerIdentityText(
-				registeredTrawlerManifestEntry.registeredTrawlerManifest.GetRegisteredTrawler(),
-			)
+	for factoryIndex, newTrawler := range trawlerFactories {
+		installedTrawler := installedTrawlerRunningInsideTrawl(newTrawler())
+		if installedTrawler.TrawlerDiscoveryError == nil {
+			registeredTrawlerIdentity := installedTrawlerIdentityText(installedTrawler)
 			if _, identityAlreadyRegistered := seenRegisteredTrawlerIdentities[registeredTrawlerIdentity]; identityAlreadyRegistered {
-				registeredTrawlerManifestEntry.registeredTrawlerManifestConstructionError = fmt.Errorf(
-					"duplicate manifest identity %q",
-					registeredTrawlerIdentity,
-				)
-			} else {
-				seenRegisteredTrawlerIdentities[registeredTrawlerIdentity] = struct{}{}
+				installedTrawler.TrawlerDiscoveryError = fmt.Errorf("duplicate manifest identity %q", registeredTrawlerIdentity)
 			}
+			seenRegisteredTrawlerIdentities[registeredTrawlerIdentity] = struct{}{}
 		}
-		if registeredTrawlerManifestEntry.registeredTrawlerIsEnabled {
-			snapshot.installedTrawlers = append(snapshot.installedTrawlers, InstalledTrawler{
-				RegisteredTrawlerManifest: registeredTrawlerManifestEntry.registeredTrawlerManifest,
-				TrawlerDiscoveryError:     registeredTrawlerManifestEntry.registeredTrawlerManifestConstructionError,
-				Trawler:                   registeredTrawlerManifestEntry.trawler,
-			})
-		}
-		if registeredTrawlerManifestEntry.registeredTrawlerManifestConstructionError != nil {
+		snapshot.installedTrawlers = append(snapshot.installedTrawlers, installedTrawler)
+		if installedTrawler.TrawlerDiscoveryError != nil {
 			if snapshot.registeredTrawlerCatalogConstructionError == nil {
 				snapshot.registeredTrawlerCatalogConstructionError = fmt.Errorf(
 					"registered trawler catalogue entry %d: %w",
-					registrationIndex,
-					registeredTrawlerManifestEntry.registeredTrawlerManifestConstructionError,
+					factoryIndex,
+					installedTrawler.TrawlerDiscoveryError,
 				)
 			}
 			continue
 		}
-		snapshot.registeredTrawlerCatalogEntries = append(snapshot.registeredTrawlerCatalogEntries, &federation.RegisteredTrawlerCatalogEntry{
-			RegisteredTrawlerManifest:     registeredTrawlerManifestEntry.registeredTrawlerManifest,
-			RegisteredTrawlerReleaseState: registeredTrawlerManifestEntry.registeredTrawlerReleaseState,
-			RegisteredTrawlerIsEnabled:    registeredTrawlerManifestEntry.registeredTrawlerIsEnabled,
-		})
+		snapshot.registeredTrawlerCatalogEntries = append(snapshot.registeredTrawlerCatalogEntries, availableTrawlerCatalogEntry(installedTrawler.RegisteredTrawlerManifest))
 	}
 	appendBundledMultiCallPluginsToSnapshot(stateRoot, seenRegisteredTrawlerIdentities, &snapshot)
 	appendDiscoveredExternalPluginsToSnapshot(ctx, stateRoot, seenRegisteredTrawlerIdentities, &snapshot)
@@ -209,28 +148,23 @@ func appendDiscoveredPluginsToSnapshot(
 		if discoveryErr != nil {
 			continue
 		}
-		snapshot.registeredTrawlerCatalogEntries = append(snapshot.registeredTrawlerCatalogEntries, &federation.RegisteredTrawlerCatalogEntry{
-			RegisteredTrawlerManifest:     manifest,
-			RegisteredTrawlerReleaseState: federation.RegisteredTrawlerReleaseState_REGISTERED_TRAWLER_RELEASE_STATE_AVAILABLE,
-			RegisteredTrawlerIsEnabled:    true,
-		})
+		snapshot.registeredTrawlerCatalogEntries = append(snapshot.registeredTrawlerCatalogEntries, availableTrawlerCatalogEntry(manifest))
 	}
 }
 
-func buildRegisteredTrawlerManifestEntry(registration trawlerRegistration) registeredTrawlerManifestEntry {
-	trawler := registration.factory()
-	manifest, err := trawlkit.Manifest(trawler)
-	if err == nil && manifest == nil {
-		err = errors.New("manifest is nil")
+// availableTrawlerCatalogEntry fills in the release state because a Mac app
+// that is already installed refuses an entry without one.
+func availableTrawlerCatalogEntry(manifest *federation.RegisteredTrawlerManifest) *federation.RegisteredTrawlerCatalogEntry {
+	return &federation.RegisteredTrawlerCatalogEntry{
+		RegisteredTrawlerManifest:     manifest,
+		RegisteredTrawlerReleaseState: federation.RegisteredTrawlerReleaseState_REGISTERED_TRAWLER_RELEASE_STATE_AVAILABLE,
+		RegisteredTrawlerIsEnabled:    true,
 	}
+}
+
+func installedTrawlerRunningInsideTrawl(trawler trawlkit.Trawler) InstalledTrawler {
+	manifest, err := trawlkit.Manifest(trawler)
 	if err == nil {
-		if manifest.GetTrawlerBranding() == nil && registration.fallbackBranding != nil {
-			manifest.TrawlerBranding = cloneTrawlerBranding(registration.fallbackBranding)
-		}
-		if manifest.GetSourceFreshnessDependency() == federation.SourceFreshnessDependency_SOURCE_FRESHNESS_DEPENDENCY_UNSPECIFIED &&
-			registration.fallbackSourceFreshnessDependency != federation.SourceFreshnessDependency_SOURCE_FRESHNESS_DEPENDENCY_UNSPECIFIED {
-			manifest.SourceFreshnessDependency = registration.fallbackSourceFreshnessDependency
-		}
 		registeredTrawlerIdentity := trawlkit.RegisteredTrawlerIdentityText(manifest.GetRegisteredTrawler())
 		if registeredTrawlerIdentity == "" {
 			err = errors.New("registered trawler identity is empty")
@@ -244,15 +178,11 @@ func buildRegisteredTrawlerManifestEntry(registration trawlerRegistration) regis
 			)
 		}
 	}
-	return registeredTrawlerManifestEntry{
-		trawler:                   trawler,
-		registeredTrawlerManifest: manifest,
-		registeredTrawlerManifestConstructionError: err,
-	}
+	return InstalledTrawler{RegisteredTrawlerManifest: manifest, TrawlerDiscoveryError: err, Trawler: trawler}
 }
 
 func registeredTrawlers() []trawlkit.Trawler {
-	snapshot := buildRegisteredTrawlerManifestSnapshot(false)
+	snapshot := buildRegisteredTrawlerManifestSnapshot()
 	trawlers := make([]trawlkit.Trawler, 0, len(snapshot.installedTrawlers))
 	for _, installedTrawler := range snapshot.installedTrawlers {
 		if installedTrawler.TrawlerDiscoveryError == nil {
@@ -301,13 +231,6 @@ func validHexColour(value string) bool {
 		}
 	}
 	return true
-}
-
-func cloneTrawlerBranding(branding *federation.TrawlerBranding) *federation.TrawlerBranding {
-	if branding == nil {
-		return nil
-	}
-	return proto.Clone(branding).(*federation.TrawlerBranding)
 }
 
 func ExecuteTrawlerWire(args []string) int {

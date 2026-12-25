@@ -15,17 +15,6 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit/unifiedindex"
 )
 
-type canonicalConsumerObserver interface {
-	observeStatus([]federation.StatusTrawler, *federationcontract.FederatedTrawlerStatusOperation)
-	observeSearch([]federation.SearchTrawler, trawlkit.Query, int, *federationcontract.FederatedTrawlerSearchOperation)
-	observeOpen(
-		[]federation.OpenTrawler,
-		*trawlkit.RegisteredTrawlerIdentity,
-		*trawlkit.LocalTrawlerShortReference,
-		*open.OpenResponse,
-	)
-}
-
 const (
 	processExitCodeForFailedCommandAlreadyShown = 1
 	processExitCodeForPartlyCompletedCommand    = 3
@@ -59,14 +48,10 @@ func userInputErrorFromFederatedTrawlerOperationFailures(
 }
 
 func (r *Runtime) canonicalStatus(trawlers []InstalledTrawler) *federationcontract.FederatedTrawlerStatusOperation {
-	adapters := r.federationStatusTrawlers(trawlers)
-	response := federation.Status(r.ctx, adapters)
+	response := federation.Status(r.ctx, r.federationStatusTrawlers(trawlers))
 	response.KeepSourceAppsRunningForAutomaticUpdates = r.keepSourceAppsRunningForAutomaticUpdates()
 	r.attachIndexedWeeklyHistoriesToStatus(r.ctx, response)
-	r.logFederationOutcomes(response.GetOperationFailures(), response.GetTrawlersSkippedFromOperation())
-	if r.canonicalObserver != nil {
-		r.canonicalObserver.observeStatus(adapters, response)
-	}
+	r.logTrawlerFailures(response.GetOperationFailures())
 	return response
 }
 
@@ -106,14 +91,6 @@ func (r *Runtime) attachIndexedWeeklyHistoriesToStatus(
 	}
 }
 
-func (r *Runtime) canonicalSearch(trawlers []federation.SearchTrawler, query trawlkit.Query, limit int) *federationcontract.FederatedTrawlerSearchOperation {
-	response := federation.Search(r.ctx, trawlers, query, uint32(limit))
-	if r.canonicalObserver != nil {
-		r.canonicalObserver.observeSearch(trawlers, query, limit, response)
-	}
-	return response
-}
-
 func (r *Runtime) canonicalOpen(
 	trawlers []federation.OpenTrawler,
 	selectedTrawler *trawlkit.RegisteredTrawlerIdentity,
@@ -123,18 +100,12 @@ func (r *Runtime) canonicalOpen(
 	response := federation.Open(r.ctx, trawlers, selectedTrawler, localShortReference, nil)
 	response.RequestedTrawlLink = requestedTrawlLink
 	r.logOpenFailure(response)
-	if r.canonicalObserver != nil {
-		r.canonicalObserver.observeOpen(trawlers, selectedTrawler, localShortReference, response)
-	}
 	return response
 }
 
-// logFederationOutcomes records why trawlers failed or did not run. The
-// output library tells the person; the log keeps the cause.
-func (r *Runtime) logFederationOutcomes(
-	failures []*federationcontract.TrawlerOperationFailure,
-	skips []*federationcontract.TrawlerSkippedFromOperation,
-) {
+// logTrawlerFailures records why trawlers failed. The output library tells the
+// person; the log keeps the cause.
+func (r *Runtime) logTrawlerFailures(failures []*federationcontract.TrawlerOperationFailure) {
 	for _, failure := range failures {
 		if failure == nil {
 			continue
@@ -145,28 +116,10 @@ func (r *Runtime) logFederationOutcomes(
 			"error="+logQuote(failure.GetFailureMessage()),
 		), " "))
 	}
-	for _, skip := range skips {
-		if skip == nil {
-			continue
-		}
-		r.logInfo("trawler_operation_skipped", strings.Join(nonEmpty(
-			"trawler="+logQuote(trawlkit.RegisteredTrawlerIdentityText(skip.GetSkippedTrawler())),
-			"reason="+logQuote(skip.GetSkipReason()),
-		), " "))
-	}
 }
 
 func (r *Runtime) logOpenFailure(response *open.OpenResponse) {
-	r.logFederationOutcomes([]*federationcontract.TrawlerOperationFailure{response.GetFailure()}, nil)
-}
-
-// reportFederationOutcomes logs trawler failures and shows them.
-func (r *Runtime) reportFederationOutcomes(
-	failures []*federationcontract.TrawlerOperationFailure,
-	skips []*federationcontract.TrawlerSkippedFromOperation,
-) error {
-	r.logFederationOutcomes(failures, skips)
-	return r.output.WriteTrawlerOperationFailures(failures, skips, false)
+	r.logTrawlerFailures([]*federationcontract.TrawlerOperationFailure{response.GetFailure()})
 }
 
 func searchPresentationsFromResponse(response *federationcontract.FederatedTrawlerSearchOperation) (mergedSearchResult, error) {
@@ -208,9 +161,6 @@ func applyExactResolvedPersonFiltersToSearchTrawlers(
 	searchTrawlersWithExactResolvedPersonFilters := append([]federation.SearchTrawler(nil), searchTrawlers...)
 	for searchTrawlerIndex := range searchTrawlersWithExactResolvedPersonFilters {
 		searchTrawler := &searchTrawlersWithExactResolvedPersonFilters[searchTrawlerIndex]
-		if searchTrawler.SkipReason != "" {
-			continue
-		}
 		personMatchFactsFromTrawler := personMatchFactsForTrawlerFromFacts(
 			resolvedPersonMatchFactsFromTrawlers,
 			trawlkit.RegisteredTrawlerIdentityText(searchTrawler.Manifest.GetRegisteredTrawler()),

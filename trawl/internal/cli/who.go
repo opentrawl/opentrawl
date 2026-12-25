@@ -57,7 +57,7 @@ func (c *WhoCmd) execute(r *Runtime) (whoCommandExecution, error) {
 	resolution.OperationFailures = append(resolution.OperationFailures,
 		r.readPersonMessageCountsFromTrawlers(installed, resolution.Candidates)...)
 	operation := federatedPersonMatchOperation(resolution, trawlerDisplayNamesByIdentity(installed))
-	r.logFederationOutcomes(operation.GetOperationFailures(), operation.GetTrawlersSkippedFromOperation())
+	r.logTrawlerFailures(operation.GetOperationFailures())
 	totalFound := len(operation.GetPersonMatchCandidates())
 	if totalFound > c.Limit {
 		operation.PersonMatchCandidates = operation.GetPersonMatchCandidates()[:c.Limit]
@@ -118,8 +118,7 @@ func (r *Runtime) readPersonMessageCountsFromTrawlers(
 				&person.ExactPersonMessageCountRequest{ExactPersonFilterIdentifiers: facts.GetExactPersonFilterIdentifiersObservedByTrawlerArchive()})
 			if err != nil {
 				failedTrawlerIdentities[trawlerIdentity] = true
-				failures = append(failures, federation.FailureForError(installedTrawler.RegisteredTrawlerManifest,
-					federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_WHO, err))
+				failures = append(failures, federation.FailureForError(installedTrawler.RegisteredTrawlerManifest, err))
 				continue
 			}
 			currentSourceCounts := make([]*person.PersonMessageCountFromTrawlerArchive, 0, len(candidate.PersonMessageCountsFromTrawlerArchives)+1)
@@ -196,7 +195,7 @@ func federatedPersonMatchOperation(
 	trawlerDisplayNames map[string]string,
 ) *federationcontract.FederatedTrawlerPersonMatchOperation {
 	return &federationcontract.FederatedTrawlerPersonMatchOperation{
-		Outcome:                         federatedOperationOutcome(len(resolution.TrawlersConsulted), len(resolution.OperationFailures), 0),
+		Outcome:                         federation.OutcomeForCounts(len(resolution.TrawlersConsulted), len(resolution.OperationFailures)),
 		PersonMatchCandidates:           federatedPersonMatchCandidates(resolution.Candidates, trawlerDisplayNames),
 		OperationFailures:               append([]*federationcontract.TrawlerOperationFailure(nil), resolution.OperationFailures...),
 		PersonQueryUsedToFindCandidates: resolution.Query,

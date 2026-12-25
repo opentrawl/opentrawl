@@ -76,11 +76,7 @@ func (output TrawlCommandOutput) WriteStatus(operation *federation.FederatedTraw
 			}
 		}
 	}
-	return output.WriteTrawlerOperationFailures(
-		operation.GetOperationFailures(),
-		operation.GetTrawlersSkippedFromOperation(),
-		true,
-	)
+	return output.WriteTrawlerOperationFailures(operation.GetOperationFailures(), true)
 }
 
 const (

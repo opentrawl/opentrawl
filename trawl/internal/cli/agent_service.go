@@ -24,7 +24,7 @@ type agentArchiveService struct {
 }
 
 func newAgentArchiveService(ctx context.Context, stateRoot string) *agentArchiveService {
-	snapshot := buildRegisteredTrawlerManifestSnapshotForContext(ctx, stateRoot, true)
+	snapshot := buildRegisteredTrawlerManifestSnapshotForContext(ctx, stateRoot)
 	dnsName, ipv4 := detectTailscaleIdentity(ctx)
 	return &agentArchiveService{
 		stateRoot: stateRoot,

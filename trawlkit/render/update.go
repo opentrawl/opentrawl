@@ -20,7 +20,6 @@ func (output TrawlCommandOutput) WriteArchiveUpdate(operation *federation.Federa
 		0,
 		len(operation.GetTrawlerArchiveUpdateResults())+
 			len(operation.GetOperationFailures())+
-			len(operation.GetTrawlersSkippedFromOperation())+
 			len(operation.GetPeopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate()),
 	)
 	for _, result := range operation.GetTrawlerArchiveUpdateResults() {
@@ -47,15 +46,6 @@ func (output TrawlCommandOutput) WriteArchiveUpdate(operation *federation.Federa
 			trawler: strings.TrimSpace(failure.GetRegisteredTrawlerDisplayName()),
 			status:  "failed",
 			changes: reason,
-		})
-	}
-	for _, skipped := range operation.GetTrawlersSkippedFromOperation() {
-		if skipped == nil {
-			continue
-		}
-		rows = append(rows, archiveUpdateHumanRow{
-			trawler: strings.TrimSpace(skipped.GetRegisteredTrawlerDisplayName()),
-			status:  "not supported",
 		})
 	}
 	for _, failure := range operation.GetPeopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate() {

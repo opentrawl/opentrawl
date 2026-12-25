@@ -82,11 +82,7 @@ func (output TrawlCommandOutput) WriteConversationList(
 			return err
 		}
 	}
-	return output.WriteTrawlerOperationFailures(
-		operation.GetOperationFailures(),
-		operation.GetTrawlersSkippedFromOperation(),
-		false,
-	)
+	return output.WriteTrawlerOperationFailures(operation.GetOperationFailures(), false)
 }
 
 func writeConversations(

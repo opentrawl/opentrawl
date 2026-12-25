@@ -93,9 +93,8 @@ func (c *PluginRemoveCmd) Run(r *Runtime) error {
 
 func reservedFirstPartyTrawlerIdentitySet() map[string]struct{} {
 	identities := make(map[string]struct{}, len(trawlerFactories)+len(bundledMultiCallPlugins))
-	for _, registration := range trawlerFactories {
-		trawler := registration.factory()
-		declaration := trawler.RegisteredTrawlerDeclaration()
+	for _, newTrawler := range trawlerFactories {
+		declaration := newTrawler().RegisteredTrawlerDeclaration()
 		if id := trawlkit.RegisteredTrawlerIdentityText(declaration.RegisteredTrawler); id != "" {
 			identities[id] = struct{}{}
 		}

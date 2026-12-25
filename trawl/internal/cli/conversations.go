@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"sort"
 	"strconv"
@@ -38,7 +37,7 @@ func (c *ConversationsCmd) runForTrawlers(
 		return err
 	}
 	operation := r.federatedTrawlerConversationListOperation(trawlers, query)
-	r.logFederationOutcomes(operation.GetOperationFailures(), operation.GetTrawlersSkippedFromOperation())
+	r.logTrawlerFailures(operation.GetOperationFailures())
 	if err := r.output.WriteConversationList(
 		operation,
 		[]render.NextCommand{render.NextCommandShowingMoreRows(
@@ -174,11 +173,7 @@ func (r *Runtime) federatedTrawlerConversationListOperation(
 		}
 		for conversationRecordIndex, conversationRecord := range response.GetConversationRecordsNewestFirst() {
 			if conversationRecord == nil {
-				operation.OperationFailures = append(operation.OperationFailures, federation.FailureForError(
-					trawler.RegisteredTrawlerManifest,
-					federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_CONVERSATIONS,
-					fmt.Errorf("conversation record %d is missing", conversationRecordIndex),
-				))
+				operation.OperationFailures = append(operation.OperationFailures, federation.FailureForError(trawler.RegisteredTrawlerManifest, fmt.Errorf("conversation record %d is missing", conversationRecordIndex)))
 				continue
 			}
 			localShortReference := trawlkit.LocalTrawlerShortReferenceForCanonicalArchiveRecordReference(
@@ -190,11 +185,7 @@ func (r *Runtime) federatedTrawlerConversationListOperation(
 				LocalShortReference: localShortReference,
 			})
 			if err != nil {
-				operation.OperationFailures = append(operation.OperationFailures, federation.FailureForError(
-					trawler.RegisteredTrawlerManifest,
-					federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_CONVERSATIONS,
-					err,
-				))
+				operation.OperationFailures = append(operation.OperationFailures, federation.FailureForError(trawler.RegisteredTrawlerManifest, err))
 				continue
 			}
 			operation.ConversationRecordsNewestFirst = append(operation.ConversationRecordsNewestFirst, &federationcontract.FederatedConversationRecord{
@@ -221,11 +212,7 @@ func (r *Runtime) federatedTrawlerConversationListOperation(
 	if len(trawlers) == 0 {
 		operation.Outcome = federationcontract.OperationOutcome_OPERATION_OUTCOME_COMPLETE
 	} else {
-		operation.Outcome = federatedOperationOutcome(
-			len(operation.TrawlerConversationListResults),
-			len(operation.OperationFailures),
-			len(operation.TrawlersSkippedFromOperation),
-		)
+		operation.Outcome = federation.OutcomeForCounts(len(operation.TrawlerConversationListResults), len(operation.OperationFailures))
 	}
 	return operation
 }
@@ -237,18 +224,9 @@ func (r *Runtime) listTrawlerConversations(
 	started := r.logTrawlerStart(trawler, "conversations")
 	response, localShortReferencesByCanonicalConversationRecordReference, err :=
 		r.trawlerExecutor().Conversations(r.ctx, trawler.Trawler, query)
-	err = trawlerExecutionError("conversations", err)
 	if err != nil {
 		r.logTrawlerDone(trawler, "conversations", started, err)
-		failureError := err
-		if isTimeoutError(err) {
-			failureError = context.DeadlineExceeded
-		}
-		return nil, nil, federation.FailureForError(
-			trawler.RegisteredTrawlerManifest,
-			federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_CONVERSATIONS,
-			failureError,
-		)
+		return nil, nil, federation.FailureForError(trawler.RegisteredTrawlerManifest, err)
 	}
 	r.logTrawlerDone(trawler, "conversations", started, nil, "conversations="+fmt.Sprint(len(response.GetConversationRecordsNewestFirst())))
 	return &federationcontract.TrawlerConversationListResult{

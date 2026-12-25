@@ -22,7 +22,6 @@ func (r *Runtime) reconcileTrawlerPeopleContext(ctx context.Context, trawler Ins
 		return fmt.Errorf("contacts cannot update the People archive")
 	}
 	snapshot, err := r.trawlerExecutor().PeopleSnapshot(ctx, trawler.Trawler)
-	err = trawlerExecutionError("people", err)
 	if err != nil {
 		return fmt.Errorf("read %s people: %w", trawlerHumanName(trawler), err)
 	}
