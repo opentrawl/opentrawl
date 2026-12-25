@@ -147,6 +147,9 @@ func addTrawlerSpecificDetailCanonicalRecordReferences(
 		}
 	}
 	addDeclarativeNextCommandCanonicalRecordReferences(detail.GetNextCommandsInDisplayOrder(), add)
+	for _, relatedRecord := range detail.GetRelatedRecordsInDisplayOrder() {
+		addTrawlerSpecificDetailCanonicalRecordReferences(relatedRecord, add)
+	}
 }
 
 func addDeclarativeNextCommandCanonicalRecordReferences(

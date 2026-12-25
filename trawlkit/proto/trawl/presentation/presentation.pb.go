@@ -893,8 +893,11 @@ type TrawlerSpecificCommandDetailPresentation struct {
 	DetailSubtitle             string                                          `protobuf:"bytes,7,opt,name=detail_subtitle,json=detailSubtitle,proto3" json:"detail_subtitle,omitempty"`
 	DetailFooterText           string                                          `protobuf:"bytes,8,opt,name=detail_footer_text,json=detailFooterText,proto3" json:"detail_footer_text,omitempty"`
 	NextCommandsInDisplayOrder []*DeclarativeTrawlCommand                      `protobuf:"bytes,9,rep,name=next_commands_in_display_order,json=nextCommandsInDisplayOrder,proto3" json:"next_commands_in_display_order,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// Records shown whole below this one, such as the archived replies to a post.
+	RelatedRecordsHeading        string                                      `protobuf:"bytes,10,opt,name=related_records_heading,json=relatedRecordsHeading,proto3" json:"related_records_heading,omitempty"`
+	RelatedRecordsInDisplayOrder []*TrawlerSpecificCommandDetailPresentation `protobuf:"bytes,11,rep,name=related_records_in_display_order,json=relatedRecordsInDisplayOrder,proto3" json:"related_records_in_display_order,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *TrawlerSpecificCommandDetailPresentation) Reset() {
@@ -1001,6 +1004,20 @@ func (x *TrawlerSpecificCommandDetailPresentation) GetNextCommandsInDisplayOrder
 	return nil
 }
 
+func (x *TrawlerSpecificCommandDetailPresentation) GetRelatedRecordsHeading() string {
+	if x != nil {
+		return x.RelatedRecordsHeading
+	}
+	return ""
+}
+
+func (x *TrawlerSpecificCommandDetailPresentation) GetRelatedRecordsInDisplayOrder() []*TrawlerSpecificCommandDetailPresentation {
+	if x != nil {
+		return x.RelatedRecordsInDisplayOrder
+	}
+	return nil
+}
+
 type isTrawlerSpecificCommandDetailPresentation_Body interface {
 	isTrawlerSpecificCommandDetailPresentation_Body()
 }
@@ -1077,7 +1094,7 @@ const file_trawl_presentation_presentation_proto_rawDesc = "" +
 	"\x12field_display_name\x18\x01 \x01(\tR\x10fieldDisplayName\x12\\\n" +
 	"\vfield_value\x18\x02 \x01(\v2;.trawl.presentation.TrawlerSpecificCommandPresentationValueR\n" +
 	"fieldValue\x12I\n" +
-	"\ffield_anchor\x18\x03 \x01(\v2&.trawl.identity.RecordAnchorIdentifierR\vfieldAnchor\"\xb5\x05\n" +
+	"\ffield_anchor\x18\x03 \x01(\v2&.trawl.identity.RecordAnchorIdentifierR\vfieldAnchor\"\xf4\x06\n" +
 	"(TrawlerSpecificCommandDetailPresentation\x12.\n" +
 	"\x13detail_display_name\x18\x01 \x01(\tR\x11detailDisplayName\x12c\n" +
 	"\x1adetail_display_name_anchor\x18\x02 \x01(\v2&.trawl.identity.RecordAnchorIdentifierR\x17detailDisplayNameAnchor\x12x\n" +
@@ -1088,7 +1105,10 @@ const file_trawl_presentation_presentation_proto_rawDesc = "" +
 	"bodyAnchor\x12'\n" +
 	"\x0fdetail_subtitle\x18\a \x01(\tR\x0edetailSubtitle\x12,\n" +
 	"\x12detail_footer_text\x18\b \x01(\tR\x10detailFooterText\x12o\n" +
-	"\x1enext_commands_in_display_order\x18\t \x03(\v2+.trawl.presentation.DeclarativeTrawlCommandR\x1anextCommandsInDisplayOrderB\x06\n" +
+	"\x1enext_commands_in_display_order\x18\t \x03(\v2+.trawl.presentation.DeclarativeTrawlCommandR\x1anextCommandsInDisplayOrder\x126\n" +
+	"\x17related_records_heading\x18\n" +
+	" \x01(\tR\x15relatedRecordsHeading\x12\x84\x01\n" +
+	" related_records_in_display_order\x18\v \x03(\v2<.trawl.presentation.TrawlerSpecificCommandDetailPresentationR\x1crelatedRecordsInDisplayOrderB\x06\n" +
 	"\x04body*\xbc\x01\n" +
 	"\x1eMonetaryAmountDisplaySignStyle\x122\n" +
 	".MONETARY_AMOUNT_DISPLAY_SIGN_STYLE_UNSPECIFIED\x10\x00\x12.\n" +
@@ -1146,11 +1166,12 @@ var file_trawl_presentation_presentation_proto_depIdxs = []int32{
 	10, // 16: trawl.presentation.TrawlerSpecificCommandDetailPresentation.fields_in_display_order:type_name -> trawl.presentation.TrawlerSpecificCommandDetailPresentationField
 	14, // 17: trawl.presentation.TrawlerSpecificCommandDetailPresentation.body_anchor:type_name -> trawl.identity.RecordAnchorIdentifier
 	5,  // 18: trawl.presentation.TrawlerSpecificCommandDetailPresentation.next_commands_in_display_order:type_name -> trawl.presentation.DeclarativeTrawlCommand
-	19, // [19:19] is the sub-list for method output_type
-	19, // [19:19] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	11, // 19: trawl.presentation.TrawlerSpecificCommandDetailPresentation.related_records_in_display_order:type_name -> trawl.presentation.TrawlerSpecificCommandDetailPresentation
+	20, // [20:20] is the sub-list for method output_type
+	20, // [20:20] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_trawl_presentation_presentation_proto_init() }

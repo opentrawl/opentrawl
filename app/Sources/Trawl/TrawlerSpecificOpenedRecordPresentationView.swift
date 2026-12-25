@@ -57,6 +57,20 @@ struct TrawlerSpecificOpenedRecordPresentationView: View {
               .foregroundStyle(.secondary)
               .textSelection(.enabled)
           }
+          if let heading = openedRecord.detailPresentation.relatedRecordsHeading {
+            Text(heading)
+              .foregroundStyle(.secondary)
+          }
+          ForEach(
+            Array(openedRecord.detailPresentation.relatedRecordsInDisplayOrder.enumerated()),
+            id: \.offset
+          ) { _, relatedRecord in
+            RelatedRecordView(
+              relatedRecord: relatedRecord,
+              onOpenLink: onOpenLink.map { openLink in
+                { link in openLink(link, defaultLinkAnchor) }
+              })
+          }
         }
         .padding(18)
         .frame(maxWidth: TrawlDesign.recordReadingWidth, alignment: .leading)
@@ -83,6 +97,27 @@ struct TrawlerSpecificOpenedRecordPresentationView: View {
       return false
     }
     return true
+  }
+}
+
+private struct RelatedRecordView: View {
+  let relatedRecord: TrawlerSpecificCommandDetailPresentation
+  let onOpenLink: ((GloballyRoutableTrawlLink) -> Void)?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(relatedRecord.detailDisplayName)
+        .fontWeight(.semibold)
+        .textSelection(.enabled)
+      RecordDetailsGrid {
+        ForEach(Array(relatedRecord.fieldsInDisplayOrder.enumerated()), id: \.offset) { _, field in
+          TrawlerSpecificOpenedRecordPresentationFieldView(field: field, onOpenLink: onOpenLink)
+        }
+      }
+      if let body = relatedRecord.body {
+        TrawlerSpecificOpenedRecordPresentationBodyView(detailBody: body)
+      }
+    }
   }
 }
 

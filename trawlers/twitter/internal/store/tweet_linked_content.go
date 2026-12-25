@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 )
 
 // LinkedTweet is a post another post quotes or answers, or an answer to it.
 type LinkedTweet struct {
 	ID           string
+	CreatedAt    time.Time
 	AuthorID     string
 	AuthorHandle string
 	AuthorName   string
@@ -21,6 +23,7 @@ type LinkedTweet struct {
 func linkedArchivedTweet(tweet Tweet) LinkedTweet {
 	return LinkedTweet{
 		ID:                    tweet.ID,
+		CreatedAt:             tweet.CreatedAt,
 		AuthorID:              tweet.AuthorID,
 		AuthorHandle:          tweet.AuthorHandle,
 		AuthorName:            tweet.AuthorName,

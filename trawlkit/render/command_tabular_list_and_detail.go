@@ -250,12 +250,32 @@ func writeTrawlerSpecificCommandDetailPresentation(
 	if globallyRoutableTrawlLink != "" && !openedRecordIsShownByThisDetail {
 		nextCommands = append(nextCommands, nextCommandWithLabel(nextCommandLabelOpenRecord, "open", globallyRoutableTrawlLink))
 	}
-	return writeCard(writer, card{
-		title:        strings.TrimSpace(detailPresentation.GetDetailDisplayName()),
-		subtitle:     strings.TrimSpace(detailPresentation.GetDetailSubtitle()),
-		fields:       fields,
-		body:         body,
-		footer:       strings.TrimSpace(detailPresentation.GetDetailFooterText()),
-		nextCommands: nextCommands,
-	})
+	if err := writeCard(writer, card{
+		title:    strings.TrimSpace(detailPresentation.GetDetailDisplayName()),
+		subtitle: strings.TrimSpace(detailPresentation.GetDetailSubtitle()),
+		fields:   fields,
+		body:     body,
+		footer:   strings.TrimSpace(detailPresentation.GetDetailFooterText()),
+	}); err != nil {
+		return err
+	}
+	if heading := strings.TrimSpace(detailPresentation.GetRelatedRecordsHeading()); heading != "" {
+		if err := writeLines(writer, append([]string{""}, Wrap(heading, OutputWidth(writer))...)); err != nil {
+			return err
+		}
+	}
+	for _, relatedRecord := range detailPresentation.GetRelatedRecordsInDisplayOrder() {
+		if err := writeLine(writer, ""); err != nil {
+			return err
+		}
+		if err := writeTrawlerSpecificCommandDetailPresentation(
+			writer,
+			relatedRecord,
+			globallyRoutableTrawlLinksByCanonicalRecordReference,
+			true,
+		); err != nil {
+			return err
+		}
+	}
+	return writeNextCommands(writer, nextCommands)
 }
