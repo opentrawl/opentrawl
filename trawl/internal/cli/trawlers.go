@@ -84,17 +84,16 @@ func buildRegisteredTrawlerManifestSnapshotForContext(ctx context.Context, state
 		}
 		snapshot.registeredTrawlerCatalogEntries = append(snapshot.registeredTrawlerCatalogEntries, availableTrawlerCatalogEntry(installedTrawler.RegisteredTrawlerManifest))
 	}
-	appendBundledMultiCallPluginsToSnapshot(stateRoot, seenRegisteredTrawlerIdentities, &snapshot)
+	appendBundledMultiCallPluginsToSnapshot(seenRegisteredTrawlerIdentities, &snapshot)
 	appendDiscoveredExternalPluginsToSnapshot(ctx, stateRoot, seenRegisteredTrawlerIdentities, &snapshot)
 	return snapshot
 }
 
 func appendBundledMultiCallPluginsToSnapshot(
-	stateRoot string,
 	seenIdentities map[string]struct{},
 	snapshot *registeredTrawlerManifestSnapshot,
 ) {
-	bundled := pluginruntime.LoadBundledMultiCallPlugins(stateRoot, bundledMultiCallPlugins, false)
+	bundled := pluginruntime.LoadBundledMultiCallPlugins(bundledMultiCallPlugins)
 	for _, plugin := range bundled {
 		if id := strings.TrimSpace(plugin.PluginIdentifier); id != "" {
 			seenIdentities[id] = struct{}{}

@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlkit"
@@ -20,11 +19,9 @@ import (
 )
 
 const (
-	pluginDirsEnvironmentVariable = "OPENTRAWL_PLUGIN_DIRS"
-	pluginExecutablePrefix        = "trawl-"
-	stagedPluginBinaryFilename    = "staged.bin"
-	pluginTrustRecordFilename     = "trust.pb"
-	pluginManifestCacheDirectory  = ".manifest-cache"
+	stagedPluginBinaryFilename   = "staged.bin"
+	pluginTrustRecordFilename    = "trust.pb"
+	pluginManifestCacheDirectory = ".manifest-cache"
 )
 
 // PluginDiscoveryOrigin identifies how a sandboxed plugin was loaded and which
@@ -40,9 +37,6 @@ const (
 	// compiled into the host trawl binary and executed inside Seatbelt via
 	// HiddenBundledPluginWorkerSubcommand.
 	PluginDiscoveryOriginBundledMultiCall
-	// PluginDiscoveryOriginEnvironmentDirectory represents a standalone external
-	// plugin discovered via the OPENTRAWL_PLUGIN_DIRS environment variable.
-	PluginDiscoveryOriginEnvironmentDirectory
 )
 
 // Label returns the short human-readable origin label shown by `trawl plugin list`.
@@ -50,8 +44,6 @@ func (origin PluginDiscoveryOrigin) Label() string {
 	switch origin {
 	case PluginDiscoveryOriginBundledMultiCall:
 		return "bundled"
-	case PluginDiscoveryOriginEnvironmentDirectory:
-		return "external"
 	default:
 		return "staged"
 	}
@@ -61,8 +53,7 @@ func (origin PluginDiscoveryOrigin) Label() string {
 // declared by the plugin manifest without requiring a separate staged trust.pb
 // approval record.
 func (origin PluginDiscoveryOrigin) TrustsDeclaredCapabilities() bool {
-	return origin == PluginDiscoveryOriginBundledMultiCall ||
-		origin == PluginDiscoveryOriginEnvironmentDirectory
+	return origin == PluginDiscoveryOriginBundledMultiCall
 }
 
 // BundledMultiCallPluginRegistration registers one first-party plugin compiled
@@ -92,47 +83,22 @@ type DiscoveredExternalPlugin struct {
 // trawl binary. Each plugin still runs out-of-process inside the exact same
 // Seatbelt sandbox, capability policy, Keychain secret broker, and loopback
 // HTTP allowlist proxy as standalone external plugins.
-func LoadBundledMultiCallPlugins(
-	stateRoot string,
-	registrations []BundledMultiCallPluginRegistration,
-	computeExecutableSHA256 bool,
-) []DiscoveredExternalPlugin {
-	if len(registrations) == 0 {
-		return nil
-	}
-	resolvedStateRoot, err := trawlkit.ResolveStateRoot(stateRoot)
-	if err != nil {
-		resolvedStateRoot = ""
-	}
+func LoadBundledMultiCallPlugins(registrations []BundledMultiCallPluginRegistration) []DiscoveredExternalPlugin {
 	exePath, exeErr := os.Executable()
 	canonicalExePath := ""
 	if exeErr == nil {
 		canonicalExePath = canonicalizeExecutablePath(exePath)
 	}
-	executableSHA256 := ""
-	if computeExecutableSHA256 && canonicalExePath != "" {
-		if digestHex, hashErr := computeFileSHA256Hex(canonicalExePath); hashErr == nil {
-			executableSHA256 = digestHex
-		}
-	}
 
 	discovered := make([]DiscoveredExternalPlugin, 0, len(registrations))
 	for _, registration := range registrations {
-		discovered = append(discovered, loadBundledMultiCallPlugin(
-			resolvedStateRoot,
-			canonicalExePath,
-			executableSHA256,
-			exeErr,
-			registration,
-		))
+		discovered = append(discovered, loadBundledMultiCallPlugin(canonicalExePath, exeErr, registration))
 	}
 	return discovered
 }
 
 func loadBundledMultiCallPlugin(
-	resolvedStateRoot string,
 	canonicalExePath string,
-	executableSHA256 string,
 	exeErr error,
 	registration BundledMultiCallPluginRegistration,
 ) DiscoveredExternalPlugin {
@@ -148,7 +114,6 @@ func loadBundledMultiCallPlugin(
 		return DiscoveredExternalPlugin{
 			PluginIdentifier: expectedID,
 			ExecutablePath:   canonicalExePath,
-			ExecutableSHA256: executableSHA256,
 			DiscoveryOrigin:  PluginDiscoveryOriginBundledMultiCall,
 			DiscoveryError:   fmt.Errorf("bundled plugin %q factory is nil", expectedID),
 		}
@@ -158,7 +123,6 @@ func loadBundledMultiCallPlugin(
 		return DiscoveredExternalPlugin{
 			PluginIdentifier: expectedID,
 			ExecutablePath:   canonicalExePath,
-			ExecutableSHA256: executableSHA256,
 			DiscoveryOrigin:  PluginDiscoveryOriginBundledMultiCall,
 			DiscoveryError:   err,
 		}
@@ -168,7 +132,6 @@ func loadBundledMultiCallPlugin(
 		return DiscoveredExternalPlugin{
 			PluginIdentifier: pluginID,
 			ExecutablePath:   canonicalExePath,
-			ExecutableSHA256: executableSHA256,
 			DiscoveryOrigin:  PluginDiscoveryOriginBundledMultiCall,
 			Manifest:         manifestResp,
 			DiscoveryError:   fmt.Errorf("invalid bundled plugin identity: %w", err),
@@ -178,39 +141,32 @@ func loadBundledMultiCallPlugin(
 		return DiscoveredExternalPlugin{
 			PluginIdentifier: pluginID,
 			ExecutablePath:   canonicalExePath,
-			ExecutableSHA256: executableSHA256,
 			DiscoveryOrigin:  PluginDiscoveryOriginBundledMultiCall,
 			Manifest:         manifestResp,
 			DiscoveryError:   fmt.Errorf("bundled plugin registration %q does not match manifest identity %q", expectedID, pluginID),
 		}
 	}
-	trustRecord := loadOptionalPluginTrustRecord(resolvedStateRoot, pluginID)
 	workerArgs := []string{trawlkit.HiddenBundledPluginWorkerSubcommand, pluginID}
 	adapter := NewExternalPluginTrawler(ExternalPluginTrawlerConfig{
 		PluginIdentifier: pluginID,
 		ExecutablePath:   canonicalExePath,
 		ExecutableArgs:   workerArgs,
-		ExecutableSHA256: executableSHA256,
 		DiscoveryOrigin:  PluginDiscoveryOriginBundledMultiCall,
 		Manifest:         manifestResp,
-		TrustRecord:      trustRecord,
 	})
 	return DiscoveredExternalPlugin{
 		PluginIdentifier: pluginID,
 		ExecutablePath:   canonicalExePath,
 		ExecutableArgs:   workerArgs,
-		ExecutableSHA256: executableSHA256,
 		DiscoveryOrigin:  PluginDiscoveryOriginBundledMultiCall,
 		Manifest:         manifestResp,
-		TrustRecord:      trustRecord,
 		Trawler:          adapter,
 	}
 }
 
-// DiscoverExternalPlugins locates standalone external plugin executables from
-// OPENTRAWL_PLUGIN_DIRS and user-installed staged plugins under stateRoot,
-// probes and caches manifests under a zero-privilege Seatbelt sandbox, and
-// rejects identifiers that collide with reservedBuiltInIDs.
+// DiscoverExternalPlugins loads the plugins that `trawl plugin install` staged
+// under stateRoot, probes and caches manifests under a zero-privilege Seatbelt
+// sandbox, and rejects identifiers that collide with reservedBuiltInIDs.
 func DiscoverExternalPlugins(
 	ctx context.Context,
 	stateRoot string,
@@ -226,15 +182,11 @@ func DiscoverExternalPlugins(
 		return nil
 	}
 
-	seenPluginIDs := make(map[string]struct{}, len(candidates))
 	discovered := make([]DiscoveredExternalPlugin, 0, len(candidates))
 	for _, candidate := range candidates {
-		entry := loadExternalPluginCandidate(ctx, resolvedStateRoot, candidate, reservedBuiltInIDs, seenPluginIDs)
+		entry := loadExternalPluginCandidate(ctx, resolvedStateRoot, candidate, reservedBuiltInIDs)
 		if entry == nil {
 			continue
-		}
-		if entry.PluginIdentifier != "" {
-			seenPluginIDs[entry.PluginIdentifier] = struct{}{}
 		}
 		discovered = append(discovered, *entry)
 	}
@@ -244,106 +196,32 @@ func DiscoverExternalPlugins(
 type externalPluginCandidate struct {
 	expectedPluginID string
 	executablePath   string
-	discoveryOrigin  PluginDiscoveryOrigin
 	trustRecordPath  string
 }
 
 func collectExternalPluginCandidates(stateRoot string) []externalPluginCandidate {
-	var candidates []externalPluginCandidate
-	seenExecPaths := make(map[string]struct{})
-	addCandidate := func(candidate externalPluginCandidate) {
-		canonicalPath := canonicalizeExecutablePath(candidate.executablePath)
-		if canonicalPath == "" {
-			return
-		}
-		if _, dup := seenExecPaths[canonicalPath]; dup {
-			return
-		}
-		seenExecPaths[canonicalPath] = struct{}{}
-		candidate.executablePath = canonicalPath
-		candidates = append(candidates, candidate)
-	}
-
-	for _, dir := range environmentPluginSearchDirectories() {
-		for _, execPath := range scanExternalPluginDirectory(dir) {
-			addCandidate(externalPluginCandidate{
-				executablePath:  execPath,
-				discoveryOrigin: PluginDiscoveryOriginEnvironmentDirectory,
-			})
-		}
-	}
-
 	pluginsDir := filepath.Join(stateRoot, "plugins")
 	entries, err := os.ReadDir(pluginsDir)
-	if err == nil {
-		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-		for _, entry := range entries {
-			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-				continue
-			}
-			pluginID := entry.Name()
-			stagedPath := filepath.Join(pluginsDir, pluginID, stagedPluginBinaryFilename)
-			if !isExecutableRegularFile(stagedPath) {
-				continue
-			}
-			addCandidate(externalPluginCandidate{
-				expectedPluginID: pluginID,
-				executablePath:   stagedPath,
-				discoveryOrigin:  PluginDiscoveryOriginStagedExternal,
-				trustRecordPath:  filepath.Join(pluginsDir, pluginID, pluginTrustRecordFilename),
-			})
-		}
-	}
-	return candidates
-}
-
-func environmentPluginSearchDirectories() []string {
-	envDirs := strings.TrimSpace(os.Getenv(pluginDirsEnvironmentVariable))
-	if envDirs == "" {
-		return nil
-	}
-	var dirs []string
-	seen := make(map[string]struct{})
-	for _, raw := range filepath.SplitList(envDirs) {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			continue
-		}
-		abs, err := filepath.Abs(trimmed)
-		if err != nil {
-			continue
-		}
-		if _, dup := seen[abs]; dup {
-			continue
-		}
-		seen[abs] = struct{}{}
-		dirs = append(dirs, abs)
-	}
-	return dirs
-}
-
-func scanExternalPluginDirectory(dir string) []string {
-	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
-	var paths []string
+	var candidates []externalPluginCandidate
 	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, pluginExecutablePrefix) || strings.HasSuffix(name, ".dSYM") {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		// Never treat internal helper binaries or test runners as trawler plugins.
-		if name == "trawl-clib" || name == "trawl-embed" || strings.HasSuffix(name, ".test") {
+		pluginDir := filepath.Join(pluginsDir, entry.Name())
+		stagedPath := filepath.Join(pluginDir, stagedPluginBinaryFilename)
+		if !isExecutableRegularFile(stagedPath) {
 			continue
 		}
-		fullPath := filepath.Join(dir, name)
-		if isExecutableRegularFile(fullPath) {
-			paths = append(paths, fullPath)
-		}
+		candidates = append(candidates, externalPluginCandidate{
+			expectedPluginID: entry.Name(),
+			executablePath:   canonicalizeExecutablePath(stagedPath),
+			trustRecordPath:  filepath.Join(pluginDir, pluginTrustRecordFilename),
+		})
 	}
-	sort.Strings(paths)
-	return paths
+	return candidates
 }
 
 func isExecutableRegularFile(path string) bool {
@@ -370,28 +248,21 @@ func loadExternalPluginCandidate(
 	stateRoot string,
 	candidate externalPluginCandidate,
 	reservedBuiltInIDs map[string]struct{},
-	seenPluginIDs map[string]struct{},
 ) *DiscoveredExternalPlugin {
 	digestHex, err := computeFileSHA256Hex(candidate.executablePath)
 	if err != nil {
 		return nil
 	}
 
-	var trustRecord *plugincontract.PluginTrustRecord
-	if candidate.discoveryOrigin == PluginDiscoveryOriginStagedExternal {
-		loadedTrust, trustErr := loadAndVerifyPluginTrustRecord(candidate.trustRecordPath, candidate.expectedPluginID, digestHex)
-		if trustErr != nil {
-			return &DiscoveredExternalPlugin{
-				PluginIdentifier: candidate.expectedPluginID,
-				ExecutablePath:   candidate.executablePath,
-				ExecutableSHA256: digestHex,
-				DiscoveryOrigin:  candidate.discoveryOrigin,
-				DiscoveryError:   trustErr,
-			}
+	trustRecord, err := loadAndVerifyPluginTrustRecord(candidate.trustRecordPath, candidate.expectedPluginID, digestHex)
+	if err != nil {
+		return &DiscoveredExternalPlugin{
+			PluginIdentifier: candidate.expectedPluginID,
+			ExecutablePath:   candidate.executablePath,
+			ExecutableSHA256: digestHex,
+			DiscoveryOrigin:  PluginDiscoveryOriginStagedExternal,
+			DiscoveryError:   err,
 		}
-		trustRecord = loadedTrust
-	} else {
-		trustRecord = loadOptionalPluginTrustRecord(stateRoot, candidate.expectedPluginID)
 	}
 
 	manifestResp, err := loadOrProbePluginManifest(ctx, stateRoot, candidate.executablePath, digestHex)
@@ -400,32 +271,27 @@ func loadExternalPluginCandidate(
 			PluginIdentifier: candidate.expectedPluginID,
 			ExecutablePath:   candidate.executablePath,
 			ExecutableSHA256: digestHex,
-			DiscoveryOrigin:  candidate.discoveryOrigin,
+			DiscoveryOrigin:  PluginDiscoveryOriginStagedExternal,
 			DiscoveryError:   err,
 		}
 	}
 
 	pluginID := trawlkit.RegisteredTrawlerIdentityText(manifestResp.GetRegisteredTrawlerManifest().GetRegisteredTrawler())
-	if err := validateDiscoveredPluginIdentity(pluginID, candidate, reservedBuiltInIDs, seenPluginIDs); err != nil {
+	if err := validateDiscoveredPluginIdentity(pluginID, candidate, reservedBuiltInIDs); err != nil {
 		return &DiscoveredExternalPlugin{
 			PluginIdentifier: pluginID,
 			ExecutablePath:   candidate.executablePath,
 			ExecutableSHA256: digestHex,
-			DiscoveryOrigin:  candidate.discoveryOrigin,
+			DiscoveryOrigin:  PluginDiscoveryOriginStagedExternal,
 			Manifest:         manifestResp,
 			DiscoveryError:   err,
 		}
 	}
 
-	if candidate.discoveryOrigin != PluginDiscoveryOriginStagedExternal && trustRecord == nil {
-		trustRecord = loadOptionalPluginTrustRecord(stateRoot, pluginID)
-	}
-
 	adapter := NewExternalPluginTrawler(ExternalPluginTrawlerConfig{
 		PluginIdentifier: pluginID,
 		ExecutablePath:   candidate.executablePath,
-		ExecutableSHA256: digestHex,
-		DiscoveryOrigin:  candidate.discoveryOrigin,
+		DiscoveryOrigin:  PluginDiscoveryOriginStagedExternal,
 		Manifest:         manifestResp,
 		TrustRecord:      trustRecord,
 	})
@@ -433,7 +299,7 @@ func loadExternalPluginCandidate(
 		PluginIdentifier: pluginID,
 		ExecutablePath:   candidate.executablePath,
 		ExecutableSHA256: digestHex,
-		DiscoveryOrigin:  candidate.discoveryOrigin,
+		DiscoveryOrigin:  PluginDiscoveryOriginStagedExternal,
 		Manifest:         manifestResp,
 		TrustRecord:      trustRecord,
 		Trawler:          adapter,
@@ -444,19 +310,15 @@ func validateDiscoveredPluginIdentity(
 	pluginID string,
 	candidate externalPluginCandidate,
 	reservedBuiltInIDs map[string]struct{},
-	seenPluginIDs map[string]struct{},
 ) error {
 	if err := secrets.ValidatePluginIdentifier(pluginID); err != nil {
 		return fmt.Errorf("invalid plugin identity: %w", err)
 	}
-	if candidate.expectedPluginID != "" && candidate.expectedPluginID != pluginID {
+	if candidate.expectedPluginID != pluginID {
 		return fmt.Errorf("staged plugin directory %q does not match manifest identity %q", candidate.expectedPluginID, pluginID)
 	}
 	if _, collides := reservedBuiltInIDs[pluginID]; collides {
 		return fmt.Errorf("external plugin identity %q collides with a built-in trawler", pluginID)
-	}
-	if _, duplicate := seenPluginIDs[pluginID]; duplicate {
-		return fmt.Errorf("duplicate external plugin identity %q", pluginID)
 	}
 	return nil
 }
@@ -477,22 +339,6 @@ func loadAndVerifyPluginTrustRecord(trustPath string, expectedPluginID string, a
 		return nil, fmt.Errorf("plugin %q binary hash does not match approved trust record", expectedPluginID)
 	}
 	return record, nil
-}
-
-func loadOptionalPluginTrustRecord(stateRoot string, pluginID string) *plugincontract.PluginTrustRecord {
-	if strings.TrimSpace(pluginID) == "" {
-		return nil
-	}
-	trustPath := filepath.Join(stateRoot, "plugins", pluginID, pluginTrustRecordFilename)
-	encoded, err := os.ReadFile(trustPath)
-	if err != nil {
-		return nil
-	}
-	record := &plugincontract.PluginTrustRecord{}
-	if err := proto.Unmarshal(encoded, record); err != nil {
-		return nil
-	}
-	return record
 }
 
 func loadOrProbePluginManifest(

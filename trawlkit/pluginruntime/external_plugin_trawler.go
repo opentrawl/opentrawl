@@ -37,7 +37,6 @@ type ExternalPluginTrawlerConfig struct {
 	PluginIdentifier string
 	ExecutablePath   string
 	ExecutableArgs   []string
-	ExecutableSHA256 string
 	DiscoveryOrigin  PluginDiscoveryOrigin
 	Manifest         *plugincontract.PluginManifestResponse
 	TrustRecord      *plugincontract.PluginTrustRecord
@@ -51,7 +50,6 @@ type ExternalPluginTrawler struct {
 	pluginIdentifier string
 	executablePath   string
 	executableArgs   []string
-	executableSHA256 string
 	discoveryOrigin  PluginDiscoveryOrigin
 	manifest         *plugincontract.PluginManifestResponse
 	trustRecord      *plugincontract.PluginTrustRecord
@@ -79,7 +77,6 @@ func NewExternalPluginTrawler(cfg ExternalPluginTrawlerConfig) trawlkit.Trawler 
 		pluginIdentifier: cfg.PluginIdentifier,
 		executablePath:   cfg.ExecutablePath,
 		executableArgs:   append([]string(nil), cfg.ExecutableArgs...),
-		executableSHA256: cfg.ExecutableSHA256,
 		discoveryOrigin:  cfg.DiscoveryOrigin,
 		manifest:         proto.Clone(cfg.Manifest).(*plugincontract.PluginManifestResponse),
 		trustRecord:      cloneTrustRecord(cfg.TrustRecord),

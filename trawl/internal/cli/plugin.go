@@ -34,7 +34,7 @@ type PluginRemoveCmd struct {
 }
 
 func (c *PluginListCmd) Run(r *Runtime) error {
-	bundled := pluginruntime.LoadBundledMultiCallPlugins(r.stateRoot, bundledMultiCallPlugins, true)
+	bundled := pluginruntime.LoadBundledMultiCallPlugins(bundledMultiCallPlugins)
 	external := pluginruntime.DiscoverExternalPlugins(r.ctx, r.stateRoot, reservedFirstPartyTrawlerIdentitySet())
 	rows := make([]render.ExternalPluginRowPresentation, 0, len(bundled)+len(external))
 	for _, plugin := range bundled {

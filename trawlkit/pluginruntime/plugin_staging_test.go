@@ -149,9 +149,8 @@ func TestValidateDiscoveredPluginIdentityRejectsReservedBundledPluginCollision(t
 	}
 	err := validateDiscoveredPluginIdentity(
 		"money",
-		externalPluginCandidate{expectedPluginID: "money", discoveryOrigin: PluginDiscoveryOriginStagedExternal},
+		externalPluginCandidate{expectedPluginID: "money"},
 		reserved,
-		map[string]struct{}{},
 	)
 	if err == nil || !strings.Contains(err.Error(), "collides") {
 		t.Fatalf("expected collision error for reserved bundled plugin id, got: %v", err)
