@@ -82,16 +82,9 @@ public struct HealthKitExportCollector: Sendable {
 
     // MARK: Priority-ordered HealthKit type catalogue
 
+    // Tier 1: high-signal, low-volume vitals and body metrics that complete in
+    // seconds right after deduplicated daily metrics, workouts, sleep, and ECGs.
     private static let priorityQuantityIdentifiers = [
-        "StepCount",
-        "ActiveEnergyBurned",
-        "AppleExerciseTime",
-        "AppleMoveTime",
-        "AppleStandTime",
-        "DistanceWalkingRunning",
-        "DistanceCycling",
-        "DistanceSwimming",
-        "FlightsClimbed",
         "RestingHeartRate",
         "HeartRateVariabilitySDNN",
         "VO2Max",
@@ -106,9 +99,22 @@ public struct HealthKitExportCollector: Sendable {
         "BloodPressureSystolic",
         "BloodPressureDiastolic",
         "HeartRateRecoveryOneMinute",
+        "BloodGlucose",
     ]
 
+    // Tier 2: high-volume raw sensor series (e.g. 5-second ActiveEnergyBurned,
+    // StepCount, HeartRate) streamed in bounded chunks after Tier 1 is already
+    // live on the archive Mac.
     private static let secondaryQuantityIdentifiers = [
+        "StepCount",
+        "ActiveEnergyBurned",
+        "AppleExerciseTime",
+        "AppleMoveTime",
+        "AppleStandTime",
+        "DistanceWalkingRunning",
+        "DistanceCycling",
+        "DistanceSwimming",
+        "FlightsClimbed",
         "HeartRate",
         "BasalEnergyBurned",
         "BodyMassIndex",
@@ -204,7 +210,6 @@ public struct HealthKitExportCollector: Sendable {
         "ForcedVitalCapacity",
         "InhalerUsage",
         "PeakExpiratoryFlowRate",
-        "BloodGlucose",
         "BodyTemperature",
     ]
 
@@ -331,13 +336,19 @@ public struct HealthKitExportCollector: Sendable {
     public func collectDeltasIntoOutbox(
         anchorStore: HealthKitAnchorStore,
         outbox: DurableHealthIngestOutbox,
+        diagnosticLog: MobileSyncDiagnosticLog? = nil,
         timeBudget: Duration? = nil,
+        onDrainCheckpoint: (@Sendable () async -> Void)? = nil,
         onProgress: (@Sendable (HealthKitCollectionProgress) async -> Void)? = nil
     ) async throws -> HealthKitCollectionPassResult {
         let clock = ContinuousClock()
         let started = clock.now
         let orderedTypes = Self.priorityOrderedSampleTypes
+        let tier1Count = 2 + Self.priorityCategoryIdentifiers.count + Self.priorityQuantityIdentifiers.count
         var result = HealthKitCollectionPassResult()
+        var batchesSinceLastCheckpoint = 0
+
+        await diagnosticLog?.record(category: "health", message: "collection pass started (types=\(orderedTypes.count), tier1=\(tier1Count))")
 
         // Step 1: Collect full-history source-priority deduplicated daily metrics
         // (up to 10 years) via HKStatisticsCollectionQuery, hash-gated so unchanged
@@ -356,14 +367,18 @@ public struct HealthKitExportCollector: Sendable {
                     try await anchorStore.saveSnapshotDigest(digest, named: "daily-metrics-full")
                     result.spooledBatchCount += 1
                     result.readDailyMetricDayCount += dailyMetrics.count
+                    batchesSinceLastCheckpoint += 1
+                    await diagnosticLog?.record(category: "health", message: "spooled daily-metrics-full days=\(dailyMetrics.count)")
                 }
             }
         } catch let error as HKError where error.code == .errorDatabaseInaccessible {
             result.waitingForDeviceUnlock = true
             result.moreHistoryRemaining = true
+            await diagnosticLog?.record(category: "health", message: "paused during daily-metrics: device locked")
             return result
         } catch {
             Self.logger.notice("daily statistics read skipped: \(error.localizedDescription, privacy: .public)")
+            await diagnosticLog?.record(category: "health", message: "daily-metrics skipped: \(error.localizedDescription)")
         }
 
         // Step 2: Collect recent Activity Summaries (last 90 days), hash-gated so
@@ -382,19 +397,30 @@ public struct HealthKitExportCollector: Sendable {
                     try await anchorStore.saveSnapshotDigest(digest, named: "activity-summaries-90d")
                     result.spooledBatchCount += 1
                     result.readActivitySummaryCount += summaries.count
+                    batchesSinceLastCheckpoint += 1
+                    await diagnosticLog?.record(category: "health", message: "spooled activity-summaries-90d count=\(summaries.count)")
                 }
             }
         } catch let error as HKError where error.code == .errorDatabaseInaccessible {
             result.waitingForDeviceUnlock = true
             result.moreHistoryRemaining = true
+            await diagnosticLog?.record(category: "health", message: "paused during activity-summaries: device locked")
             return result
         } catch {
             Self.logger.notice("activity summary read skipped: \(error.localizedDescription, privacy: .public)")
+            await diagnosticLog?.record(category: "health", message: "activity-summaries skipped: \(error.localizedDescription)")
         }
 
         // Step 3: Walk every HealthKit type in priority order, spooling locally
-        // while unlocked so slow networks never stall reads or lose the unlock window.
+        // while unlocked and checkpoint-draining after Tier 1 and every 12 batches
+        // during Tier 2 so high-signal data lands within seconds and disk stays bounded.
         outer: for (index, sampleType) in orderedTypes.enumerated() {
+            if index == tier1Count, batchesSinceLastCheckpoint > 0, let onDrainCheckpoint {
+                await diagnosticLog?.record(category: "health", message: "tier1 complete; draining \(batchesSinceLastCheckpoint) spooled batches")
+                await onDrainCheckpoint()
+                batchesSinceLastCheckpoint = 0
+            }
+
             let displayLabel = Self.humanLabel(for: sampleType.identifier)
             var currentAnchor = await anchorStore.readAnchorData(forTypeIdentifier: sampleType.identifier).flatMap {
                 try? NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: $0)
@@ -405,14 +431,17 @@ public struct HealthKitExportCollector: Sendable {
             } catch let error as HKError where error.code == .errorDatabaseInaccessible {
                 result.waitingForDeviceUnlock = true
                 result.moreHistoryRemaining = true
+                await diagnosticLog?.record(category: "health", message: "paused on \(sampleType.identifier) unit lookup: device locked")
                 break outer
             } catch {
+                await diagnosticLog?.record(category: "health", message: "unit lookup skipped for \(sampleType.identifier): \(error.localizedDescription)")
                 canonicalUnit = nil
             }
 
             while true {
                 if let timeBudget, clock.now - started > timeBudget {
                     result.moreHistoryRemaining = true
+                    await diagnosticLog?.record(category: "health", message: "time budget reached at \(sampleType.identifier)")
                     break outer
                 }
                 try Task.checkCancellation()
@@ -427,12 +456,13 @@ public struct HealthKitExportCollector: Sendable {
                 } catch let error as HKError where error.code == .errorDatabaseInaccessible {
                     result.waitingForDeviceUnlock = true
                     result.moreHistoryRemaining = true
+                    await diagnosticLog?.record(category: "health", message: "paused on \(sampleType.identifier): device locked")
                     break outer
-                } catch let error as HKError where [
-                    .errorNoData,
-                    .errorAuthorizationDenied,
-                    .errorAuthorizationNotDetermined,
-                ].contains(error.code) {
+                } catch let error as HKError {
+                    await diagnosticLog?.record(category: "health", message: "skipped \(sampleType.identifier): HKError(\(error.code.rawValue)) \(error.localizedDescription)")
+                    break
+                } catch {
+                    await diagnosticLog?.record(category: "health", message: "skipped \(sampleType.identifier): \(error.localizedDescription)")
                     break
                 }
 
@@ -448,6 +478,7 @@ public struct HealthKitExportCollector: Sendable {
                     for batch in batches {
                         try await outbox.enqueue(batch)
                         result.spooledBatchCount += 1
+                        batchesSinceLastCheckpoint += 1
                         result.readSampleCount += batch.samples.count
                         result.readWorkoutCount += batch.workouts.count
                         result.readSleepSessionCount += batch.sleepSessions.count
@@ -474,12 +505,21 @@ public struct HealthKitExportCollector: Sendable {
                     ))
                 }
 
+                if index >= tier1Count, batchesSinceLastCheckpoint >= 12, let onDrainCheckpoint {
+                    await onDrainCheckpoint()
+                    batchesSinceLastCheckpoint = 0
+                }
+
                 if addedCount + deletedCount < Self.anchoredQueryPageSize {
                     break
                 }
             }
         }
 
+        await diagnosticLog?.record(
+            category: "health",
+            message: "collection pass finished spooled=\(result.spooledBatchCount) samples=\(result.readSampleCount) workouts=\(result.readWorkoutCount) sleep=\(result.readSleepSessionCount) locked=\(result.waitingForDeviceUnlock) more=\(result.moreHistoryRemaining)"
+        )
         return result
     }
 

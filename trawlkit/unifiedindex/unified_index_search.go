@@ -658,6 +658,12 @@ func kindDisplayNameForCandidate(c indexedRecordCandidate) string {
 		return "Person"
 	case "health":
 		return "Health"
+	case "reminder":
+		return "Reminder"
+	case "inbox":
+		return "Inbox"
+	case "location":
+		return "Location"
 	default:
 		return ""
 	}

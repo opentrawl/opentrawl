@@ -1,0 +1,80 @@
+// Input and stored archive records for the multi-source OpenTrawl location
+// trawler (iPhone passive CoreLocation, high-rate Filming Walk tracks,
+// imported Dawarich history, and GPX/workout routes).
+syntax = "proto3";
+
+package trawl.location;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/opentrawl/opentrawl/trawlers/location/proto/trawl/location;location";
+
+// LocationCaptureMode distinguishes how a location point was recorded or
+// imported so track exports can preserve fidelity and provenance across
+// overlapping sources.
+enum LocationCaptureMode {
+  LOCATION_CAPTURE_MODE_UNSPECIFIED = 0;
+  LOCATION_CAPTURE_MODE_PASSIVE = 1;
+  LOCATION_CAPTURE_MODE_FILMING_WALK = 2;
+  LOCATION_CAPTURE_MODE_DAWARICH_IMPORT = 3;
+  LOCATION_CAPTURE_MODE_GPX_IMPORT = 4;
+}
+
+// LocationPoint is one observed geographic fix from iPhone CoreLocation, a
+// filming walk recording, a Dawarich export, or a GPX route.
+message LocationPoint {
+  google.protobuf.Timestamp recorded_at = 1;
+  double latitude_degrees = 2;
+  double longitude_degrees = 3;
+  double altitude_meters = 4;
+  bool has_altitude = 5;
+  double horizontal_accuracy_meters = 6;
+  double vertical_accuracy_meters = 7;
+  double speed_meters_per_second = 8;
+  bool has_speed = 9;
+  double course_degrees = 10;
+  bool has_course = 11;
+  LocationCaptureMode capture_mode = 12;
+  string source_name = 13;
+  string motion_activity = 14;
+  double battery_level = 15;
+  bool has_battery_level = 16;
+  string locality = 17;
+  string country = 18;
+  string place_name = 19;
+}
+
+// LocationVisit is one observed stay at a place reported by iOS CLVisit or a
+// compatible visit source.
+message LocationVisit {
+  string visit_identifier = 1;
+  google.protobuf.Timestamp arrival_at = 2;
+  google.protobuf.Timestamp departure_at = 3;
+  double latitude_degrees = 4;
+  double longitude_degrees = 5;
+  double horizontal_accuracy_meters = 6;
+  string place_name = 7;
+  string locality = 8;
+  string country = 9;
+  string source_name = 10;
+}
+
+// LocationExportBatch is one immutable export batch staged over HTTP ingest or
+// dropped into <stateRoot>/location/imports/.
+message LocationExportBatch {
+  string client_batch_identifier = 1;
+  string device_name = 2;
+  google.protobuf.Timestamp exported_at = 3;
+  repeated LocationPoint points = 4;
+  repeated LocationVisit visits = 5;
+}
+
+// LocationBatchIngestResponse confirms that an archive home validated and
+// durably staged one LocationExportBatch for import.
+message LocationBatchIngestResponse {
+  string batch_identifier = 1;
+  bool duplicate = 2;
+  int64 accepted_point_count = 3;
+  int64 accepted_visit_count = 4;
+  google.protobuf.Timestamp received_at = 5;
+}

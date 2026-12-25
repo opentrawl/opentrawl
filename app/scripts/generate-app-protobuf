@@ -68,6 +68,27 @@ fi
     --path trawl/health/health.proto
 )
 
+(
+  cd "$repository_root/trawlers/reminders/proto"
+  export PATH="$(dirname "$protoc_gen_swift_executable"):$PATH"
+  buf generate --output "$generated_repository_root/trawlers/reminders/proto" --template buf.gen.swift.yaml \
+    --path trawl/reminders/reminders.proto
+)
+
+(
+  cd "$repository_root/trawlers/inbox/proto"
+  export PATH="$(dirname "$protoc_gen_swift_executable"):$PATH"
+  buf generate --output "$generated_repository_root/trawlers/inbox/proto" --template buf.gen.swift.yaml \
+    --path trawl/inbox/inbox.proto
+)
+
+(
+  cd "$repository_root/trawlers/location/proto"
+  export PATH="$(dirname "$protoc_gen_swift_executable"):$PATH"
+  buf generate --output "$generated_repository_root/trawlers/location/proto" --template buf.gen.swift.yaml \
+    --path trawl/location/location.proto
+)
+
 if [[ "$generated_repository_root" != "$repository_root" ]]; then
   for generated_directory in \
     app/Sources/TrawlClient/Generated \

@@ -679,7 +679,7 @@ func (handler *agentMCPHTTPHandler) ServeHTTP(response http.ResponseWriter, requ
 			return
 		}
 		handler.handleRemoteAppRequest(response, request, scope)
-	case remoteAppIngestHealthPath:
+	case remoteAppIngestHealthPath, remoteAppIngestRemindersPath, remoteAppIngestInboxPath, remoteAppIngestLocationPath:
 		if !handler.allowRemoteAppRoutes {
 			writeMCPHTTPError(response, http.StatusNotFound, "no such endpoint; use POST /mcp")
 			return
@@ -688,10 +688,19 @@ func (handler *agentMCPHTTPHandler) ServeHTTP(response http.ResponseWriter, requ
 		if !ok {
 			return
 		}
-		handler.handleRemoteAppIngestHealth(response, request, scope)
+		switch request.URL.Path {
+		case remoteAppIngestHealthPath:
+			handler.handleRemoteAppIngestHealth(response, request, scope)
+		case remoteAppIngestRemindersPath:
+			handler.handleRemoteAppIngestReminders(response, request, scope)
+		case remoteAppIngestInboxPath:
+			handler.handleRemoteAppIngestInbox(response, request, scope)
+		case remoteAppIngestLocationPath:
+			handler.handleRemoteAppIngestLocation(response, request, scope)
+		}
 	default:
 		if handler.allowRemoteAppRoutes {
-			writeMCPHTTPError(response, http.StatusNotFound, "no such endpoint; use POST /mcp or GET /app/status, /app/search, /app/open, /app/photo or POST /app/ingest/health")
+			writeMCPHTTPError(response, http.StatusNotFound, "no such endpoint; use POST /mcp or GET /app/status, /app/search, /app/open, /app/photo or POST /app/ingest/{health,reminders,inbox,location}")
 			return
 		}
 		writeMCPHTTPError(response, http.StatusNotFound, "no such endpoint; use POST /mcp")

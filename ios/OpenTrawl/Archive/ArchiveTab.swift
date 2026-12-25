@@ -233,7 +233,7 @@ struct ArchiveConnectionForm: View {
                         Text("Plain http:// works only over Tailscale (.ts.net). Use your Mac's Tailscale name or https://.")
                             .foregroundStyle(TrawlDesign.Colors.warningAmberText)
                     }
-                    Text("On your archive Mac, run `trawl token create iphone --sources=all --ingest=health` and paste its token here.")
+                    Text("On your archive Mac, run `trawl token create iphone --sources=all --ingest=all` and paste its token here.")
                 }
             }
             if let error {

@@ -11,10 +11,13 @@ import (
 	contacts "github.com/opentrawl/opentrawl/trawlers/contacts"
 	health "github.com/opentrawl/opentrawl/trawlers/health"
 	imessage "github.com/opentrawl/opentrawl/trawlers/imessage"
+	inbox "github.com/opentrawl/opentrawl/trawlers/inbox"
+	location "github.com/opentrawl/opentrawl/trawlers/location"
 	mail "github.com/opentrawl/opentrawl/trawlers/mail"
 	money "github.com/opentrawl/opentrawl/trawlers/money"
 	notes "github.com/opentrawl/opentrawl/trawlers/notes"
 	photos "github.com/opentrawl/opentrawl/trawlers/photos"
+	reminders "github.com/opentrawl/opentrawl/trawlers/reminders"
 	telegram "github.com/opentrawl/opentrawl/trawlers/telegram"
 	whatsapp "github.com/opentrawl/opentrawl/trawlers/whatsapp"
 	"github.com/opentrawl/opentrawl/trawlkit"
@@ -39,6 +42,8 @@ var trawlerFactories = []func() trawlkit.Trawler{
 	func() trawlkit.Trawler { return gmail.New() },
 	func() trawlkit.Trawler { return calendar.New() },
 	func() trawlkit.Trawler { return photos.New() },
+	func() trawlkit.Trawler { return inbox.New() },
+	func() trawlkit.Trawler { return location.New() },
 }
 
 // bundledMultiCallPlugins lists first-party plugins compiled into the single
@@ -49,6 +54,7 @@ var bundledMultiCallPlugins = []pluginruntime.BundledMultiCallPluginRegistration
 	{PluginIdentifier: "health", Factory: func() trawlkit.Trawler { return health.New() }},
 	{PluginIdentifier: "money", Factory: func() trawlkit.Trawler { return money.New() }},
 	{PluginIdentifier: "notes", Factory: func() trawlkit.Trawler { return notes.New() }},
+	{PluginIdentifier: "reminders", Factory: func() trawlkit.Trawler { return reminders.New() }},
 	{PluginIdentifier: "telegram", Factory: func() trawlkit.Trawler { return telegram.New() }},
 	{PluginIdentifier: "twitter", Factory: func() trawlkit.Trawler { return twitter.New() }},
 	{PluginIdentifier: "whatsapp", Factory: func() trawlkit.Trawler { return whatsapp.New() }},

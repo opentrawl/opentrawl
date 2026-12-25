@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 import OSLog
 import TrawlClient
@@ -146,6 +147,31 @@ private struct StebeSampleHomeTransport: RemoteArchiveHomeTransport {
         response.stagedImportBatchIdentifier = batch.clientBatchIdentifier
         return response
     }
+
+    func ingestRemindersBatch(
+        _ batch: Trawl_Reminders_RemindersExportBatch
+    ) async throws -> Trawl_Reminders_RemindersBatchIngestResponse {
+        var response = Trawl_Reminders_RemindersBatchIngestResponse()
+        response.batchIdentifier = batch.clientBatchIdentifier
+        return response
+    }
+
+    func ingestInboxBatch(
+        _ batch: Trawl_Inbox_InboxDropBatch,
+        timeout: TimeInterval
+    ) async throws -> Trawl_Inbox_InboxDropIngestResponse {
+        var response = Trawl_Inbox_InboxDropIngestResponse()
+        response.batchIdentifier = batch.clientBatchIdentifier
+        return response
+    }
+
+    func ingestLocationBatch(
+        _ batch: Trawl_Location_LocationExportBatch
+    ) async throws -> Trawl_Location_LocationBatchIngestResponse {
+        var response = Trawl_Location_LocationBatchIngestResponse()
+        response.batchIdentifier = batch.clientBatchIdentifier
+        return response
+    }
 }
 
 /// Single headless, Stebe-ready `@Observable` root store owning:
@@ -159,8 +185,12 @@ private struct StebeSampleHomeTransport: RemoteArchiveHomeTransport {
 public final class MobileAppStore {
     public static let defaultSuggestedServerAddress = "http://your-mac.your-tailnet.ts.net:7391"
     private static let savedServerAddressKey = "OpenTrawlHomeArchiveServerAddress"
+    private static let legacySavedServerAddressKey = "ArchiveServerAddress"
     private static let healthEnabledKey = "OpenTrawlHealthPushEnabled"
     private static let healthWaitingForUnlockKey = "OpenTrawlHealthWaitingForUnlock"
+    private static let remindersEnabledKey = "OpenTrawlRemindersPushEnabled"
+    private static let locationEnabledKey = "OpenTrawlLocationPushEnabled"
+    private static let locationFilmingWalkKey = "OpenTrawlLocationFilmingWalkEnabled"
     nonisolated private static let logger = Logger(subsystem: "org.opentrawl.ios", category: "mobile-store")
 
     // MARK: Navigation & connection state
@@ -188,6 +218,19 @@ public final class MobileAppStore {
     public private(set) var healthWaitingForUnlock = false
     public private(set) var healthDeliverySummary = HealthIngestDeliverySummary()
 
+    // MARK: Inbox, Reminders, and Passive Location state
+
+    public private(set) var inboxOutboxSummary = StreamOutboxSummary()
+    public private(set) var isRemindersPushEnabled = false
+    public private(set) var isRemindersSyncRunning = false
+    public private(set) var remindersSyncError: String?
+    public private(set) var remindersOutboxSummary = StreamOutboxSummary()
+
+    public private(set) var isLocationTrackingEnabled = false
+    public private(set) var isFilmingWalkModeEnabled = false
+    public private(set) var locationOutboxSummary = StreamOutboxSummary()
+    public private(set) var locationAuthorizationText = "Not requested"
+
     // MARK: Dependencies
 
     private let credentialStore: any SecretCredentialStore
@@ -196,12 +239,26 @@ public final class MobileAppStore {
     private let photoCache: RemotePhotoDiskCache
     private let healthOutbox: DurableHealthIngestOutbox?
     private let healthAnchorStore: HealthKitAnchorStore?
+    private let inboxOutbox: DurableStreamIngestOutbox
+    private let remindersOutbox: DurableStreamIngestOutbox
+    private let locationOutbox: DurableStreamIngestOutbox
+    private let diagnosticLog: MobileSyncDiagnosticLog
     private let deviceDisplayName: String
     private let isSamplePreviewStore: Bool
+    private var didBootstrapPair = false
+    private var pathMonitor: NWPathMonitor?
+    private var lastNetworkPathSatisfied = false
+    private var lastTailscaleTunnelUp = false
 
     #if canImport(HealthKit)
     private let healthStore: HKHealthStore?
     private var observingHealthKit = false
+    #endif
+    #if canImport(EventKit) && os(iOS)
+    private var remindersCollector: RemindersExportCollector?
+    #endif
+    #if canImport(CoreLocation) && os(iOS)
+    private var locationCollector: LocationExportCollector?
     #endif
 
     public init(
@@ -223,15 +280,34 @@ public final class MobileAppStore {
 
         let resolvedStorage = storageDirectoryURL ?? Self.defaultApplicationSupportDirectory()
         let resolvedCache = cacheDirectoryURL ?? Self.defaultCachesDirectory()
+        let outboxDirectory = resolvedStorage.appendingPathComponent("opentrawl-mobile-outbox", isDirectory: true)
         self.photoCache = RemotePhotoDiskCache(
             cacheDirectoryURL: resolvedCache.appendingPathComponent("opentrawl-remote-photos", isDirectory: true)
         )
-        self.healthOutbox = try? DurableHealthIngestOutbox(
-            baseDirectoryURL: resolvedStorage.appendingPathComponent("opentrawl-mobile-outbox", isDirectory: true)
-        )
-        self.healthAnchorStore = try? HealthKitAnchorStore(
-            baseDirectoryURL: resolvedStorage.appendingPathComponent("opentrawl-mobile-outbox", isDirectory: true)
-        )
+        self.diagnosticLog = MobileSyncDiagnosticLog(baseDirectoryURL: outboxDirectory)
+        self.healthOutbox = try? DurableHealthIngestOutbox(baseDirectoryURL: outboxDirectory)
+        self.healthAnchorStore = try? HealthKitAnchorStore(baseDirectoryURL: outboxDirectory)
+        if isSamplePreviewStore {
+            self.inboxOutbox = DurableStreamIngestOutbox(
+                streamName: "inbox",
+                rootDirectory: outboxDirectory.appendingPathComponent("inbox", isDirectory: true),
+                diagnosticLog: diagnosticLog
+            )
+            self.remindersOutbox = DurableStreamIngestOutbox(
+                streamName: "reminders",
+                rootDirectory: outboxDirectory.appendingPathComponent("reminders", isDirectory: true),
+                diagnosticLog: diagnosticLog
+            )
+            self.locationOutbox = DurableStreamIngestOutbox(
+                streamName: "location",
+                rootDirectory: outboxDirectory.appendingPathComponent("location", isDirectory: true),
+                diagnosticLog: diagnosticLog
+            )
+        } else {
+            self.inboxOutbox = DurableStreamIngestOutbox(streamName: "inbox", diagnosticLog: diagnosticLog)
+            self.remindersOutbox = DurableStreamIngestOutbox(streamName: "reminders", diagnosticLog: diagnosticLog)
+            self.locationOutbox = DurableStreamIngestOutbox(streamName: "location", diagnosticLog: diagnosticLog)
+        }
 
         #if canImport(HealthKit)
         let healthAvailable = HKHealthStore.isHealthDataAvailable()
@@ -243,9 +319,21 @@ public final class MobileAppStore {
 
         self.isHealthPushEnabled = userDefaults.bool(forKey: Self.healthEnabledKey)
         self.healthWaitingForUnlock = userDefaults.bool(forKey: Self.healthWaitingForUnlockKey)
+        self.isRemindersPushEnabled = userDefaults.bool(forKey: Self.remindersEnabledKey)
+        self.isLocationTrackingEnabled = userDefaults.bool(forKey: Self.locationEnabledKey)
+        self.isFilmingWalkModeEnabled = userDefaults.bool(forKey: Self.locationFilmingWalkKey)
 
-        if let savedAddress = userDefaults.string(forKey: Self.savedServerAddressKey),
+        let savedAddress = userDefaults.string(forKey: Self.savedServerAddressKey)
+            ?? userDefaults.string(forKey: Self.legacySavedServerAddressKey)
+        if let savedAddress,
            let url = RemoteArchiveEndpointConfiguration.normalizedServerBaseURL(from: savedAddress) {
+            userDefaults.set(url.absoluteString, forKey: Self.savedServerAddressKey)
+            if !isSamplePreviewStore {
+                OpenTrawlSharedContainer.mirrorServerAddressToSharedDefaults(url.absoluteString)
+                if let keychain = credentialStore as? KeychainSecretCredentialStore {
+                    keychain.mirrorSecretToSharedGroupIfPresent(account: Self.tokenAccount(for: url))
+                }
+            }
             self.serverBaseURL = url
             if let token = savedToken(for: url) {
                 self.transport = transportFactory(
@@ -253,6 +341,32 @@ public final class MobileAppStore {
                 )
             }
         }
+
+        #if canImport(EventKit) && os(iOS)
+        if !isSamplePreviewStore {
+            self.remindersCollector = RemindersExportCollector(defaults: userDefaults)
+        }
+        #endif
+        #if canImport(CoreLocation) && os(iOS)
+        if !isSamplePreviewStore {
+            let collector = LocationExportCollector(
+                outbox: self.locationOutbox,
+                deviceName: deviceDisplayName,
+                onBatchEnqueued: { [weak self] in
+                    guard let self else { return }
+                    Task { await self.flushPendingLocationBatches() }
+                }
+            )
+            collector.onAuthorizationChanged = { [weak self] summary in
+                self?.updateLocationAuthorizationLabel(summary)
+            }
+            self.locationCollector = collector
+            self.updateLocationAuthorizationLabel(collector.authorizationSummary)
+            if self.isLocationTrackingEnabled {
+                collector.configure(enabled: true, filmingWalkMode: self.isFilmingWalkModeEnabled)
+            }
+        }
+        #endif
     }
 
     // MARK: Computed presentation properties
@@ -278,7 +392,7 @@ public final class MobileAppStore {
         if healthDeliverySummary.tokenRejectedForIngest {
             return .tokenNeedsIngestPermission(
                 healthDeliverySummary.lastUploadFailureMessage
-                    ?? "Create a pairing token with --ingest=health on your Mac."
+                    ?? "Create a pairing token with --ingest=all on your Mac."
             )
         }
         if !isConnectedToHome {
@@ -325,6 +439,29 @@ public final class MobileAppStore {
         }
     }
 
+    /// Pairs automatically when launched by a paired developer Mac with
+    /// `OPENTRAWL_BOOTSTRAP_PAIR_URL` in the process environment. Third-party
+    /// apps and websites cannot set process environment variables on iOS.
+    public func bootstrapPairFromEnvironmentIfPresent() async {
+        guard !didBootstrapPair else { return }
+        didBootstrapPair = true
+        guard let rawURL = ProcessInfo.processInfo.environment["OPENTRAWL_BOOTSTRAP_PAIR_URL"],
+              !rawURL.isEmpty,
+              let url = URL(string: rawURL),
+              let request = HomeArchivePairRequest(url: url),
+              !request.bearerToken.isEmpty else {
+            return
+        }
+        await diagnosticLog.record(category: "pair", message: "bootstrap pairing requested for host=\(request.serverAddress)")
+        do {
+            try await connectHome(address: request.serverAddress, token: request.bearerToken)
+            await diagnosticLog.record(category: "pair", message: "bootstrap pairing succeeded")
+        } catch {
+            homeStatusError = error.localizedDescription
+            await diagnosticLog.record(category: "pair", message: "bootstrap pairing failed: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: Home archive connection & media
 
     public func hasSavedToken(for address: String) -> Bool {
@@ -358,6 +495,9 @@ public final class MobileAppStore {
             await photoCache.clearAll()
         }
         userDefaults.set(url.absoluteString, forKey: Self.savedServerAddressKey)
+        if !isSamplePreviewStore {
+            OpenTrawlSharedContainer.mirrorServerAddressToSharedDefaults(url.absoluteString)
+        }
         serverBaseURL = url
         transport = candidate
         homeStatus = freshStatus
@@ -365,7 +505,10 @@ public final class MobileAppStore {
         homeStatusError = nil
 
         await healthOutbox?.clearFailureState()
-        await flushPendingHealthBatches()
+        await inboxOutbox.clearFailureState()
+        await remindersOutbox.clearFailureState()
+        await locationOutbox.clearFailureState()
+        await flushAllPendingOutboxes()
     }
 
     public func forgetHome() {
@@ -373,6 +516,9 @@ public final class MobileAppStore {
             credentialStore.deleteSecret(account: Self.tokenAccount(for: serverBaseURL))
         }
         userDefaults.removeObject(forKey: Self.savedServerAddressKey)
+        if !isSamplePreviewStore {
+            OpenTrawlSharedContainer.mirrorServerAddressToSharedDefaults("")
+        }
         serverBaseURL = nil
         transport = nil
         homeStatus = nil
@@ -414,21 +560,217 @@ public final class MobileAppStore {
     // MARK: Apple Health push lifecycle
 
     public func refreshOutboxSummary() async {
-        guard !isSamplePreviewStore, let healthOutbox else { return }
-        healthDeliverySummary = await healthOutbox.currentSummary()
+        guard !isSamplePreviewStore else { return }
+        if let healthOutbox {
+            healthDeliverySummary = await healthOutbox.currentSummary()
+        }
+        inboxOutboxSummary = await inboxOutbox.summary()
+        remindersOutboxSummary = await remindersOutbox.summary()
+        locationOutboxSummary = await locationOutbox.summary()
     }
+
+    public func flushAllPendingOutboxes() async {
+        await flushPendingInboxBatches()
+        await flushPendingRemindersBatches()
+        await flushPendingLocationBatches()
+        await flushPendingHealthBatches()
+    }
+
+    public func flushPendingInboxBatches() async {
+        guard let transport else {
+            inboxOutboxSummary = await inboxOutbox.summary()
+            return
+        }
+        let outcome = await inboxOutbox.drain(as: Trawl_Inbox_InboxDropBatch.self) { batch in
+            _ = try await transport.ingestInboxBatch(batch, timeout: 45)
+        }
+        switch outcome {
+        case .drained(_, _, let summary),
+             .skippedBusy(let summary),
+             .stoppedOffline(_, let summary),
+             .stoppedAuthOrScope(_, let summary),
+             .stoppedEndpointUnsupported(_, let summary):
+            inboxOutboxSummary = summary
+        }
+    }
+
+    public func submitQuickInboxNote(title: String, body: String) async throws -> InboxDropSubmissionResult {
+        let draft = PendingInboxDropDraft(
+            title: title,
+            userNote: "",
+            sourceApplicationName: "OpenTrawl",
+            originalFilename: "",
+            mimeType: "text/plain",
+            sourceURLString: "",
+            plainText: body
+        )
+        let result = try await InboxDropSubmissionService.submit(
+            drafts: [draft],
+            deviceName: deviceDisplayName,
+            immediateUploadTimeout: 10,
+            outbox: inboxOutbox,
+            credentialStore: credentialStore
+        )
+        inboxOutboxSummary = await inboxOutbox.summary()
+        return result
+    }
+
+    public func enableRemindersPushAndSync() async {
+        #if canImport(EventKit) && os(iOS)
+        guard let remindersCollector else { return }
+        remindersSyncError = nil
+        do {
+            let granted = try await remindersCollector.requestAuthorization()
+            guard granted else {
+                remindersSyncError = "Allow full access to Reminders in iOS Settings to sync."
+                return
+            }
+            userDefaults.set(true, forKey: Self.remindersEnabledKey)
+            isRemindersPushEnabled = true
+            await syncRemindersToHome(force: true)
+        } catch {
+            remindersSyncError = error.localizedDescription
+        }
+        #endif
+    }
+
+    public func syncRemindersToHome(force: Bool = false) async {
+        #if canImport(EventKit) && os(iOS)
+        guard let remindersCollector, isRemindersPushEnabled, !isRemindersSyncRunning else { return }
+        isRemindersSyncRunning = true
+        remindersSyncError = nil
+        defer { isRemindersSyncRunning = false }
+        do {
+            if let snapshot = try await remindersCollector.collectSnapshotBatch(
+                deviceName: deviceDisplayName,
+                force: force
+            ) {
+                remindersOutboxSummary = try await remindersOutbox.enqueue(
+                    snapshot.batch,
+                    batchIdentifier: snapshot.batch.clientBatchIdentifier,
+                    itemCount: snapshot.itemCount
+                )
+                remindersCollector.commitSnapshotState(snapshot)
+            }
+            await flushPendingRemindersBatches()
+        } catch {
+            remindersSyncError = error.localizedDescription
+            await diagnosticLog.record(category: "reminders", message: "sync failed: \(error.localizedDescription)")
+        }
+        #endif
+    }
+
+    public func flushPendingRemindersBatches() async {
+        guard let transport else {
+            remindersOutboxSummary = await remindersOutbox.summary()
+            return
+        }
+        let outcome = await remindersOutbox.drain(as: Trawl_Reminders_RemindersExportBatch.self) { batch in
+            _ = try await transport.ingestRemindersBatch(batch)
+        }
+        switch outcome {
+        case .drained(_, _, let summary),
+             .skippedBusy(let summary),
+             .stoppedOffline(_, let summary),
+             .stoppedAuthOrScope(_, let summary),
+             .stoppedEndpointUnsupported(_, let summary):
+            remindersOutboxSummary = summary
+        }
+    }
+
+    public func setLocationTrackingEnabled(_ enabled: Bool) {
+        isLocationTrackingEnabled = enabled
+        userDefaults.set(enabled, forKey: Self.locationEnabledKey)
+        if !enabled {
+            isFilmingWalkModeEnabled = false
+            userDefaults.set(false, forKey: Self.locationFilmingWalkKey)
+        }
+        #if canImport(CoreLocation) && os(iOS)
+        locationCollector?.configure(enabled: enabled, filmingWalkMode: isFilmingWalkModeEnabled)
+        if let summary = locationCollector?.authorizationSummary {
+            updateLocationAuthorizationLabel(summary)
+        }
+        #endif
+    }
+
+    public func setFilmingWalkModeEnabled(_ enabled: Bool) {
+        if enabled && !isLocationTrackingEnabled {
+            isLocationTrackingEnabled = true
+            userDefaults.set(true, forKey: Self.locationEnabledKey)
+        }
+        isFilmingWalkModeEnabled = enabled
+        userDefaults.set(enabled, forKey: Self.locationFilmingWalkKey)
+        #if canImport(CoreLocation) && os(iOS)
+        locationCollector?.configure(enabled: isLocationTrackingEnabled, filmingWalkMode: enabled)
+        #endif
+    }
+
+    public func flushLocationBufferNow() async {
+        #if canImport(CoreLocation) && os(iOS)
+        await locationCollector?.flushBufferNow()
+        #endif
+        await flushPendingLocationBatches()
+    }
+
+    public func flushPendingLocationBatches() async {
+        guard let transport else {
+            locationOutboxSummary = await locationOutbox.summary()
+            return
+        }
+        let outcome = await locationOutbox.drain(as: Trawl_Location_LocationExportBatch.self) { batch in
+            _ = try await transport.ingestLocationBatch(batch)
+        }
+        switch outcome {
+        case .drained(_, _, let summary),
+             .skippedBusy(let summary),
+             .stoppedOffline(_, let summary),
+             .stoppedAuthOrScope(_, let summary),
+             .stoppedEndpointUnsupported(_, let summary):
+            locationOutboxSummary = summary
+        }
+    }
+
+    #if canImport(CoreLocation) && os(iOS)
+    private func updateLocationAuthorizationLabel(_ summary: LocationAuthorizationSummary) {
+        switch summary {
+        case .notDetermined:
+            locationAuthorizationText = "Not requested"
+        case .deniedOrRestricted:
+            locationAuthorizationText = "Denied in iOS Settings"
+        case .whenInUseOnly:
+            locationAuthorizationText = "While Using (set Always in Settings to hide blue pill)"
+        case .always:
+            locationAuthorizationText = "Always (blue Dynamic Island pill hidden)"
+        }
+    }
+    #endif
 
     public func flushPendingHealthBatches() async {
         guard let healthOutbox, let transport else {
             await refreshOutboxSummary()
             return
         }
+        let before = await healthOutbox.currentSummary()
+        guard before.pendingBatchCount > 0 else {
+            healthDeliverySummary = before
+            return
+        }
+        await diagnosticLog.record(category: "upload", message: "drain started pending=\(before.pendingBatchCount)")
         let summary = await healthOutbox.drain(using: transport) { [weak self] progress in
             await MainActor.run {
                 self?.healthDeliverySummary = progress
+                if self?.isHealthSyncRunning == true {
+                    self?.healthSyncHeadline = "Uploading to \(self?.homeHostName ?? "Mac")"
+                    self?.healthSyncDetail = "\(progress.uploadedBatchCount.formatted()) uploaded · \(progress.pendingBatchCount.formatted()) remaining"
+                }
             }
         }
         healthDeliverySummary = summary
+        if let failure = summary.lastUploadFailureMessage, !failure.isEmpty {
+            await diagnosticLog.record(category: "upload", message: "drain paused pending=\(summary.pendingBatchCount) uploaded=\(summary.uploadedBatchCount) error=\(failure)")
+        } else {
+            await diagnosticLog.record(category: "upload", message: "drain completed pending=\(summary.pendingBatchCount) uploaded=\(summary.uploadedBatchCount)")
+        }
     }
 
     public func enableHealthPushAndSync() async {
@@ -468,10 +810,28 @@ public final class MobileAppStore {
 
         let collector = HealthKitExportCollector(healthStore: healthStore, deviceName: deviceDisplayName)
         do {
+            // Drain any already-queued batches first if connected so prior offline
+            // backlogs start flowing immediately.
+            var drainReachable = isConnectedToHome
+            if drainReachable {
+                await flushPendingHealthBatches()
+                if healthDeliverySummary.lastUploadFailureMessage != nil {
+                    drainReachable = false
+                }
+            }
             let passResult = try await collector.collectDeltasIntoOutbox(
                 anchorStore: healthAnchorStore,
                 outbox: healthOutbox,
+                diagnosticLog: diagnosticLog,
                 timeBudget: timeBudget,
+                onDrainCheckpoint: { [weak self] in
+                    guard let self else { return }
+                    let shouldTry = await MainActor.run {
+                        self.isConnectedToHome && self.healthDeliverySummary.lastUploadFailureMessage == nil
+                    }
+                    guard shouldTry else { return }
+                    await self.flushPendingHealthBatches()
+                },
                 onProgress: { [weak self] progress in
                     await MainActor.run {
                         self?.healthSyncHeadline = progress.phaseDescription
@@ -481,16 +841,22 @@ public final class MobileAppStore {
                 }
             )
             setHealthWaitingForUnlock(passResult.waitingForDeviceUnlock)
-            healthSyncHeadline = "Uploading to \(homeHostName)"
-            healthSyncDetail = "Sending queued Health batches"
-            await flushPendingHealthBatches()
+            if isConnectedToHome {
+                healthSyncHeadline = "Uploading to \(homeHostName)"
+                healthSyncDetail = "Sending queued Health batches"
+                await flushPendingHealthBatches()
+            } else {
+                await refreshOutboxSummary()
+            }
             if passResult.spooledBatchCount > 0 {
                 await refreshHomeStatus()
             }
         } catch is CancellationError {
+            await diagnosticLog.record(category: "health", message: "sync cancelled")
             await refreshOutboxSummary()
         } catch {
             healthSyncError = error.localizedDescription
+            await diagnosticLog.record(category: "health", message: "sync failed: \(error.localizedDescription)")
             Self.logger.error("health push sync failed: \(error.localizedDescription, privacy: .public)")
         }
         #endif
@@ -526,6 +892,45 @@ public final class MobileAppStore {
             }
         }
         #endif
+    }
+
+    /// Watches network path changes (including Tailscale VPN reconnecting) and
+    /// automatically drains queued outbox batches whenever the archive Mac
+    /// becomes reachable again.
+    public func startConnectivityMonitor() {
+        guard !isSamplePreviewStore, pathMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let isSatisfied = path.status == .satisfied
+            let isTailscaleUp = HTTPTrawlClient.hasActiveTailscaleTunnel()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let wasSatisfied = self.lastNetworkPathSatisfied
+                let wasTailscaleUp = self.lastTailscaleTunnelUp
+                self.lastNetworkPathSatisfied = isSatisfied
+                self.lastTailscaleTunnelUp = isTailscaleUp
+                guard isSatisfied, self.isConnectedToHome else { return }
+                let healthSummary = await self.healthOutbox?.currentSummary()
+                let inboxSummary = await self.inboxOutbox.summary()
+                let remindersSummary = await self.remindersOutbox.summary()
+                let locationSummary = await self.locationOutbox.summary()
+                let totalPending = (healthSummary?.pendingBatchCount ?? 0)
+                    + inboxSummary.pendingBatchCount
+                    + remindersSummary.pendingBatchCount
+                    + locationSummary.pendingBatchCount
+                let hadFailure = (healthSummary?.lastUploadFailureMessage != nil)
+                    || (inboxSummary.lastUploadFailureMessage != nil)
+                    || (remindersSummary.lastUploadFailureMessage != nil)
+                    || (locationSummary.lastUploadFailureMessage != nil)
+                let becameReachable = !wasSatisfied || (!wasTailscaleUp && isTailscaleUp)
+                if totalPending > 0 && (becameReachable || hadFailure) {
+                    await self.diagnosticLog.record(category: "network", message: "network/Tailscale satisfied; draining \(totalPending) pending batches across all streams")
+                    await self.flushAllPendingOutboxes()
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "org.opentrawl.ios.path-monitor", qos: .utility))
+        pathMonitor = monitor
     }
 
     public func handleProtectedDataDidBecomeAvailable() {

@@ -17,13 +17,20 @@ struct OpenTrawlApp: App {
             switch phase {
             case .active:
                 Task {
+                    await delegate.store.bootstrapPairFromEnvironmentIfPresent()
                     await delegate.store.refreshHomeStatus()
-                    await delegate.store.flushPendingHealthBatches()
-                    if delegate.store.isHealthPushEnabled {
+                    await delegate.store.flushAllPendingOutboxes()
+                    if delegate.store.isRemindersPushEnabled {
+                        await delegate.store.syncRemindersToHome()
+                    }
+                    if delegate.store.isHealthPushEnabled, !delegate.store.isHealthSyncRunning {
                         await delegate.store.syncHealthToHome(timeBudget: .seconds(30))
                     }
                 }
             case .background:
+                Task { @MainActor in
+                    await delegate.store.flushLocationBufferNow()
+                }
                 MobileBackgroundSyncScheduler.schedule()
             default:
                 break
@@ -47,12 +54,13 @@ struct OpenTrawlRootView: View {
 
             HealthPushView(store: store)
                 .tabItem {
-                    Label("Health Sync", systemImage: "heart.text.square")
+                    Label("Sync", systemImage: "arrow.triangle.2.circlepath.circle")
                 }
                 .tag(MobileAppTab.healthPush)
         }
         .tint(TrawlDesign.Colors.selectBlue)
         .task {
+            await store.bootstrapPairFromEnvironmentIfPresent()
             await store.refreshOutboxSummary()
         }
     }
@@ -69,6 +77,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     ) -> Bool {
         MobileBackgroundSyncScheduler.register(store: store)
         store.startHealthKitBackgroundObservers()
+        store.startConnectivityMonitor()
         unlockObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.protectedDataDidBecomeAvailableNotification,
             object: nil,
@@ -92,7 +101,10 @@ enum MobileBackgroundSyncScheduler {
             Task { @MainActor in
                 schedule()
                 let syncWork = Task { @MainActor in
-                    await store.flushPendingHealthBatches()
+                    await store.flushAllPendingOutboxes()
+                    if store.isRemindersPushEnabled {
+                        await store.syncRemindersToHome()
+                    }
                     if UIApplication.shared.isProtectedDataAvailable, store.isHealthPushEnabled {
                         await store.syncHealthToHome(timeBudget: .seconds(45))
                     }

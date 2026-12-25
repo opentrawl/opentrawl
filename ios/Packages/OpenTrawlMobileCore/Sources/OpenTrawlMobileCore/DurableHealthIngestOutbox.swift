@@ -71,6 +71,7 @@ public actor DurableHealthIngestOutbox {
     private let quarantineDirectoryURL: URL
     private let metadataFileURL: URL
     private var metadata: PersistedMetadata
+    private var isDraining = false
 
     public init(baseDirectoryURL: URL) throws {
         self.baseDirectoryURL = baseDirectoryURL
@@ -146,6 +147,12 @@ public actor DurableHealthIngestOutbox {
         using transport: any RemoteArchiveHomeTransport,
         onProgress: (@Sendable (HealthIngestDeliverySummary) async -> Void)? = nil
     ) async -> HealthIngestDeliverySummary {
+        guard !isDraining else {
+            return currentSummary()
+        }
+        isDraining = true
+        defer { isDraining = false }
+
         let pendingFiles = sortedPendingBatchFiles()
         guard !pendingFiles.isEmpty else {
             return currentSummary()
@@ -154,6 +161,10 @@ public actor DurableHealthIngestOutbox {
         for fileURL in pendingFiles {
             if Task.isCancelled { break }
             let fileName = fileURL.lastPathComponent
+            guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                metadata.pendingRecordCountsByFileName.removeValue(forKey: fileName)
+                continue
+            }
 
             // Separate filesystem read errors (transient: retry later) from
             // protobuf decode errors (permanent: quarantine, never silently delete).
@@ -197,7 +208,7 @@ public actor DurableHealthIngestOutbox {
                 case let .remoteAccessDenied(detail):
                     metadata.tokenRejectedForIngest = true
                     metadata.lastUploadFailureMessage = detail.isEmpty
-                        ? "This pairing token is read-only. Create one with --ingest=health on your Mac."
+                        ? "This pairing token is read-only. Create one with --ingest=all on your Mac."
                         : detail
                     try? persistMetadata()
                     return currentSummary()

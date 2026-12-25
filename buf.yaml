@@ -3,7 +3,10 @@ modules:
   - path: trawlkit/proto
   - path: trawlers/gmail/proto
   - path: trawlers/health/proto
+  - path: trawlers/inbox/proto
+  - path: trawlers/location/proto
   - path: trawlers/money/proto
+  - path: trawlers/reminders/proto
 lint:
   use:
     - STANDARD

@@ -747,6 +747,12 @@ func recordKindString(kind indexcontract.ArchiveRecordKind) string {
 		return "person"
 	case indexcontract.ArchiveRecordKind_ARCHIVE_RECORD_KIND_HEALTH_RECORD:
 		return "health"
+	case indexcontract.ArchiveRecordKind_ARCHIVE_RECORD_KIND_REMINDER:
+		return "reminder"
+	case indexcontract.ArchiveRecordKind_ARCHIVE_RECORD_KIND_INBOX_DOCUMENT:
+		return "inbox"
+	case indexcontract.ArchiveRecordKind_ARCHIVE_RECORD_KIND_LOCATION_RECORD:
+		return "location"
 	default:
 		return "record"
 	}

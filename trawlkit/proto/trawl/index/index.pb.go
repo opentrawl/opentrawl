@@ -38,21 +38,27 @@ const (
 	ArchiveRecordKind_ARCHIVE_RECORD_KIND_FINANCIAL_MOVEMENT ArchiveRecordKind = 7
 	ArchiveRecordKind_ARCHIVE_RECORD_KIND_PERSON             ArchiveRecordKind = 8
 	ArchiveRecordKind_ARCHIVE_RECORD_KIND_HEALTH_RECORD      ArchiveRecordKind = 9
+	ArchiveRecordKind_ARCHIVE_RECORD_KIND_REMINDER           ArchiveRecordKind = 10
+	ArchiveRecordKind_ARCHIVE_RECORD_KIND_INBOX_DOCUMENT     ArchiveRecordKind = 11
+	ArchiveRecordKind_ARCHIVE_RECORD_KIND_LOCATION_RECORD    ArchiveRecordKind = 12
 )
 
 // Enum value maps for ArchiveRecordKind.
 var (
 	ArchiveRecordKind_name = map[int32]string{
-		0: "ARCHIVE_RECORD_KIND_UNSPECIFIED",
-		1: "ARCHIVE_RECORD_KIND_EMAIL",
-		2: "ARCHIVE_RECORD_KIND_CHAT_MESSAGE",
-		3: "ARCHIVE_RECORD_KIND_SOCIAL_POST",
-		4: "ARCHIVE_RECORD_KIND_NOTE",
-		5: "ARCHIVE_RECORD_KIND_CALENDAR_EVENT",
-		6: "ARCHIVE_RECORD_KIND_PHOTO",
-		7: "ARCHIVE_RECORD_KIND_FINANCIAL_MOVEMENT",
-		8: "ARCHIVE_RECORD_KIND_PERSON",
-		9: "ARCHIVE_RECORD_KIND_HEALTH_RECORD",
+		0:  "ARCHIVE_RECORD_KIND_UNSPECIFIED",
+		1:  "ARCHIVE_RECORD_KIND_EMAIL",
+		2:  "ARCHIVE_RECORD_KIND_CHAT_MESSAGE",
+		3:  "ARCHIVE_RECORD_KIND_SOCIAL_POST",
+		4:  "ARCHIVE_RECORD_KIND_NOTE",
+		5:  "ARCHIVE_RECORD_KIND_CALENDAR_EVENT",
+		6:  "ARCHIVE_RECORD_KIND_PHOTO",
+		7:  "ARCHIVE_RECORD_KIND_FINANCIAL_MOVEMENT",
+		8:  "ARCHIVE_RECORD_KIND_PERSON",
+		9:  "ARCHIVE_RECORD_KIND_HEALTH_RECORD",
+		10: "ARCHIVE_RECORD_KIND_REMINDER",
+		11: "ARCHIVE_RECORD_KIND_INBOX_DOCUMENT",
+		12: "ARCHIVE_RECORD_KIND_LOCATION_RECORD",
 	}
 	ArchiveRecordKind_value = map[string]int32{
 		"ARCHIVE_RECORD_KIND_UNSPECIFIED":        0,
@@ -65,6 +71,9 @@ var (
 		"ARCHIVE_RECORD_KIND_FINANCIAL_MOVEMENT": 7,
 		"ARCHIVE_RECORD_KIND_PERSON":             8,
 		"ARCHIVE_RECORD_KIND_HEALTH_RECORD":      9,
+		"ARCHIVE_RECORD_KIND_REMINDER":           10,
+		"ARCHIVE_RECORD_KIND_INBOX_DOCUMENT":     11,
+		"ARCHIVE_RECORD_KIND_LOCATION_RECORD":    12,
 	}
 )
 
@@ -1027,7 +1036,7 @@ const file_trawl_index_index_proto_rawDesc = "" +
 	"\x19deleted_record_references\x18\x03 \x03(\v2/.trawl.identity.CanonicalArchiveRecordReferenceR\x17deletedRecordReferences\x12H\n" +
 	"\ftime_windows\x18\x04 \x03(\v2%.trawl.index.IndexedArchiveTimeWindowR\vtimeWindows\x12B\n" +
 	"\x1dcomplete_snapshot_replacement\x18\x05 \x01(\bR\x1bcompleteSnapshotReplacement\x12,\n" +
-	"\x12next_opaque_cursor\x18\x06 \x01(\tR\x10nextOpaqueCursor*\xfa\x02\n" +
+	"\x12next_opaque_cursor\x18\x06 \x01(\tR\x10nextOpaqueCursor*\xed\x03\n" +
 	"\x11ArchiveRecordKind\x12#\n" +
 	"\x1fARCHIVE_RECORD_KIND_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19ARCHIVE_RECORD_KIND_EMAIL\x10\x01\x12$\n" +
@@ -1038,7 +1047,11 @@ const file_trawl_index_index_proto_rawDesc = "" +
 	"\x19ARCHIVE_RECORD_KIND_PHOTO\x10\x06\x12*\n" +
 	"&ARCHIVE_RECORD_KIND_FINANCIAL_MOVEMENT\x10\a\x12\x1e\n" +
 	"\x1aARCHIVE_RECORD_KIND_PERSON\x10\b\x12%\n" +
-	"!ARCHIVE_RECORD_KIND_HEALTH_RECORD\x10\t*\xa4\x03\n" +
+	"!ARCHIVE_RECORD_KIND_HEALTH_RECORD\x10\t\x12 \n" +
+	"\x1cARCHIVE_RECORD_KIND_REMINDER\x10\n" +
+	"\x12&\n" +
+	"\"ARCHIVE_RECORD_KIND_INBOX_DOCUMENT\x10\v\x12'\n" +
+	"#ARCHIVE_RECORD_KIND_LOCATION_RECORD\x10\f*\xa4\x03\n" +
 	"\x19ObservedArchiveRecordRole\x12,\n" +
 	"(OBSERVED_ARCHIVE_RECORD_ROLE_UNSPECIFIED\x10\x00\x12)\n" +
 	"%OBSERVED_ARCHIVE_RECORD_ROLE_AUTHORED\x10\x01\x12)\n" +

@@ -113,10 +113,13 @@ require (
 	github.com/opentrawl/opentrawl/trawlers/contacts v0.0.0
 	github.com/opentrawl/opentrawl/trawlers/health v0.0.0
 	github.com/opentrawl/opentrawl/trawlers/imessage v0.0.0
+	github.com/opentrawl/opentrawl/trawlers/inbox v0.0.0
+	github.com/opentrawl/opentrawl/trawlers/location v0.0.0
 	github.com/opentrawl/opentrawl/trawlers/mail v0.0.0
 	github.com/opentrawl/opentrawl/trawlers/money v0.0.0
 	github.com/opentrawl/opentrawl/trawlers/notes v0.0.0
 	github.com/opentrawl/opentrawl/trawlers/photos v0.0.0
+	github.com/opentrawl/opentrawl/trawlers/reminders v0.0.0
 	github.com/opentrawl/opentrawl/trawlers/telegram v0.0.0
 	github.com/opentrawl/opentrawl/trawlers/whatsapp v0.0.0
 	github.com/opentrawl/opentrawl/twitter v0.0.0
@@ -148,3 +151,9 @@ replace github.com/opentrawl/opentrawl/twitter => ../trawlers/twitter
 replace github.com/opentrawl/opentrawl/trawlers/mail => ../trawlers/mail
 
 replace github.com/opentrawl/opentrawl/trawlers/health => ../trawlers/health
+
+replace github.com/opentrawl/opentrawl/trawlers/inbox => ../trawlers/inbox
+
+replace github.com/opentrawl/opentrawl/trawlers/location => ../trawlers/location
+
+replace github.com/opentrawl/opentrawl/trawlers/reminders => ../trawlers/reminders

@@ -116,7 +116,18 @@ public struct RemoteArchiveEndpointConfiguration: Sendable, Equatable {
     components.fragment = nil
 
     var path = components.path
-    for suffix in ["/mcp", "/app/status", "/app/search", "/app/open", "/app/photo", "/app/ingest/health", "/healthz"] {
+    for suffix in [
+      "/mcp",
+      "/app/status",
+      "/app/search",
+      "/app/open",
+      "/app/photo",
+      "/app/ingest/health",
+      "/app/ingest/reminders",
+      "/app/ingest/inbox",
+      "/app/ingest/location",
+      "/healthz",
+    ] {
       if path.hasSuffix(suffix) {
         path = String(path.dropLast(suffix.count))
         break
@@ -422,6 +433,41 @@ public struct HTTPTrawlClient: TrawlClient {
   public func ingestHealthBatch(
     _ batch: Trawl_Health_HealthKitExportBatch
   ) async throws -> Trawl_Health_HealthKitExportBatchIngestResponse {
+    try await postProtobuf(path: "/app/ingest/health", requestMessage: batch)
+  }
+
+  public func ingestRemindersBatch(
+    _ batch: Trawl_Reminders_RemindersExportBatch
+  ) async throws -> Trawl_Reminders_RemindersBatchIngestResponse {
+    try await postProtobuf(path: "/app/ingest/reminders", requestMessage: batch)
+  }
+
+  public func ingestInboxBatch(
+    _ batch: Trawl_Inbox_InboxDropBatch,
+    timeout: TimeInterval = 45
+  ) async throws -> Trawl_Inbox_InboxDropIngestResponse {
+    try await postProtobuf(path: "/app/ingest/inbox", requestMessage: batch, timeout: timeout)
+  }
+
+  public func ingestLocationBatch(
+    _ batch: Trawl_Location_LocationExportBatch
+  ) async throws -> Trawl_Location_LocationBatchIngestResponse {
+    try await postProtobuf(path: "/app/ingest/location", requestMessage: batch)
+  }
+
+  public static func hasActiveTailscaleTunnel() -> Bool {
+    #if os(macOS)
+    return true
+    #else
+    return hasActiveTailscaleTunnelInterface()
+    #endif
+  }
+
+  private func postProtobuf<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(
+    path: String,
+    requestMessage: Request,
+    timeout: TimeInterval = HTTPTrawlClient.defaultPhotoTimeout
+  ) async throws -> Response {
     guard !configuration.bearerToken.isEmpty else {
       throw TrawlClientError.remoteAuthenticationRequired
     }
@@ -431,21 +477,21 @@ public struct HTTPTrawlClient: TrawlClient {
     guard var components = URLComponents(url: configuration.serverBaseURL, resolvingAgainstBaseURL: false) else {
       throw TrawlClientError.remoteServerURLInvalid
     }
-    components.path = components.path + "/app/ingest/health"
+    components.path = components.path + path
     guard let requestURL = components.url else {
       throw TrawlClientError.remoteServerURLInvalid
     }
 
     let payload: Data
     do {
-      payload = try batch.serializedData()
+      payload = try requestMessage.serializedData()
     } catch {
       throw TrawlClientError.invalidProtobuf
     }
 
     var request = URLRequest(url: requestURL)
     request.httpMethod = "POST"
-    request.timeoutInterval = Self.defaultPhotoTimeout
+    request.timeoutInterval = timeout
     request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     request.setValue("Bearer \(configuration.bearerToken)", forHTTPHeaderField: "Authorization")
     request.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")
@@ -492,7 +538,7 @@ public struct HTTPTrawlClient: TrawlClient {
     }
 
     do {
-      return try Trawl_Health_HealthKitExportBatchIngestResponse(serializedBytes: data)
+      return try Response(serializedBytes: data)
     } catch {
       throw TrawlClientError.invalidProtobuf
     }

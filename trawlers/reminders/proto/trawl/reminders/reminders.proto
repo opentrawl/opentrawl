@@ -1,0 +1,78 @@
+// Input and stored archive records for the Apple Reminders trawler.
+// Supports both local macOS Apple Reminders SQLite snapshots and incremental
+// iPhone EventKit export batches using one shared canonical schema.
+syntax = "proto3";
+
+package trawl.reminders;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/opentrawl/opentrawl/trawlers/reminders/proto/trawl/reminders;reminders";
+
+// ReminderSourceOrigin identifies which source path supplied a reminder or
+// reminder list observation.
+enum ReminderSourceOrigin {
+  REMINDER_SOURCE_ORIGIN_UNSPECIFIED = 0;
+  REMINDER_SOURCE_ORIGIN_MAC_REMINDERS_SQLITE = 1;
+  REMINDER_SOURCE_ORIGIN_IOS_EVENTKIT = 2;
+}
+
+// ReminderList is one Apple Reminders list observed from macOS Reminders
+// SQLite or iPhone EventKit.
+message ReminderList {
+  string external_identifier = 1;
+  string cloudkit_identifier = 2;
+  string title = 3;
+  string color_hex = 4;
+  string account_name = 5;
+  ReminderSourceOrigin source_origin = 6;
+  google.protobuf.Timestamp last_modified_at = 7;
+}
+
+// ReminderItem is one Apple Reminders item observed from macOS Reminders
+// SQLite or iPhone EventKit.
+message ReminderItem {
+  string external_identifier = 1;
+  string cloudkit_identifier = 2;
+  string list_external_identifier = 3;
+  string list_title = 4;
+  string title = 5;
+  string notes = 6;
+  bool completed = 7;
+  google.protobuf.Timestamp completed_at = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp last_modified_at = 10;
+  google.protobuf.Timestamp due_at = 11;
+  bool all_day = 12;
+  string time_zone = 13;
+  int32 utc_offset_seconds = 14;
+  bool flagged = 15;
+  // RFC 5545 / Apple Reminders priority: 0 = none, 1-4 = high, 5 = medium, 6-9 = low.
+  int32 priority = 16;
+  string parent_reminder_external_identifier = 17;
+  string url = 18;
+  google.protobuf.Timestamp start_at = 19;
+  ReminderSourceOrigin source_origin = 20;
+}
+
+// RemindersExportBatch is one immutable EventKit export batch staged under
+// <stateRoot>/reminders/imports/ (via HTTP ingest or file drop) and replayed
+// idempotently into reminders.db during Update.
+message RemindersExportBatch {
+  string client_batch_identifier = 1;
+  string device_name = 2;
+  google.protobuf.Timestamp exported_at = 3;
+  repeated ReminderList lists = 4;
+  repeated ReminderItem reminders = 5;
+  repeated string deleted_external_identifiers = 6;
+}
+
+// RemindersBatchIngestResponse confirms that an archive home validated and
+// durably staged one RemindersExportBatch for import.
+message RemindersBatchIngestResponse {
+  string batch_identifier = 1;
+  bool duplicate = 2;
+  int64 accepted_list_count = 3;
+  int64 accepted_reminder_count = 4;
+  google.protobuf.Timestamp received_at = 5;
+}

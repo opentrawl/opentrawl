@@ -4,16 +4,29 @@
 	classes = {};
 	objectVersion = 77;
 	objects = {
-		A00000000000000000000001 = {isa = PBXProject; attributes = {LastUpgradeCheck = 2700; BuildIndependentTargetsInParallel = 1;}; buildConfigurationList = A00000000000000000000010; developmentRegion = en; knownRegions = (en, Base); mainGroup = A00000000000000000000003; productRefGroup = A00000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000002); packageReferences = (A00000000000000000000080, A00000000000000000000070); preferredProjectObjectVersion = 77;};
-		A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000030, A00000000000000000000032, A00000000000000000000004); sourceTree = "<group>";};
-		A00000000000000000000004 = {isa = PBXGroup; children = (A00000000000000000000006); name = Products; sourceTree = "<group>";};
+		A00000000000000000000001 = {isa = PBXProject; attributes = {LastUpgradeCheck = 2700; BuildIndependentTargetsInParallel = 1;}; buildConfigurationList = A00000000000000000000010; developmentRegion = en; knownRegions = (en, Base); mainGroup = A00000000000000000000003; productRefGroup = A00000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000002, B00000000000000000000002); packageReferences = (A00000000000000000000080, A00000000000000000000070); preferredProjectObjectVersion = 77;};
+		A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000030, B00000000000000000000030, A00000000000000000000032, A00000000000000000000004); sourceTree = "<group>";};
+		A00000000000000000000004 = {isa = PBXGroup; children = (A00000000000000000000006, B00000000000000000000006); name = Products; sourceTree = "<group>";};
 
-		A00000000000000000000002 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000011; buildPhases = (A00000000000000000000007, A00000000000000000000008, A00000000000000000000009); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (A00000000000000000000030); packageProductDependencies = (A00000000000000000000071, A00000000000000000000081, A00000000000000000000082); name = OpenTrawl; productName = OpenTrawl; productReference = A00000000000000000000006; productType = "com.apple.product-type.application";};
+		A00000000000000000000002 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000011; buildPhases = (A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, B00000000000000000000090); buildRules = (); dependencies = (B00000000000000000000095); fileSystemSynchronizedGroups = (A00000000000000000000030); packageProductDependencies = (A00000000000000000000071, A00000000000000000000081, A00000000000000000000082); name = OpenTrawl; productName = OpenTrawl; productReference = A00000000000000000000006; productType = "com.apple.product-type.application";};
 		A00000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenTrawl.app; sourceTree = BUILT_PRODUCTS_DIR;};
 		A00000000000000000000030 = {isa = PBXFileSystemSynchronizedRootGroup; path = OpenTrawl; sourceTree = "<group>";};
-		A00000000000000000000032 = {isa = PBXGroup; children = (A00000000000000000000033, A00000000000000000000034); path = Config; sourceTree = "<group>";};
+		A00000000000000000000032 = {isa = PBXGroup; children = (A00000000000000000000033, A00000000000000000000034, B00000000000000000000034); path = Config; sourceTree = "<group>";};
 		A00000000000000000000033 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>";};
 		A00000000000000000000034 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OpenTrawl.entitlements; sourceTree = "<group>";};
+		B00000000000000000000034 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OpenTrawlShare.entitlements; sourceTree = "<group>";};
+
+		B00000000000000000000002 = {isa = PBXNativeTarget; buildConfigurationList = B00000000000000000000011; buildPhases = (B00000000000000000000007, B00000000000000000000008, B00000000000000000000009); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (B00000000000000000000030); packageProductDependencies = (B00000000000000000000071, B00000000000000000000081); name = OpenTrawlShare; productName = OpenTrawlShare; productReference = B00000000000000000000006; productType = "com.apple.product-type.app-extension";};
+		B00000000000000000000006 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OpenTrawlShare.appex; sourceTree = BUILT_PRODUCTS_DIR;};
+		B00000000000000000000030 = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (B00000000000000000000031); path = OpenTrawlShare; sourceTree = "<group>";};
+		B00000000000000000000031 = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (Info.plist); target = B00000000000000000000002;};
+		B00000000000000000000007 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		B00000000000000000000008 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (B00000000000000000000073, B00000000000000000000083); runOnlyForDeploymentPostprocessing = 0;};
+		B00000000000000000000009 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		B00000000000000000000090 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (B00000000000000000000091); name = "Embed Foundation Extensions"; runOnlyForDeploymentPostprocessing = 0;};
+		B00000000000000000000091 = {isa = PBXBuildFile; fileRef = B00000000000000000000006; settings = {ATTRIBUTES = (RemoveHeadersOnCopy);};};
+		B00000000000000000000094 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = B00000000000000000000002; remoteInfo = OpenTrawlShare;};
+		B00000000000000000000095 = {isa = PBXTargetDependency; target = B00000000000000000000002; targetProxy = B00000000000000000000094;};
 
 		A00000000000000000000007 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
 		A00000000000000000000008 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000073, A00000000000000000000083, A00000000000000000000084); runOnlyForDeploymentPostprocessing = 0;};
@@ -27,15 +40,23 @@
 		A00000000000000000000014 = {isa = XCBuildConfiguration; buildSettings = {PRODUCT_BUNDLE_IDENTIFIER = org.opentrawl.ios; PRODUCT_NAME = OpenTrawl; INFOPLIST_FILE = Config/Info.plist; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity"; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Config/OpenTrawl.entitlements; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";}; name = Debug;};
 		A00000000000000000000015 = {isa = XCBuildConfiguration; buildSettings = {PRODUCT_BUNDLE_IDENTIFIER = org.opentrawl.ios; PRODUCT_NAME = OpenTrawl; INFOPLIST_FILE = Config/Info.plist; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity"; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Config/OpenTrawl.entitlements; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";}; name = Release;};
 
+		B00000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (B00000000000000000000014, B00000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+		B00000000000000000000014 = {isa = XCBuildConfiguration; buildSettings = {PRODUCT_BUNDLE_IDENTIFIER = org.opentrawl.ios.share; PRODUCT_NAME = OpenTrawlShare; INFOPLIST_FILE = OpenTrawlShare/Info.plist; GENERATE_INFOPLIST_FILE = YES; APPLICATION_EXTENSION_API_ONLY = YES; SKIP_INSTALL = YES; CODE_SIGN_ENTITLEMENTS = Config/OpenTrawlShare.entitlements; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";}; name = Debug;};
+		B00000000000000000000015 = {isa = XCBuildConfiguration; buildSettings = {PRODUCT_BUNDLE_IDENTIFIER = org.opentrawl.ios.share; PRODUCT_NAME = OpenTrawlShare; INFOPLIST_FILE = OpenTrawlShare/Info.plist; GENERATE_INFOPLIST_FILE = YES; APPLICATION_EXTENSION_API_ONLY = YES; SKIP_INSTALL = YES; CODE_SIGN_ENTITLEMENTS = Config/OpenTrawlShare.entitlements; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";}; name = Release;};
+
 		A00000000000000000000070 = {isa = XCLocalSwiftPackageReference; relativePath = Packages/OpenTrawlMobileCore;};
 		A00000000000000000000071 = {isa = XCSwiftPackageProductDependency; package = A00000000000000000000070; productName = OpenTrawlMobileCore;};
 		A00000000000000000000073 = {isa = PBXBuildFile; productRef = A00000000000000000000071;};
+		B00000000000000000000071 = {isa = XCSwiftPackageProductDependency; package = A00000000000000000000070; productName = OpenTrawlMobileCore;};
+		B00000000000000000000073 = {isa = PBXBuildFile; productRef = B00000000000000000000071;};
 
 		A00000000000000000000080 = {isa = XCLocalSwiftPackageReference; relativePath = ../app;};
 		A00000000000000000000081 = {isa = XCSwiftPackageProductDependency; package = A00000000000000000000080; productName = TrawlClient;};
 		A00000000000000000000082 = {isa = XCSwiftPackageProductDependency; package = A00000000000000000000080; productName = TrawlSearchCore;};
 		A00000000000000000000083 = {isa = PBXBuildFile; productRef = A00000000000000000000081;};
 		A00000000000000000000084 = {isa = PBXBuildFile; productRef = A00000000000000000000082;};
+		B00000000000000000000081 = {isa = XCSwiftPackageProductDependency; package = A00000000000000000000080; productName = TrawlClient;};
+		B00000000000000000000083 = {isa = PBXBuildFile; productRef = B00000000000000000000081;};
 	};
 	rootObject = A00000000000000000000001;
 }

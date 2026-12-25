@@ -19,7 +19,7 @@ type TokenCmd struct {
 type TokenCreateCmd struct {
 	Agent   string `arg:"" name:"agent" help:"Name of the agent or device that will use the token"`
 	Sources string `name:"sources" default:"all" placeholder:"TRAWLERS" help:"Sources the token may read, separated by commas, all, or none (for write-only ingest tokens)"`
-	Ingest  string `name:"ingest" default:"" placeholder:"TRAWLERS" help:"Optional comma-separated local sources this device token may push batches into (for example health); default is read-only"`
+	Ingest  string `name:"ingest" default:"" placeholder:"TRAWLERS" help:"Optional comma-separated local sources this device token may push batches into (for example health,reminders,inbox,location, or all); default is read-only"`
 	Relay   bool   `name:"relay" hidden:"" help:"Allow this manual token on the public --relay HTTPS endpoint (default: local and Tailscale only)"`
 }
 
@@ -29,16 +29,23 @@ type TokenRevokeCmd struct {
 	Token string `arg:"" name:"token-id" help:"Token id from trawl token list, such as tok_1a2b3c4d"`
 }
 
-var supportedRemoteIngestSourceIdentities = []string{"health"}
+var supportedRemoteIngestSourceIdentities = []string{"health", "inbox", "location", "reminders"}
 
 func resolveAllowedIngestSources(raw string) ([]string, error) {
-	names := splitTrawlerCSV(raw)
-	if len(names) == 0 {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
 		return nil, nil
+	}
+	names := splitTrawlerCSV(trimmed)
+	if len(names) == 0 {
+		return nil, render.AgentAccessCommandIsWrong("Pass --ingest=all or a comma-separated list of supported ingest sources: " + strings.Join(supportedRemoteIngestSourceIdentities, ", "))
 	}
 	var allowed []string
 	for _, name := range names {
 		normalized := strings.ToLower(strings.TrimSpace(name))
+		if normalized == "all" {
+			return append([]string(nil), supportedRemoteIngestSourceIdentities...), nil
+		}
 		if !slices.Contains(supportedRemoteIngestSourceIdentities, normalized) {
 			return nil, render.AgentAccessCommandIsWrong("Remote ingest is not supported for source " + name + "; supported ingest sources: " + strings.Join(supportedRemoteIngestSourceIdentities, ", "))
 		}

@@ -16,12 +16,18 @@ struct HealthPushView: View {
                 statusSection
                 countsSection
                 actionsSection
+                inboxSection
+                remindersSection
+                locationSection
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Health Sync")
+            .navigationTitle("iPhone Sync")
             .refreshable {
                 await store.refreshOutboxSummary()
-                await store.flushPendingHealthBatches()
+                await store.flushAllPendingOutboxes()
+                if store.isRemindersPushEnabled {
+                    await store.syncRemindersToHome(force: true)
+                }
                 if store.isHealthPushEnabled {
                     await store.syncHealthToHome()
                 }
@@ -87,7 +93,7 @@ struct HealthPushView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Pair with your archive Mac first", systemImage: "macmini")
                         .font(.headline)
-                    Text("Connect on the Mac tab using a token created with `--ingest=health`, then Health batches upload automatically.")
+                    Text("Connect on the Mac tab using a token created with `--ingest=all`, then Health batches upload automatically.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Button("Open Mac Tab") { store.selectedTab = .homeArchive }
@@ -125,7 +131,7 @@ struct HealthPushView: View {
                     Text(message)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Text("Run `trawl token create iphone --sources=all --ingest=health` on \(store.homeHostName), then reconnect on the Mac tab.")
+                    Text("Run `trawl token create iphone --sources=all --ingest=all` on \(store.homeHostName), then reconnect on the Mac tab.")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
@@ -226,6 +232,117 @@ struct HealthPushView: View {
                 Text("New workouts, sleep, and metrics push automatically in the background and whenever you open OpenTrawl.")
             }
         }
+    }
+
+    private var inboxSection: some View {
+        let summary = store.inboxOutboxSummary
+        return Section {
+            LabeledContent("Delivered drops", value: summary.uploadedItemCount.formatted())
+            if summary.pendingBatchCount > 0 {
+                LabeledContent("Queued offline", value: "\(summary.pendingBatchCount) (\(summary.pendingItemCount) items)")
+            }
+            if summary.quarantinedBatchCount > 0 {
+                LabeledContent("Quarantined", value: summary.quarantinedBatchCount.formatted())
+            }
+            if let error = summary.lastUploadFailureMessage, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(TrawlDesign.Colors.warningAmberText)
+            }
+            if summary.pendingBatchCount > 0 {
+                Button {
+                    Task { await store.flushPendingInboxBatches() }
+                } label: {
+                    Label("Upload Pending Drops Now", systemImage: "paperplane.fill")
+                }
+                .disabled(!store.isConnectedToHome)
+            }
+        } header: {
+            Text("Agent Inbox (Share Sheet & Shortcuts)")
+        } footer: {
+            Text("Share PDFs, photos, voice memos, links, or notes from any app into OpenTrawl Inbox. Drops queue offline when Tailscale is off and upload automatically on reconnect.")
+        }
+        .monospacedDigit()
+    }
+
+    private var remindersSection: some View {
+        let summary = store.remindersOutboxSummary
+        return Section {
+            if !store.isRemindersPushEnabled {
+                Button("Turn On Apple Reminders Push") {
+                    Task { await store.enableRemindersPushAndSync() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.orange)
+            } else {
+                LabeledContent("Delivered batches", value: summary.uploadedBatchCount.formatted())
+                if summary.pendingBatchCount > 0 {
+                    LabeledContent("Queued offline", value: summary.pendingBatchCount.formatted())
+                }
+                if let error = store.remindersSyncError ?? summary.lastUploadFailureMessage, !error.isEmpty {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(TrawlDesign.Colors.warningAmberText)
+                }
+                Button {
+                    Task { await store.syncRemindersToHome(force: true) }
+                } label: {
+                    Label(
+                        store.isRemindersSyncRunning ? "Syncing Reminders…" : "Sync Reminders Now",
+                        systemImage: "checklist"
+                    )
+                }
+                .disabled(store.isRemindersSyncRunning || !store.isConnectedToHome)
+            }
+        } header: {
+            Text("Apple Reminders")
+        } footer: {
+            Text("Deduplicates seamlessly with Mac Apple Reminders using the same shared schema.")
+        }
+        .monospacedDigit()
+    }
+
+    private var locationSection: some View {
+        let summary = store.locationOutboxSummary
+        return Section {
+            Toggle(
+                "Passive Location (5m walking tracks)",
+                isOn: Binding(
+                    get: { store.isLocationTrackingEnabled },
+                    set: { store.setLocationTrackingEnabled($0) }
+                )
+            )
+            Toggle(
+                "Filming Walk Boost (1m / 1s continuous)",
+                isOn: Binding(
+                    get: { store.isFilmingWalkModeEnabled },
+                    set: { store.setFilmingWalkModeEnabled($0) }
+                )
+            )
+            LabeledContent("Permission", value: store.locationAuthorizationText)
+            LabeledContent("Delivered points", value: summary.uploadedItemCount.formatted())
+            if summary.pendingBatchCount > 0 {
+                LabeledContent("Queued offline", value: "\(summary.pendingBatchCount) (\(summary.pendingItemCount) points)")
+            }
+            if let error = summary.lastUploadFailureMessage, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(TrawlDesign.Colors.warningAmberText)
+            }
+            if store.isLocationTrackingEnabled {
+                Button {
+                    Task { await store.flushLocationBufferNow() }
+                } label: {
+                    Label("Upload Location Buffer Now", systemImage: "location.fill")
+                }
+                .disabled(!store.isConnectedToHome)
+            }
+        } header: {
+            Text("Location History")
+        } footer: {
+            Text("Uses Always location with the Dynamic Island blue pill hidden, 5m walking fidelity, auto-pause when stationary, and Visit/SLC wakeups.")
+        }
+        .monospacedDigit()
     }
 
     private func enableAndRunBackfill() async {

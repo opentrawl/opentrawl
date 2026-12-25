@@ -23,6 +23,7 @@
     <key>UIBackgroundModes</key>
     <array>
         <string>processing</string>
+        <string>location</string>
     </array>
     <key>NSAppTransportSecurity</key>
     <dict>
@@ -45,5 +46,11 @@
     <string>OpenTrawl reads the Apple Health data you allow, such as workouts, sleep, activity, heart metrics, and body measurements, and sends batches over Tailscale or HTTPS to your own OpenTrawl archive.</string>
     <key>NSHealthUpdateUsageDescription</key>
     <string>OpenTrawl never writes to Apple Health.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>OpenTrawl reads your Apple Reminders lists and items and sends deduplicated batches over Tailscale or HTTPS to your own OpenTrawl archive.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>OpenTrawl records your location history and walking tracks locally and uploads batches over Tailscale or HTTPS to your own OpenTrawl archive.</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>OpenTrawl records passive walking tracks and place visits in the background without showing a constant blue indicator, and sends batches only to your own OpenTrawl archive.</string>
 </dict>
 </plist>

@@ -1,0 +1,46 @@
+// Input and ingest contract for the OpenTrawl Agent Inbox trawler.
+// Accepts immutable drop batches from the iPhone Share Sheet, App Intents,
+// CLI drops, and <stateRoot>/inbox/imports/.
+syntax = "proto3";
+package trawl.inbox;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/opentrawl/opentrawl/trawlers/inbox/proto/trawl/inbox;inbox";
+
+// InboxDropItem is one dropped file, link, note, or voice memo submitted to the
+// OpenTrawl Agent Inbox. Original bytes are archived immutably on disk while
+// derived text extraction is stored separately and remains regenerable.
+message InboxDropItem {
+  string client_item_identifier = 1;
+  google.protobuf.Timestamp dropped_at = 2;
+  string source_device_name = 3;
+  string source_application_name = 4;
+  string title = 5;
+  string user_note = 6;
+  string original_filename = 7;
+  string mime_type = 8;
+  string source_url = 9;
+  string plain_text = 10;
+  bytes content_bytes = 11;
+  string content_sha256_hex = 12;
+  repeated string tags = 13;
+}
+
+// InboxDropBatch is one immutable batch of dropped items staged over HTTP
+// ingest or placed in <stateRoot>/inbox/imports/.
+message InboxDropBatch {
+  string client_batch_identifier = 1;
+  string device_name = 2;
+  google.protobuf.Timestamp exported_at = 3;
+  repeated InboxDropItem items = 4;
+}
+
+// InboxDropIngestResponse confirms that the archive Mac validated and durably
+// staged one InboxDropBatch for replay into inbox.db.
+message InboxDropIngestResponse {
+  string batch_identifier = 1;
+  bool duplicate = 2;
+  int64 accepted_item_count = 3;
+  google.protobuf.Timestamp received_at = 4;
+}
