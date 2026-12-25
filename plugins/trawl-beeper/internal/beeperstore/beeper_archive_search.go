@@ -2,9 +2,6 @@ package beeperstore
 
 import (
 	"context"
-	"database/sql"
-	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlkit"
@@ -128,17 +125,8 @@ func (s *BeeperArchiveStore) ListMessagesAndTotalCount(ctx context.Context, filt
 }
 
 // ListChats lists archived Beeper conversations ordered by last activity descending.
-func (s *BeeperArchiveStore) ListChats(ctx context.Context, limit int, unreadOnly bool, networkFilter string) ([]BeeperArchivedChat, error) {
-	var whereParts []string
+func (s *BeeperArchiveStore) ListChats(ctx context.Context, limit int, unreadOnly bool) ([]BeeperArchivedChat, error) {
 	var args []any
-	if unreadOnly {
-		whereParts = append(whereParts, "unread_count > 0")
-	}
-	if trimmedNet := strings.TrimSpace(networkFilter); trimmedNet != "" {
-		whereParts = append(whereParts, "lower(network) = lower(?)")
-		args = append(args, trimmedNet)
-	}
-
 	var query strings.Builder
 	query.WriteString(`
 select chat_id, local_chat_id, account_id, network, title, chat_type, description,
@@ -146,9 +134,8 @@ select chat_id, local_chat_id, account_id, network, title, chat_type, descriptio
        unread_count, last_activity_unix, updated_at_unix
 from beeper_chats
 `)
-	if len(whereParts) > 0 {
-		query.WriteString(" where ")
-		query.WriteString(strings.Join(whereParts, " and "))
+	if unreadOnly {
+		query.WriteString(" where unread_count > 0")
 	}
 	query.WriteString(" order by last_activity_unix desc, chat_id asc")
 	if limit > 0 {
@@ -460,11 +447,6 @@ func uniqueLowerStrings(values []string) []string {
 	return out
 }
 
-// ErrorsIsNoRows reports whether err represents sql.ErrNoRows.
-func ErrorsIsNoRows(err error) bool {
-	return errors.Is(err, sql.ErrNoRows)
-}
-
 // ParseBeeperCanonicalMessageID extracts the Beeper message ID from a canonical ref.
 func ParseBeeperCanonicalMessageID(ref string) (string, bool) {
 	trimmed := strings.TrimSpace(ref)
@@ -476,9 +458,4 @@ func ParseBeeperCanonicalMessageID(ref string) (string, bool) {
 		return "", false
 	}
 	return id, true
-}
-
-// FormatCountDebug formats basic store counts for run logs.
-func FormatCountDebug(chats int, messages int) string {
-	return fmt.Sprintf("chats=%d messages=%d", chats, messages)
 }

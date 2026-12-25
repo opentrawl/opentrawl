@@ -46,11 +46,8 @@ func (t *BeeperTrawler) Conversations(
 	} else if limit > 0 {
 		limit++
 	}
-	st, err := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveFailure(err)
-	}
-	chats, err := st.ListChats(ctx, limit, q.Unread, "")
+	st := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore)
+	chats, err := st.ListChats(ctx, limit, q.Unread)
 	if err != nil {
 		return nil, err
 	}
@@ -134,10 +131,7 @@ func (t *BeeperTrawler) ListMessages(
 		v := false
 		filter.IsSender = &v
 	}
-	st, err := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveFailure(err)
-	}
+	st := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore)
 	messages, total, err := st.ListMessagesAndTotalCount(ctx, filter)
 	if err != nil {
 		return nil, err

@@ -1,7 +1,5 @@
 package beeperapi
 
-import "time"
-
 // BeeperAccount represents one connected chat account returned by GET /v1/accounts.
 type BeeperAccount struct {
 	AccountID  string              `json:"accountID"`
@@ -20,13 +18,12 @@ type BeeperAccountBridge struct {
 
 // BeeperUser represents a Beeper user identity on an account or chat participant.
 type BeeperUser struct {
-	ID            string `json:"id"`
-	FullName      string `json:"fullName"`
-	Username      string `json:"username"`
-	PhoneNumber   string `json:"phoneNumber"`
-	Email         string `json:"email"`
-	IsSelf        bool   `json:"isSelf"`
-	CannotMessage bool   `json:"cannotMessage"`
+	ID          string `json:"id"`
+	FullName    string `json:"fullName"`
+	Username    string `json:"username"`
+	PhoneNumber string `json:"phoneNumber"`
+	Email       string `json:"email"`
+	IsSelf      bool   `json:"isSelf"`
 }
 
 // BeeperChatParticipant represents one participant entry on a Beeper chat.
@@ -39,9 +36,7 @@ type BeeperChatParticipant struct {
 
 // BeeperChatParticipants wraps the participant list returned with a Beeper chat.
 type BeeperChatParticipants struct {
-	Items   []BeeperChatParticipant `json:"items"`
-	HasMore bool                    `json:"hasMore"`
-	Total   int64                   `json:"total"`
+	Items []BeeperChatParticipant `json:"items"`
 }
 
 // BeeperChatMerge is set on a merged chat, which groups one person's chats
@@ -52,25 +47,23 @@ type BeeperChatMerge struct {
 
 // BeeperChat represents one conversation returned by GET /v1/chats.
 type BeeperChat struct {
-	ID               string                 `json:"id"`
-	LocalChatID      string                 `json:"localChatID"`
-	AccountID        string                 `json:"accountID"`
-	Network          string                 `json:"network"`
-	Title            string                 `json:"title"`
-	Type             string                 `json:"type"`
-	Description      string                 `json:"description"`
-	IsArchived       bool                   `json:"isArchived"`
-	IsLowPriority    bool                   `json:"isLowPriority"`
-	IsMarkedUnread   bool                   `json:"isMarkedUnread"`
-	IsMuted          bool                   `json:"isMuted"`
-	IsPinned         bool                   `json:"isPinned"`
-	IsReadOnly       bool                   `json:"isReadOnly"`
-	LastActivity     string                 `json:"lastActivity"`
-	UnreadCount      int64                  `json:"unreadCount"`
-	Participants     BeeperChatParticipants `json:"participants"`
-	Preview          *BeeperMessage         `json:"preview"`
-	Merge            *BeeperChatMerge       `json:"merge"`
-	MergedIntoChatID string                 `json:"mergedIntoChatID"`
+	ID            string                 `json:"id"`
+	LocalChatID   string                 `json:"localChatID"`
+	AccountID     string                 `json:"accountID"`
+	Network       string                 `json:"network"`
+	Title         string                 `json:"title"`
+	Type          string                 `json:"type"`
+	Description   string                 `json:"description"`
+	IsArchived    bool                   `json:"isArchived"`
+	IsLowPriority bool                   `json:"isLowPriority"`
+	IsMuted       bool                   `json:"isMuted"`
+	IsPinned      bool                   `json:"isPinned"`
+	IsReadOnly    bool                   `json:"isReadOnly"`
+	LastActivity  string                 `json:"lastActivity"`
+	UnreadCount   int64                  `json:"unreadCount"`
+	Participants  BeeperChatParticipants `json:"participants"`
+	Preview       *BeeperMessage         `json:"preview"`
+	Merge         *BeeperChatMerge       `json:"merge"`
 }
 
 // IsMergedContainer reports whether the chat is a synthetic merged container
@@ -82,8 +75,6 @@ func (c BeeperChat) IsMergedContainer() bool {
 // BeeperAttachment represents one media or file attachment on a Beeper message.
 type BeeperAttachment struct {
 	Type          string                        `json:"type"`
-	ID            string                        `json:"id"`
-	Duration      float64                       `json:"duration"`
 	FileName      string                        `json:"fileName"`
 	FileSize      float64                       `json:"fileSize"`
 	IsGif         bool                          `json:"isGif"`
@@ -96,25 +87,18 @@ type BeeperAttachment struct {
 
 // BeeperAttachmentTranscription holds an audio or voice-note transcript when present.
 type BeeperAttachmentTranscription struct {
-	Engine        string `json:"engine"`
 	Transcription string `json:"transcription"`
-	Language      string `json:"language"`
 }
 
 // BeeperLinkPreview represents a link preview attached to a Beeper message.
 type BeeperLinkPreview struct {
-	URL         string `json:"url"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	SiteName    string `json:"siteName"`
+	URL   string `json:"url"`
+	Title string `json:"title"`
 }
 
 // BeeperReaction represents a reaction attached to a Beeper message.
 type BeeperReaction struct {
-	ID            string `json:"id"`
-	ParticipantID string `json:"participantID"`
-	ReactionKey   string `json:"reactionKey"`
-	Emoji         bool   `json:"emoji"`
+	ReactionKey string `json:"reactionKey"`
 }
 
 // BeeperMessage represents one message returned by GET /v1/chats/{chatID}/messages.
@@ -132,7 +116,6 @@ type BeeperMessage struct {
 	IsSender        bool                `json:"isSender"`
 	IsDeleted       bool                `json:"isDeleted"`
 	IsHidden        bool                `json:"isHidden"`
-	IsUnread        bool                `json:"isUnread"`
 	LinkedMessageID string              `json:"linkedMessageID"`
 	Attachments     []BeeperAttachment  `json:"attachments"`
 	Links           []BeeperLinkPreview `json:"links"`
@@ -144,7 +127,6 @@ type BeeperChatsPage struct {
 	Items        []BeeperChat `json:"items"`
 	HasMore      bool         `json:"hasMore"`
 	OldestCursor string       `json:"oldestCursor"`
-	NewestCursor string       `json:"newestCursor"`
 }
 
 // BeeperMessagesPage is one paginated response from GET /v1/chats/{chatID}/messages.
@@ -152,20 +134,4 @@ type BeeperMessagesPage struct {
 	Items        []BeeperMessage `json:"items"`
 	HasMore      bool            `json:"hasMore"`
 	OldestCursor string          `json:"oldestCursor"`
-	NewestCursor string          `json:"newestCursor"`
-}
-
-// ParseBeeperTimestamp parses an RFC3339 or RFC3339Nano timestamp string from
-// the Beeper Desktop API.
-func ParseBeeperTimestamp(raw string) time.Time {
-	if raw == "" {
-		return time.Time{}
-	}
-	if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-		return parsed.UTC()
-	}
-	if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
-		return parsed.UTC()
-	}
-	return time.Time{}
 }

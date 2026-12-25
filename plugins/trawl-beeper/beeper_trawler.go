@@ -172,10 +172,7 @@ func (t *BeeperTrawler) ExportArchiveIndexChanges(
 	sinceOpaqueCursor string,
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
-	st, err := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return archiveFailure(fmt.Errorf("open beeper archive: %w", err))
-	}
+	st := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore)
 	return st.ExportArchiveIndexChanges(ctx, sinceOpaqueCursor, emit)
 }
 

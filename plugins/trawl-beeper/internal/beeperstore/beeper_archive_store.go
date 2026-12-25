@@ -9,12 +9,10 @@ import (
 	"time"
 
 	"github.com/opentrawl/opentrawl/trawlkit"
+	"github.com/opentrawl/opentrawl/trawlkit/archivetime"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	"github.com/opentrawl/opentrawl/trawlkit/state"
 	ckstore "github.com/opentrawl/opentrawl/trawlkit/store"
-
-	// C SQLite via cgo with FTS5 enabled, matching trawlkit/store.
-	_ "github.com/mattn/go-sqlite3"
 )
 
 const (
@@ -23,19 +21,14 @@ const (
 	// BeeperChatRefPrefix is the canonical reference prefix for one archived Beeper conversation.
 	BeeperChatRefPrefix = "beeper:chat/"
 
-	beeperUpdateSource           = "beeper"
-	beeperUpdateEntityType       = "update"
-	beeperStateLastCompletedAt   = "last_completed_update_at"
-	beeperStateLastSyncError     = "last_sync_error"
-	beeperStateLastSyncAttemptAt = "last_sync_attempt_at"
+	beeperUpdateSource         = "beeper"
+	beeperUpdateEntityType     = "update"
+	beeperStateLastCompletedAt = "last_completed_update_at"
 )
 
 // BeeperArchiveStore owns the source-native SQLite archive for trawl-beeper.
 type BeeperArchiveStore struct {
-	store *ckstore.Store
-	db    *sql.DB
-	path  string
-	owned bool
+	db *sql.DB
 }
 
 // BeeperAccountRecord holds one archived Beeper account row.
@@ -132,14 +125,10 @@ type BeeperChatSyncState struct {
 
 // BeeperArchiveStatus summarizes the local Beeper archive state.
 type BeeperArchiveStatus struct {
-	AccountCount    int
 	ChatCount       int
 	MessageCount    int
-	OldestMessageAt time.Time
 	NewestMessageAt time.Time
 	LastCompletedAt time.Time
-	LastSyncError   string
-	LastAttemptAt   time.Time
 }
 
 // BeeperArchivedNetworkSummary summarizes archived volume for one Beeper network.
@@ -224,56 +213,18 @@ func FormatNetworkChatDisplayTitle(network string, chatTitle string) string {
 	return cleanNetwork + " · " + cleanTitle
 }
 
-// Open opens or creates the Beeper SQLite archive at path.
-func Open(ctx context.Context, path string) (*BeeperArchiveStore, error) {
-	trimmed := strings.TrimSpace(path)
-	if trimmed == "" {
-		return nil, errors.New("beeper archive path is required")
-	}
-	st, err := ckstore.Open(ctx, ckstore.Options{Path: trimmed})
-	if err != nil {
+// Use wraps an archive that is open for writing and creates its tables.
+func Use(ctx context.Context, st *ckstore.Store) (*BeeperArchiveStore, error) {
+	archiveStore := &BeeperArchiveStore{db: st.DB()}
+	if err := archiveStore.applySchema(ctx); err != nil {
 		return nil, err
 	}
-	wrapped := &BeeperArchiveStore{store: st, db: st.DB(), path: trimmed, owned: true}
-	if err := wrapped.applySchema(ctx); err != nil {
-		_ = st.Close()
-		return nil, err
-	}
-	return wrapped, nil
+	return archiveStore, nil
 }
 
-// Use wraps an already-opened read-write trawlkit store and ensures the Beeper schema exists.
-func Use(ctx context.Context, st *ckstore.Store, path string) (*BeeperArchiveStore, error) {
-	if st == nil {
-		return nil, errors.New("beeper archive store is not open")
-	}
-	if strings.TrimSpace(path) == "" {
-		path = st.Path()
-	}
-	wrapped := &BeeperArchiveStore{store: st, db: st.DB(), path: path, owned: false}
-	if err := wrapped.applySchema(ctx); err != nil {
-		return nil, err
-	}
-	return wrapped, nil
-}
-
-// UseExisting wraps an already-opened read-only trawlkit store without modifying disk.
-func UseExisting(st *ckstore.Store, path string) (*BeeperArchiveStore, error) {
-	if st == nil {
-		return nil, errors.New("beeper archive store is not open")
-	}
-	if strings.TrimSpace(path) == "" {
-		path = st.Path()
-	}
-	return &BeeperArchiveStore{store: st, db: st.DB(), path: path, owned: false}, nil
-}
-
-// Close closes the underlying store if owned by this wrapper.
-func (s *BeeperArchiveStore) Close() error {
-	if s == nil || s.store == nil || !s.owned {
-		return nil
-	}
-	return s.store.Close()
+// UseExisting wraps an archive that is open for reading.
+func UseExisting(st *ckstore.Store) *BeeperArchiveStore {
+	return &BeeperArchiveStore{db: st.DB()}
 }
 
 func (s *BeeperArchiveStore) applySchema(ctx context.Context) error {
@@ -638,29 +589,9 @@ func (s *BeeperArchiveStore) MessageExists(ctx context.Context, messageID string
 	return true, nil
 }
 
-// RecordUpdateCompleted persists the last successful update timestamp and clears
-// any previous sync error marker.
+// RecordUpdateCompleted persists the time of the last successful update.
 func (s *BeeperArchiveStore) RecordUpdateCompleted(ctx context.Context, completedAt time.Time) error {
-	st := state.New(s.db)
-	ts := completedAt.UTC().Format(time.RFC3339Nano)
-	if err := st.Set(ctx, beeperUpdateSource, beeperUpdateEntityType, beeperStateLastCompletedAt, ts); err != nil {
-		return err
-	}
-	if err := st.Set(ctx, beeperUpdateSource, beeperUpdateEntityType, beeperStateLastSyncAttemptAt, ts); err != nil {
-		return err
-	}
-	return st.Set(ctx, beeperUpdateSource, beeperUpdateEntityType, beeperStateLastSyncError, "")
-}
-
-// RecordSyncAttemptError records a failed sync attempt timestamp and short reason
-// without altering any archived accounts, chats, or messages.
-func (s *BeeperArchiveStore) RecordSyncAttemptError(ctx context.Context, attemptedAt time.Time, errText string) error {
-	st := state.New(s.db)
-	ts := attemptedAt.UTC().Format(time.RFC3339Nano)
-	if err := st.Set(ctx, beeperUpdateSource, beeperUpdateEntityType, beeperStateLastSyncAttemptAt, ts); err != nil {
-		return err
-	}
-	return st.Set(ctx, beeperUpdateSource, beeperUpdateEntityType, beeperStateLastSyncError, strings.TrimSpace(errText))
+	return state.New(s.db).Set(ctx, beeperUpdateSource, beeperUpdateEntityType, beeperStateLastCompletedAt, completedAt.UTC().Format(time.RFC3339Nano))
 }
 
 // OptimizeSearchIndex compacts the FTS5 index after a write run.
@@ -671,40 +602,23 @@ func (s *BeeperArchiveStore) OptimizeSearchIndex(ctx context.Context) error {
 // Status reads aggregate counts and timestamps from the Beeper archive.
 func (s *BeeperArchiveStore) Status(ctx context.Context) (BeeperArchiveStatus, error) {
 	var out BeeperArchiveStatus
-	if err := s.db.QueryRowContext(ctx, `select count(*) from beeper_accounts`).Scan(&out.AccountCount); err != nil {
-		return out, err
-	}
 	if err := s.db.QueryRowContext(ctx, `select count(*) from beeper_chats`).Scan(&out.ChatCount); err != nil {
 		return out, err
 	}
-	var oldestUnix, newestUnix sql.NullInt64
+	var newestUnix int64
 	if err := s.db.QueryRowContext(ctx, `
-select count(*), min(nullif(timestamp_unix, 0)), max(nullif(timestamp_unix, 0))
-from beeper_messages
-where is_hidden = 0
-`).Scan(&out.MessageCount, &oldestUnix, &newestUnix); err != nil {
+select count(*), coalesce(max(timestamp_unix), 0) from beeper_messages where is_hidden = 0
+`).Scan(&out.MessageCount, &newestUnix); err != nil {
 		return out, err
 	}
-	if oldestUnix.Valid {
-		out.OldestMessageAt = timeFromUnix(oldestUnix.Int64)
-	}
-	if newestUnix.Valid {
-		out.NewestMessageAt = timeFromUnix(newestUnix.Int64)
-	}
+	out.NewestMessageAt = timeFromUnix(newestUnix)
 
-	st := state.New(s.db)
-	if rec, ok, err := st.Get(ctx, beeperUpdateSource, beeperUpdateEntityType, beeperStateLastCompletedAt); err == nil && ok {
-		if parsed, parseErr := time.Parse(time.RFC3339Nano, rec.Value); parseErr == nil {
-			out.LastCompletedAt = parsed.UTC()
-		}
+	lastCompleted, ok, err := state.New(s.db).Get(ctx, beeperUpdateSource, beeperUpdateEntityType, beeperStateLastCompletedAt)
+	if err != nil {
+		return out, err
 	}
-	if rec, ok, err := st.Get(ctx, beeperUpdateSource, beeperUpdateEntityType, beeperStateLastSyncError); err == nil && ok {
-		out.LastSyncError = strings.TrimSpace(rec.Value)
-	}
-	if rec, ok, err := st.Get(ctx, beeperUpdateSource, beeperUpdateEntityType, beeperStateLastSyncAttemptAt); err == nil && ok {
-		if parsed, parseErr := time.Parse(time.RFC3339Nano, rec.Value); parseErr == nil {
-			out.LastAttemptAt = parsed.UTC()
-		}
+	if ok {
+		out.LastCompletedAt = archivetime.ParseOptionalRFC3339UTC(lastCompleted.Value)
 	}
 	return out, nil
 }

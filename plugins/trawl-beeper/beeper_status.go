@@ -20,10 +20,7 @@ func (t *BeeperTrawler) Status(ctx context.Context, req *trawlkit.TrawlerCommand
 		return response, nil
 	}
 
-	st, err := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return response, nil
-	}
+	st := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore)
 	summary, err := st.Status(ctx)
 	if err != nil {
 		return response, nil
@@ -55,10 +52,7 @@ func (t *BeeperTrawler) Status(ctx context.Context, req *trawlkit.TrawlerCommand
 }
 
 func (t *BeeperTrawler) runNetworks(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
-	st, err := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveFailure(err)
-	}
+	st := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore)
 	summaries, err := st.ListNetworkSummaries(ctx)
 	if err != nil {
 		return nil, err

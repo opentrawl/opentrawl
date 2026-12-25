@@ -2,7 +2,6 @@ package beeper
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/plugins/trawl-beeper/internal/beeperstore"
@@ -19,10 +18,7 @@ func (t *BeeperTrawler) Search(
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	query trawlkit.Query,
 ) (*search.TrawlerSearchResponse, error) {
-	st, err := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveFailure(fmt.Errorf("open beeper archive: %w", err))
-	}
+	st := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore)
 
 	filter := beeperstore.BeeperMessageQueryFilter{
 		Query:        query.Text,
@@ -100,10 +96,7 @@ func (t *BeeperTrawler) Who(
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	personQuery string,
 ) (*person.TrawlerPersonMatchResponse, error) {
-	st, err := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveFailure(fmt.Errorf("open beeper archive: %w", err))
-	}
+	st := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore)
 	matchedPeople, err := st.ResolveWho(ctx, personQuery)
 	if err != nil {
 		return nil, err
@@ -135,10 +128,7 @@ func (t *BeeperTrawler) CountPersonMessages(
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	request *person.ExactPersonMessageCountRequest,
 ) (*person.ExactPersonMessageCountResponse, error) {
-	st, err := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveFailure(fmt.Errorf("open beeper archive: %w", err))
-	}
+	st := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore)
 	count, err := st.CountSearchMessages(ctx, beeperstore.BeeperMessageQueryFilter{
 		PersonFilter: trawlkit.NewResolvedSearchPersonFilter("", request.GetExactPersonFilterIdentifiers()),
 	})
@@ -153,10 +143,7 @@ func (t *BeeperTrawler) PeopleSnapshot(
 	ctx context.Context,
 	req *trawlkit.TrawlerCommandExecutionRequest,
 ) (*person.TrawlerPeopleSnapshot, error) {
-	st, err := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveFailure(fmt.Errorf("open beeper archive: %w", err))
-	}
+	st := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore)
 	people, err := st.PeopleSnapshotCandidates(ctx)
 	if err != nil {
 		return nil, err

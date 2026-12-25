@@ -2,7 +2,8 @@ package beeper
 
 import (
 	"context"
-	"fmt"
+	"database/sql"
+	"errors"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/plugins/trawl-beeper/internal/beeperstore"
@@ -28,10 +29,7 @@ func (t *BeeperTrawler) OpenCanonicalRecord(
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	canonicalRecordReference *trawlkit.CanonicalArchiveRecordReference,
 ) (*open.OpenRecord, error) {
-	st, err := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveFailure(fmt.Errorf("open beeper archive: %w", err))
-	}
+	st := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore)
 
 	refText := strings.TrimSpace(trawlkit.CanonicalArchiveRecordReferenceText(canonicalRecordReference))
 	if !strings.HasPrefix(refText, beeperTrawlerIdentifier+":") {
@@ -54,7 +52,7 @@ func (t *BeeperTrawler) openBeeperMessage(
 ) (*open.OpenRecord, error) {
 	target, err := st.MessageByID(ctx, messageID)
 	if err != nil {
-		if beeperstore.ErrorsIsNoRows(err) {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, commandFailure(1, "not_found", render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounMessage))
 		}
 		return nil, err

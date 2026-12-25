@@ -10,6 +10,7 @@ import (
 	"github.com/opentrawl/opentrawl/plugins/trawl-beeper/internal/beeperapi"
 	"github.com/opentrawl/opentrawl/plugins/trawl-beeper/internal/beeperstore"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	"github.com/opentrawl/opentrawl/trawlkit/archivetime"
 	updatecontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
 )
@@ -41,7 +42,7 @@ func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommand
 		return nil, usageFailure(render.OptionMustNotBeNegative("max-pages-per-chat"))
 	}
 
-	archiveStore, err := beeperstore.Use(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+	archiveStore, err := beeperstore.Use(ctx, req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return nil, archiveFailure(err)
 	}
@@ -72,7 +73,6 @@ func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommand
 
 	accounts, err := client.ListAccounts(ctx)
 	if err != nil {
-		_ = archiveStore.RecordSyncAttemptError(ctx, time.Now().UTC(), err.Error())
 		return nil, t.beeperRequestFailure(req, err)
 	}
 
@@ -84,7 +84,6 @@ func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommand
 	reportProgress(1, 3, "listing Beeper conversations")
 	allChats, err := fetchAllBeeperChats(ctx, client)
 	if err != nil {
-		_ = archiveStore.RecordSyncAttemptError(ctx, time.Now().UTC(), err.Error())
 		return nil, t.beeperRequestFailure(req, err)
 	}
 
@@ -138,7 +137,6 @@ func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommand
 			maxPages,
 		)
 		if syncErr != nil {
-			_ = archiveStore.RecordSyncAttemptError(ctx, time.Now().UTC(), syncErr.Error())
 			return nil, t.beeperRequestFailure(req, syncErr)
 		}
 		totalInserted += inserted
@@ -393,9 +391,9 @@ func convertBeeperChatAndParticipants(
 	if chatType == "" {
 		chatType = "single"
 	}
-	lastActivity := beeperapi.ParseBeeperTimestamp(chat.LastActivity)
+	lastActivity := archivetime.ParseOptionalRFC3339UTC(chat.LastActivity)
 	if lastActivity.IsZero() && chat.Preview != nil {
-		lastActivity = beeperapi.ParseBeeperTimestamp(chat.Preview.Timestamp)
+		lastActivity = archivetime.ParseOptionalRFC3339UTC(chat.Preview.Timestamp)
 	}
 
 	archived := beeperstore.BeeperArchivedChat{
@@ -444,8 +442,8 @@ func convertBeeperMessage(
 		SenderID:         senderID,
 		SenderName:       senderName,
 		IsSender:         apiMsg.IsSender,
-		Timestamp:        beeperapi.ParseBeeperTimestamp(apiMsg.Timestamp),
-		EditedTimestamp:  beeperapi.ParseBeeperTimestamp(apiMsg.EditedTimestamp),
+		Timestamp:        archivetime.ParseOptionalRFC3339UTC(apiMsg.Timestamp),
+		EditedTimestamp:  archivetime.ParseOptionalRFC3339UTC(apiMsg.EditedTimestamp),
 		MessageType:      strings.TrimSpace(apiMsg.Type),
 		Text:             apiMsg.Text,
 		LinkedMessageID:  strings.TrimSpace(apiMsg.LinkedMessageID),
