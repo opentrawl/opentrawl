@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,7 +66,9 @@ var connectableAgents = []connectableAgent{
 }
 
 type agentMCPConnection struct {
-	transport       string
+	transport string
+	// httpEntryType is the type Claude Code requires in an entry with a url.
+	httpEntryType   string
 	trawlExecutable string
 	serverURL       string
 	bearerToken     string
@@ -78,6 +81,7 @@ type opentrawlStdioMCPServerEntry struct {
 }
 
 type opentrawlHTTPMCPServerEntry struct {
+	Type    string            `json:"type,omitempty"`
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers"`
 }
@@ -163,6 +167,10 @@ func (c *ConnectCmd) Run(r *Runtime) error {
 			continue
 		}
 		seenConfigPaths[configPath] = true
+		httpEntryType := ""
+		if agent.agentCommandName == "claude-code" {
+			httpEntryType = "http"
+		}
 
 		configuration, configErr := buildOrApplyAgentMCPConfiguration(
 			r.stateRoot,
@@ -172,6 +180,7 @@ func (c *ConnectCmd) Run(r *Runtime) error {
 			c.Sources,
 			agentMCPConnection{
 				transport:       c.Transport,
+				httpEntryType:   httpEntryType,
 				trawlExecutable: trawlExecutable,
 				serverURL:       serverURL,
 				bearerToken:     connectPreviewTokenPlaceholder,
@@ -207,6 +216,9 @@ func (c *ConnectCmd) Run(r *Runtime) error {
 		}
 		if c.Transport != "stdio" {
 			nextArgs = append(nextArgs, "--transport", c.Transport)
+			if c.Port != 7391 {
+				nextArgs = append(nextArgs, "--port", strconv.Itoa(c.Port))
+			}
 		}
 		if c.Skill {
 			nextArgs = append(nextArgs, "--skill")
@@ -505,11 +517,8 @@ func extractExistingOpentrawlSection(format connectableAgentConfigFormat, existi
 		return string(encoded), nil
 
 	case connectableAgentConfigFormatCodexTOML:
-		start, end, found := findTOMLTableRange(string(existing), "[mcp_servers.opentrawl]")
-		if !found {
-			return "", nil
-		}
-		return strings.TrimRight(string(existing)[start:end], "\n") + "\n", nil
+		_, opentrawlEntry, _, _ := cutOpentrawlEntryFromCodexConfiguration(string(existing))
+		return opentrawlEntry, nil
 
 	case connectableAgentConfigFormatHermesYAML:
 		section, found := extractYAMLOpentrawlMCPBlock(string(existing))
@@ -567,6 +576,7 @@ func marshalOpentrawlJSONEntry(connection agentMCPConnection) json.RawMessage {
 		return json.RawMessage(bytes.TrimSpace(encoded.Bytes()))
 	}
 	_ = encoder.Encode(opentrawlHTTPMCPServerEntry{
+		Type:    connection.httpEntryType,
 		URL:     connection.serverURL,
 		Headers: map[string]string{"Authorization": "Bearer " + connection.bearerToken},
 	})
@@ -613,36 +623,59 @@ func codexConfigurationText(connection agentMCPConnection) string {
 	return "[mcp_servers.opentrawl]\nurl = " + strconv.Quote(connection.serverURL) + "\nhttp_headers = { Authorization = " + strconv.Quote("Bearer "+connection.bearerToken) + " }\n"
 }
 
-func findTOMLTableRange(text, header string) (int, int, bool) {
-	lines := strings.SplitAfter(text, "\n")
-	offset := 0
-	start := -1
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if start == -1 {
-			if trimmed == header {
-				start = offset
-			}
-		} else if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
-			return start, offset, true
+// codexTableHeadersOfOpentrawlEntry are the tables codexConfigurationText
+// writes. codex mcp add puts env and http_headers in tables of their own, and
+// TOML refuses a file that defines them both there and inline. Other
+// mcp_servers.opentrawl tables, such as tool approvals, belong to the person.
+var codexTableHeadersOfOpentrawlEntry = []string{
+	"[mcp_servers.opentrawl]",
+	"[mcp_servers.opentrawl.env]",
+	"[mcp_servers.opentrawl.http_headers]",
+}
+
+// cutOpentrawlEntryFromCodexConfiguration splits a config.toml around where
+// the opentrawl entry begins. Comments and blank lines at the end of a table
+// stay in the file: they usually describe the table below.
+func cutOpentrawlEntryFromCodexConfiguration(text string) (beforeEntry, opentrawlEntry, afterEntry string, found bool) {
+	var before, entry, after, blankAndCommentLines strings.Builder
+	keep := func(line string) {
+		if found {
+			after.WriteString(line)
+		} else {
+			before.WriteString(line)
 		}
-		offset += len(line)
 	}
-	if start >= 0 {
-		return start, len(text), true
+	insideEntry := false
+	for _, line := range strings.SplitAfter(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") {
+			keep(blankAndCommentLines.String())
+			blankAndCommentLines.Reset()
+			insideEntry = slices.Contains(codexTableHeadersOfOpentrawlEntry, trimmed)
+			found = found || insideEntry
+		}
+		switch {
+		case !insideEntry:
+			keep(line)
+		case trimmed == "" || strings.HasPrefix(trimmed, "#"):
+			blankAndCommentLines.WriteString(line)
+		default:
+			entry.WriteString(blankAndCommentLines.String())
+			blankAndCommentLines.Reset()
+			entry.WriteString(line)
+		}
 	}
-	return 0, 0, false
+	keep(blankAndCommentLines.String())
+	return before.String(), entry.String(), after.String(), found
 }
 
 func upsertCodexMCPServerBytes(existing []byte, table string) []byte {
 	text := string(existing)
-	if start, end, found := findTOMLTableRange(text, "[mcp_servers.opentrawl]"); found {
-		prefix := text[:start]
-		suffix := text[end:]
-		if suffix != "" && !strings.HasPrefix(suffix, "\n") {
+	if before, _, after, found := cutOpentrawlEntryFromCodexConfiguration(text); found {
+		if after != "" && !strings.HasPrefix(after, "\n") {
 			table += "\n"
 		}
-		return []byte(prefix + table + suffix)
+		return []byte(before + table + after)
 	}
 	if len(text) == 0 {
 		return []byte(table)
