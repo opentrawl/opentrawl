@@ -8,63 +8,12 @@ import (
 
 	"github.com/opentrawl/opentrawl/trawlkit"
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
+	ckstore "github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
 const beeperUnifiedIndexBatchSize = 5000
 
-// ExportArchiveIndexChanges streams committed Beeper messages and conversation
-// short references into OpenTrawl's core index.db so Beeper joins unified
-// search, temporal `trawl around`, and hybrid semantic search.
-func (s *BeeperArchiveStore) ExportArchiveIndexChanges(
-	ctx context.Context,
-	sinceOpaqueCursor string,
-	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
-) error {
-	var maxMsgRow, msgCount, editedCount, chatCount int64
-	if err := s.db.QueryRowContext(ctx, `
-select
-	coalesce(max(rowid), 0),
-	count(*),
-	coalesce(sum(case when edited_timestamp_unix > 0 then 1 else 0 end), 0)
-from beeper_messages
-`).Scan(&maxMsgRow, &msgCount, &editedCount); err != nil {
-		if isMissingTableError(err) {
-			return nil
-		}
-		return fmt.Errorf("read beeper message cursor state: %w", err)
-	}
-	if err := s.db.QueryRowContext(ctx, `select count(*) from beeper_chats`).Scan(&chatCount); err != nil {
-		return fmt.Errorf("read beeper chat cursor state: %w", err)
-	}
-
-	nextCursor := fmt.Sprintf("beeper:%d:%d:%d:%d", maxMsgRow, msgCount, editedCount, chatCount)
-	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
-		return nil
-	}
-
-	prevRow, prevMsgCount, prevEditedCount, prevChatCount, ok := parseBeeperIndexCursor(sinceOpaqueCursor)
-	incremental := ok &&
-		msgCount >= prevMsgCount &&
-		editedCount == prevEditedCount &&
-		chatCount >= prevChatCount &&
-		maxMsgRow >= prevRow
-
-	startRow := int64(0)
-	if incremental {
-		startRow = prevRow
-	}
-
-	chatShortRefs, err := s.loadBeeperChatShortRefs(ctx)
-	if err != nil {
-		return err
-	}
-	participantsByChat, err := s.loadChatParticipantsMap(ctx)
-	if err != nil {
-		return err
-	}
-
-	rows, err := s.db.QueryContext(ctx, `
-select
+const beeperIndexedMessageFields = `
 	m.message_id,
 	m.chat_id,
 	coalesce(nullif(m.network, ''), c.network, ''),
@@ -79,6 +28,61 @@ select
 	m.media_title,
 	m.media_transcript,
 	m.links_summary
+`
+
+// ExportArchiveIndexChanges sends messages and the links of conversations to
+// core index.db. It sends only new messages while the ones it sent before are
+// unchanged. After an edit, a deletion or a changed name it sends everything, so
+// that index.db forgets the old words.
+func (s *BeeperArchiveStore) ExportArchiveIndexChanges(
+	ctx context.Context,
+	sinceOpaqueCursor string,
+	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
+) error {
+	var highestMessageRowID, chatCount int64
+	if err := s.db.QueryRowContext(ctx, `
+select (select coalesce(max(rowid), 0) from beeper_messages), (select count(*) from beeper_chats)
+`).Scan(&highestMessageRowID, &chatCount); err != nil {
+		if isMissingTableError(err) {
+			return nil
+		}
+		return fmt.Errorf("read beeper index cursor state: %w", err)
+	}
+
+	previousHighestMessageRowID, previousChatCount, previousFingerprint, ok := parseBeeperIndexCursor(sinceOpaqueCursor)
+	incremental := false
+	if ok {
+		fingerprint, err := s.indexedMessageFingerprint(ctx, previousHighestMessageRowID)
+		if err != nil {
+			return err
+		}
+		incremental = fingerprint == previousFingerprint
+	}
+	if incremental && highestMessageRowID == previousHighestMessageRowID && chatCount == previousChatCount {
+		return nil
+	}
+	fingerprint, err := s.indexedMessageFingerprint(ctx, highestMessageRowID)
+	if err != nil {
+		return err
+	}
+	nextCursor := fmt.Sprintf("beeper:%d:%d:%s", highestMessageRowID, chatCount, fingerprint)
+
+	startRow := int64(0)
+	if incremental {
+		startRow = previousHighestMessageRowID
+	}
+
+	chatShortRefs, err := s.loadBeeperChatShortRefs(ctx)
+	if err != nil {
+		return err
+	}
+	participantsByChat, err := s.loadChatParticipantsMap(ctx)
+	if err != nil {
+		return err
+	}
+
+	rows, err := s.db.QueryContext(ctx, `
+select `+beeperIndexedMessageFields+`
 from beeper_messages m
 left join beeper_chats c on c.chat_id = m.chat_id
 where m.rowid > ? and trim(m.message_id) <> ''
@@ -326,17 +330,33 @@ func buildIndexedParticipants(
 	return out
 }
 
-func parseBeeperIndexCursor(cursor string) (int64, int64, int64, int64, bool) {
+// indexedMessageFingerprint covers what the index gets of the messages up to
+// one row: the messages, their conversations and the names of the people in them.
+func (s *BeeperArchiveStore) indexedMessageFingerprint(ctx context.Context, highestMessageRowID int64) (string, error) {
+	fingerprint, err := ckstore.FingerprintQueryRows(ctx, s.db, fmt.Sprintf(`
+select `+beeperIndexedMessageFields+`,
+	sender.full_name, sender.username, sender.phone_number, sender.email,
+	recipient.full_name, recipient.username, recipient.phone_number, recipient.email
+from beeper_messages m
+left join beeper_chats c on c.chat_id = m.chat_id
+left join beeper_chat_participants sender on sender.chat_id = m.chat_id and sender.user_id = m.sender_id
+left join beeper_chat_participants recipient on m.is_sender = 1 and c.chat_type = 'single'
+	and recipient.chat_id = m.chat_id and recipient.is_self = 0
+where m.rowid <= %d
+order by m.rowid, recipient.user_id
+`, highestMessageRowID))
+	if err != nil {
+		return "", fmt.Errorf("read beeper messages for index cursor: %w", err)
+	}
+	return fingerprint, nil
+}
+
+func parseBeeperIndexCursor(cursor string) (highestMessageRowID, chatCount int64, fingerprint string, ok bool) {
 	parts := strings.Split(cursor, ":")
-	if len(parts) != 5 || parts[0] != "beeper" {
-		return 0, 0, 0, 0, false
+	if len(parts) != 4 || parts[0] != "beeper" {
+		return 0, 0, "", false
 	}
-	a, e1 := strconv.ParseInt(parts[1], 10, 64)
-	b, e2 := strconv.ParseInt(parts[2], 10, 64)
-	c, e3 := strconv.ParseInt(parts[3], 10, 64)
-	d, e4 := strconv.ParseInt(parts[4], 10, 64)
-	if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
-		return 0, 0, 0, 0, false
-	}
-	return a, b, c, d, true
+	highestMessageRowID, rowErr := strconv.ParseInt(parts[1], 10, 64)
+	chatCount, countErr := strconv.ParseInt(parts[2], 10, 64)
+	return highestMessageRowID, chatCount, parts[3], rowErr == nil && countErr == nil
 }
