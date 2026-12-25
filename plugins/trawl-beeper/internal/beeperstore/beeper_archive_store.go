@@ -684,6 +684,7 @@ func (s *BeeperArchiveStore) Status(ctx context.Context) (BeeperArchiveStatus, e
 	if err := s.db.QueryRowContext(ctx, `
 select count(*), min(nullif(timestamp_unix, 0)), max(nullif(timestamp_unix, 0))
 from beeper_messages
+where is_hidden = 0
 `).Scan(&out.MessageCount, &oldestUnix, &newestUnix); err != nil {
 		return out, err
 	}
@@ -718,8 +719,8 @@ select
 	n.network,
 	coalesce((select group_concat(distinct status) from beeper_accounts a where lower(a.network) = lower(n.network) and status <> ''), ''),
 	(select count(*) from beeper_chats c where lower(c.network) = lower(n.network)),
-	(select count(*) from beeper_messages m where lower(m.network) = lower(n.network)),
-	coalesce((select max(timestamp_unix) from beeper_messages m where lower(m.network) = lower(n.network)), 0)
+	(select count(*) from beeper_messages m where m.is_hidden = 0 and lower(m.network) = lower(n.network)),
+	coalesce((select max(timestamp_unix) from beeper_messages m where m.is_hidden = 0 and lower(m.network) = lower(n.network)), 0)
 from (
 	select network from beeper_chats where trim(network) <> ''
 	union

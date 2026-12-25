@@ -74,8 +74,8 @@ select
 	p.phone_number,
 	p.email,
 	coalesce(c.network, ''),
-	(select count(*) from beeper_messages m where c.chat_type = 'single' and m.chat_id = p.chat_id and lower(m.sender_id) <> lower(p.user_id)),
-	coalesce((select max(m.timestamp_unix) from beeper_messages m where c.chat_type = 'single' and m.chat_id = p.chat_id), 0)
+	(select count(*) from beeper_messages m where c.chat_type = 'single' and m.chat_id = p.chat_id and m.is_hidden = 0 and lower(m.sender_id) <> lower(p.user_id)),
+	coalesce((select max(m.timestamp_unix) from beeper_messages m where c.chat_type = 'single' and m.chat_id = p.chat_id and m.is_hidden = 0), 0)
 from beeper_chat_participants p
 left join beeper_chats c on c.chat_id = p.chat_id
 where p.is_self = 0 and trim(p.user_id) <> ''
@@ -134,7 +134,7 @@ select
 	count(*),
 	max(m.timestamp_unix)
 from beeper_messages m
-where m.is_sender = 0 and trim(m.sender_id) <> ''
+where m.is_sender = 0 and m.is_hidden = 0 and trim(m.sender_id) <> ''
 group by m.sender_id
 `)
 	if err != nil {

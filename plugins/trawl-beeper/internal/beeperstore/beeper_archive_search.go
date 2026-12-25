@@ -61,10 +61,8 @@ func (s *BeeperArchiveStore) SearchMessages(ctx context.Context, filter BeeperMe
 		query.WriteString(beeperMessageSelectFields)
 		query.WriteString(", '', '' from beeper_messages m left join beeper_chats c on c.chat_id = m.chat_id")
 	}
-	if whereClause != "" {
-		query.WriteString(" where ")
-		query.WriteString(whereClause)
-	}
+	query.WriteString(" where ")
+	query.WriteString(whereClause)
 	query.WriteString(" order by m.timestamp_unix desc, m.rowid desc")
 	if filter.Limit > 0 {
 		query.WriteString(" limit ?")
@@ -107,10 +105,8 @@ func (s *BeeperArchiveStore) CountSearchMessages(ctx context.Context, filter Bee
 	} else {
 		query.WriteString("select count(*) from beeper_messages m left join beeper_chats c on c.chat_id = m.chat_id")
 	}
-	if whereClause != "" {
-		query.WriteString(" where ")
-		query.WriteString(whereClause)
-	}
+	query.WriteString(" where ")
+	query.WriteString(whereClause)
 	var total int
 	if err := s.db.QueryRowContext(ctx, query.String(), args...).Scan(&total); err != nil {
 		return 0, err
@@ -221,7 +217,7 @@ func (s *BeeperArchiveStore) neighbouringMessages(ctx context.Context, target Be
 select `+beeperMessageSelectFields+`, '', ''
 from beeper_messages m
 left join beeper_chats c on c.chat_id = m.chat_id
-where m.chat_id = ? and `+where+`
+where m.chat_id = ? and m.is_hidden = 0 and `+where+`
 order by `+orderBy+`
 limit ?
 `, target.ChatID, targetTime, targetTime, target.RowID, limit)
@@ -279,7 +275,9 @@ order by lower(coalesce(nullif(full_name, ''), nullif(username, ''), user_id))
 }
 
 func buildBeeperMessageWhereClause(filter BeeperMessageQueryFilter) (string, []any, bool, error) {
-	var parts []string
+	// Beeper marks messages that must not be displayed. They stay in the archive,
+	// and no list, count or search includes them.
+	parts := []string{"m.is_hidden = 0"}
 	var args []any
 	useFTS := false
 

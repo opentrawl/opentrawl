@@ -85,7 +85,7 @@ select (select coalesce(max(rowid), 0) from beeper_messages), (select count(*) f
 select `+beeperIndexedMessageFields+`
 from beeper_messages m
 left join beeper_chats c on c.chat_id = m.chat_id
-where m.rowid > ? and trim(m.message_id) <> ''
+where m.rowid > ? and m.is_hidden = 0 and trim(m.message_id) <> ''
 order by m.rowid
 `, startRow)
 	if err != nil {
@@ -342,7 +342,7 @@ left join beeper_chats c on c.chat_id = m.chat_id
 left join beeper_chat_participants sender on sender.chat_id = m.chat_id and sender.user_id = m.sender_id
 left join beeper_chat_participants recipient on m.is_sender = 1 and c.chat_type = 'single'
 	and recipient.chat_id = m.chat_id and recipient.is_self = 0
-where m.rowid <= %d
+where m.rowid <= %d and m.is_hidden = 0
 order by m.rowid, recipient.user_id
 `, highestMessageRowID))
 	if err != nil {
