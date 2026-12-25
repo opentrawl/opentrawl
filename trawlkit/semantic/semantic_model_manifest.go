@@ -88,6 +88,23 @@ func CheckDefaultModelCachedAndVerified(modelDir string, verifyHashes bool) (boo
 	return true, totalBytes, nil
 }
 
+// DownloadedDefaultModelDirectory returns the directory of the model weights,
+// or an error that says how to download them.
+func DownloadedDefaultModelDirectory() (string, error) {
+	modelDir, err := ResolveDefaultModelCacheDirectory()
+	if err != nil {
+		return "", err
+	}
+	downloaded, _, err := CheckDefaultModelCachedAndVerified(modelDir, false)
+	if err != nil {
+		return "", err
+	}
+	if !downloaded {
+		return "", errors.New("semantic model weights are not cached yet; run `trawl semantic enable` first")
+	}
+	return modelDir, nil
+}
+
 // EnsureDefaultModelDownloaded downloads any missing or corrupted model files
 // into modelDir and verifies every file against its pinned SHA-256 digest.
 func EnsureDefaultModelDownloaded(ctx context.Context, modelDir string) (uint64, error) {

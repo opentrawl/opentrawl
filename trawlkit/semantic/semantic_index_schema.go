@@ -236,6 +236,49 @@ func IsSemanticSearchEnabledAndReady(ctx context.Context, stateRoot string) (boo
 
 // SetSemanticSearchEnabled updates the enabled flag inside semantic.db.
 func SetSemanticSearchEnabled(ctx context.Context, stateRoot string, enabled bool) error {
+	val := "0"
+	if enabled {
+		val = "1"
+	}
+	return writeSemanticSetting(ctx, stateRoot, "enabled", val)
+}
+
+const (
+	defaultSemanticHistoryWindow     = 60 * 24 * time.Hour
+	semanticHistoryWindowMetadataKey = "window_duration_seconds"
+)
+
+// ReadSemanticHistoryWindow returns the history window that every update of
+// semantic.db keeps. Zero means all history.
+func ReadSemanticHistoryWindow(ctx context.Context, stateRoot string) (time.Duration, error) {
+	semStore, err := OpenSemanticIndexReadOnly(ctx, stateRoot)
+	if err != nil {
+		return 0, err
+	}
+	if semStore == nil {
+		return defaultSemanticHistoryWindow, nil
+	}
+	defer func() { _ = semStore.Close() }()
+	metadata, err := readSemanticMetadataMap(ctx, semStore.DB())
+	if err != nil {
+		return 0, fmt.Errorf("read semantic history window: %w", err)
+	}
+	windowSecondsText, stored := metadata[semanticHistoryWindowMetadataKey]
+	if !stored {
+		return defaultSemanticHistoryWindow, nil
+	}
+	windowSeconds, err := strconv.ParseInt(windowSecondsText, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("read semantic history window: %w", err)
+	}
+	return time.Duration(windowSeconds) * time.Second, nil
+}
+
+func SetSemanticHistoryWindow(ctx context.Context, stateRoot string, window time.Duration) error {
+	return writeSemanticSetting(ctx, stateRoot, semanticHistoryWindowMetadataKey, strconv.FormatInt(int64(window/time.Second), 10))
+}
+
+func writeSemanticSetting(ctx context.Context, stateRoot, key, value string) error {
 	semanticWriteMutex.Lock()
 	defer semanticWriteMutex.Unlock()
 
@@ -244,15 +287,10 @@ func SetSemanticSearchEnabled(ctx context.Context, stateRoot string, enabled boo
 		return err
 	}
 	defer func() { _ = st.Close() }()
-
-	val := "0"
-	if enabled {
-		val = "1"
-	}
 	_, err = st.DB().ExecContext(ctx, `
-		insert into semantic_metadata(key, value) values ('enabled', ?)
+		insert into semantic_metadata(key, value) values (?, ?)
 		on conflict(key) do update set value = excluded.value
-	`, val)
+	`, key, value)
 	return err
 }
 

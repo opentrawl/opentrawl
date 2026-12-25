@@ -78,7 +78,7 @@ func (r *Runtime) syncSemanticIndexIncrementallyIfEnabled(ctx context.Context) {
 	if err != nil || !ready {
 		return
 	}
-	if _, buildErr := semantic.BuildOrUpdateSemanticIndexWithStoredWindow(ctx, stateRoot); buildErr != nil {
+	if _, buildErr := semantic.BuildOrUpdateSemanticIndex(ctx, stateRoot, semantic.SemanticBuildOptions{}); buildErr != nil {
 		r.logInfo("semantic_incremental_sync_failed", "error="+logQuote(buildErr.Error()))
 	}
 }

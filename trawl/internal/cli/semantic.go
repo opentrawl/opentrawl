@@ -21,12 +21,12 @@ type SemanticCmd struct {
 type SemanticStatusCmd struct{}
 
 type SemanticEnableCmd struct {
-	Window    string `name:"window" default:"60d" placeholder:"DURATION" help:"Initial history window to embed alongside all Notes (for example 60d, 180d, or all)"`
+	Window    string `name:"window" placeholder:"DURATION" help:"History window to keep embedded alongside all Notes: 60d, 180d or all, for example (default: the window in use, or 60d)"`
 	SkipBuild bool   `name:"skip-build" help:"Verify weights and enable semantic search without running the initial build"`
 }
 
 type SemanticBuildCmd struct {
-	Window  string `name:"window" default:"60d" placeholder:"DURATION" help:"History window to include alongside all Notes (for example 60d, 180d, or all)"`
+	Window  string `name:"window" placeholder:"DURATION" help:"History window to keep embedded alongside all Notes: 60d, 180d or all, for example (default: the window in use, or 60d)"`
 	Trawler string `name:"trawler" placeholder:"TRAWLERS" help:"Limit semantic build to these trawlers (comma-separated)"`
 	Rebuild bool   `name:"rebuild" help:"Re-embed all selected chunks from scratch"`
 }
@@ -48,7 +48,7 @@ func (c *SemanticStatusCmd) Run(r *Runtime) error {
 }
 
 func (c *SemanticEnableCmd) Run(r *Runtime) error {
-	windowDuration, err := parseSemanticWindowFlag(c.Window)
+	enteredWindow, err := enteredSemanticWindow(c.Window)
 	if err != nil {
 		return render.CommandFailureFromTrawler(render.CommandFailureKindCommandIsWrong, err.Error())
 	}
@@ -66,6 +66,11 @@ func (c *SemanticEnableCmd) Run(r *Runtime) error {
 	if err := semantic.SetSemanticSearchEnabled(r.ctx, stateRoot, true); err != nil {
 		return render.CommandFailureFromTrawler(render.CommandFailureKindArchiveOrOperationFailed, err.Error())
 	}
+	if enteredWindow != nil {
+		if err := semantic.SetSemanticHistoryWindow(r.ctx, stateRoot, *enteredWindow); err != nil {
+			return render.CommandFailureFromTrawler(render.CommandFailureKindArchiveOrOperationFailed, err.Error())
+		}
+	}
 	if c.SkipBuild {
 		status, err := semantic.ReadSemanticIndexStatus(r.ctx, stateRoot)
 		if err != nil {
@@ -77,9 +82,7 @@ func (c *SemanticEnableCmd) Run(r *Runtime) error {
 	if err := r.ensureUnifiedIndexBootstrappedForTrawlers(r.ctx, installed); err != nil {
 		return err
 	}
-	report, err := semantic.BuildOrUpdateSemanticIndex(r.ctx, stateRoot, semantic.SemanticBuildOptions{
-		WindowDuration: windowDuration,
-	})
+	report, err := semantic.BuildOrUpdateSemanticIndex(r.ctx, stateRoot, semantic.SemanticBuildOptions{})
 	if err != nil {
 		return render.CommandFailureFromTrawler(render.CommandFailureKindArchiveOrOperationFailed, err.Error())
 	}
@@ -87,7 +90,7 @@ func (c *SemanticEnableCmd) Run(r *Runtime) error {
 }
 
 func (c *SemanticBuildCmd) Run(r *Runtime) error {
-	windowDuration, err := parseSemanticWindowFlag(c.Window)
+	enteredWindow, err := enteredSemanticWindow(c.Window)
 	if err != nil {
 		return render.CommandFailureFromTrawler(render.CommandFailureKindCommandIsWrong, err.Error())
 	}
@@ -109,8 +112,18 @@ func (c *SemanticBuildCmd) Run(r *Runtime) error {
 	if err := r.ensureUnifiedIndexBootstrappedForTrawlers(r.ctx, installed); err != nil {
 		return err
 	}
+	if _, err := semantic.DownloadedDefaultModelDirectory(); err != nil {
+		return render.CommandFailureFromTrawler(render.CommandFailureKindArchiveOrOperationFailed, err.Error())
+	}
+	if err := semantic.SetSemanticSearchEnabled(r.ctx, stateRoot, true); err != nil {
+		return render.CommandFailureFromTrawler(render.CommandFailureKindArchiveOrOperationFailed, err.Error())
+	}
+	if enteredWindow != nil {
+		if err := semantic.SetSemanticHistoryWindow(r.ctx, stateRoot, *enteredWindow); err != nil {
+			return render.CommandFailureFromTrawler(render.CommandFailureKindArchiveOrOperationFailed, err.Error())
+		}
+	}
 	report, err := semantic.BuildOrUpdateSemanticIndex(r.ctx, stateRoot, semantic.SemanticBuildOptions{
-		WindowDuration:  windowDuration,
 		Trawlers:        trawlerFilter,
 		ForceFullRehash: c.Rebuild,
 	})
@@ -138,9 +151,17 @@ func (c *SemanticDisableCmd) Run(r *Runtime) error {
 	return r.output.WriteSemanticSearchDisabled(false)
 }
 
+func enteredSemanticWindow(windowFlag string) (*time.Duration, error) {
+	if strings.TrimSpace(windowFlag) == "" {
+		return nil, nil
+	}
+	window, err := parseSemanticWindowFlag(windowFlag)
+	return &window, err
+}
+
 func parseSemanticWindowFlag(raw string) (time.Duration, error) {
 	s := strings.ToLower(strings.TrimSpace(raw))
-	if s == "" || s == "all" {
+	if s == "all" {
 		return 0, nil
 	}
 	if strings.HasSuffix(s, "d") {

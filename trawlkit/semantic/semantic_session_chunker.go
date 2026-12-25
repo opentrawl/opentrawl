@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opentrawl/opentrawl/trawlkit/store"
 	"github.com/opentrawl/opentrawl/trawlkit/unifiedindex"
 )
 
@@ -24,10 +25,9 @@ const (
 	commitBatchSizeForIndexBuilder = 256
 )
 
-// SemanticBuildOptions controls incremental or bounded semantic index builds.
+// SemanticBuildOptions controls one semantic index build.
 type SemanticBuildOptions struct {
-	WindowDuration  time.Duration // 0 means all history; >0 limits non-notes records to now-WindowDuration.
-	Trawlers        []string      // Optional trawler identity filter.
+	Trawlers        []string // Optional trawler identity filter.
 	ForceFullRehash bool
 }
 
@@ -97,23 +97,20 @@ func BuildOrUpdateSemanticIndex(
 		return SemanticBuildReport{}, err
 	}
 	if indexStore == nil {
-		return SemanticBuildReport{}, errors.New("unified index (index.db) does not exist yet; run `trawl index rebuild` first")
+		return SemanticBuildReport{}, errors.New("no archive has been indexed yet; run `trawl update` first")
 	}
 	defer func() { _ = indexStore.Close() }()
 
-	modelDir, err := ResolveDefaultModelCacheDirectory()
+	modelDir, err := DownloadedDefaultModelDirectory()
 	if err != nil {
 		return SemanticBuildReport{}, err
-	}
-	cached, _, err := CheckDefaultModelCachedAndVerified(modelDir, false)
-	if err != nil {
-		return SemanticBuildReport{}, err
-	}
-	if !cached {
-		return SemanticBuildReport{}, errors.New("semantic model weights are not cached yet; run `trawl semantic enable` first")
 	}
 
-	candidates, err := collectSemanticChunksFromUnifiedIndex(ctx, indexStore.DB(), opts)
+	historyWindow, err := ReadSemanticHistoryWindow(ctx, stateRoot)
+	if err != nil {
+		return SemanticBuildReport{}, err
+	}
+	candidates, err := collectSemanticChunksFromUnifiedIndex(ctx, indexStore.DB(), opts.Trawlers, historyWindow)
 	if err != nil {
 		return SemanticBuildReport{}, err
 	}
@@ -134,10 +131,14 @@ func BuildOrUpdateSemanticIndex(
 	modelChanged := existingMeta["model_identifier"] != DefaultSemanticEmbeddingModelIdentifier ||
 		existingMeta["chunker_schema"] != DefaultSemanticChunkerSchemaName ||
 		existingMeta["embedding_dimensions"] != strconv.Itoa(DefaultSemanticEmbeddingDimensions)
-	if opts.ForceFullRehash || modelChanged {
-		if err := clearAllSemanticChunks(ctx, semStore.DB()); err != nil {
-			return SemanticBuildReport{}, err
-		}
+	switch {
+	case modelChanged:
+		err = clearSemanticChunks(ctx, semStore, nil)
+	case opts.ForceFullRehash:
+		err = clearSemanticChunks(ctx, semStore, opts.Trawlers)
+	}
+	if err != nil {
+		return SemanticBuildReport{}, err
 	}
 
 	existingHashes, err := loadExistingChunkHashes(ctx, semStore.DB())
@@ -202,7 +203,7 @@ func BuildOrUpdateSemanticIndex(
 			pendingVectors = append(pendingVectors, vecs[i])
 		}
 		if len(pendingCandidates) >= commitBatchSizeForIndexBuilder {
-			if err := commitSemanticChunkChanges(ctx, semStore.DB(), pendingCandidates, pendingVectors, nil, opts.WindowDuration); err != nil {
+			if err := commitSemanticChunkChanges(ctx, semStore.DB(), pendingCandidates, pendingVectors, nil); err != nil {
 				return SemanticBuildReport{}, err
 			}
 			pendingCandidates = pendingCandidates[:0]
@@ -210,7 +211,7 @@ func BuildOrUpdateSemanticIndex(
 		}
 	}
 
-	if err := commitSemanticChunkChanges(ctx, semStore.DB(), pendingCandidates, pendingVectors, staleKeys, opts.WindowDuration); err != nil {
+	if err := commitSemanticChunkChanges(ctx, semStore.DB(), pendingCandidates, pendingVectors, staleKeys); err != nil {
 		return SemanticBuildReport{}, err
 	}
 	_ = semStore.Close()
@@ -235,11 +236,12 @@ func BuildOrUpdateSemanticIndex(
 func collectSemanticChunksFromUnifiedIndex(
 	ctx context.Context,
 	indexDB *sql.DB,
-	opts SemanticBuildOptions,
+	trawlerIdentities []string,
+	historyWindow time.Duration,
 ) ([]semanticChunkCandidate, error) {
 	cutoffUnix := int64(0)
-	if opts.WindowDuration > 0 {
-		cutoffUnix = time.Now().Add(-opts.WindowDuration).Unix()
+	if historyWindow > 0 {
+		cutoffUnix = time.Now().Add(-historyWindow).Unix()
 	}
 
 	whereParts := []string{
@@ -247,11 +249,11 @@ func collectSemanticChunksFromUnifiedIndex(
 		`source_role not in ('like', 'other')`,
 	}
 	var args []any
-	if len(opts.Trawlers) > 0 {
-		ph := strings.TrimSuffix(strings.Repeat("?,", len(opts.Trawlers)), ",")
+	if len(trawlerIdentities) > 0 {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(trawlerIdentities)), ",")
 		whereParts = append(whereParts, `trawler in (`+ph+`)`)
-		for _, t := range opts.Trawlers {
-			args = append(args, strings.ToLower(strings.TrimSpace(t)))
+		for _, trawlerIdentity := range trawlerIdentities {
+			args = append(args, strings.ToLower(strings.TrimSpace(trawlerIdentity)))
 		}
 	}
 	if cutoffUnix > 0 {
@@ -461,12 +463,24 @@ func firstNonEmptySemantic(values ...string) string {
 	return ""
 }
 
-func clearAllSemanticChunks(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, `delete from semantic_chunk_members`); err != nil {
-		return err
+// clearSemanticChunks deletes the chunks of the given trawlers, or of every
+// trawler when none is given.
+func clearSemanticChunks(ctx context.Context, semanticStore *store.Store, trawlerIdentities []string) error {
+	clearedChunksSQL := `select chunk_id from semantic_chunks`
+	args := make([]any, 0, len(trawlerIdentities))
+	if len(trawlerIdentities) > 0 {
+		clearedChunksSQL += ` where trawler in (` + strings.TrimSuffix(strings.Repeat("?,", len(trawlerIdentities)), ",") + `)`
+		for _, trawlerIdentity := range trawlerIdentities {
+			args = append(args, strings.ToLower(strings.TrimSpace(trawlerIdentity)))
+		}
 	}
-	_, err := db.ExecContext(ctx, `delete from semantic_chunks`)
-	return err
+	return semanticStore.WithTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `delete from semantic_chunk_members where chunk_id in (`+clearedChunksSQL+`)`, args...); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `delete from semantic_chunks where chunk_id in (`+clearedChunksSQL+`)`, args...)
+		return err
+	})
 }
 
 func loadExistingChunkHashes(ctx context.Context, db *sql.DB) (map[string]string, error) {
@@ -486,35 +500,12 @@ func loadExistingChunkHashes(ctx context.Context, db *sql.DB) (map[string]string
 	return out, rows.Err()
 }
 
-// BuildOrUpdateSemanticIndexWithStoredWindow refreshes semantic.db using the
-// history window persisted from the user's last explicit enable/build call.
-func BuildOrUpdateSemanticIndexWithStoredWindow(
-	ctx context.Context,
-	stateRoot string,
-) (SemanticBuildReport, error) {
-	windowDuration := 60 * 24 * time.Hour
-	if semStore, err := OpenSemanticIndexReadOnly(ctx, stateRoot); err == nil && semStore != nil {
-		if meta, metaErr := readSemanticMetadataMap(ctx, semStore.DB()); metaErr == nil {
-			if raw, ok := meta["window_duration_seconds"]; ok {
-				if secs, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil && secs >= 0 {
-					windowDuration = time.Duration(secs) * time.Second
-				}
-			}
-		}
-		_ = semStore.Close()
-	}
-	return BuildOrUpdateSemanticIndex(ctx, stateRoot, SemanticBuildOptions{
-		WindowDuration: windowDuration,
-	})
-}
-
 func commitSemanticChunkChanges(
 	ctx context.Context,
 	db *sql.DB,
 	upserts []semanticChunkCandidate,
 	vectors [][]byte,
 	staleKeys []string,
-	windowDuration time.Duration,
 ) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -535,11 +526,9 @@ func commitSemanticChunkChanges(
 
 	nowUTC := time.Now().UTC().Format(time.RFC3339)
 	metaPairs := [][2]string{
-		{"enabled", "1"},
 		{"model_identifier", DefaultSemanticEmbeddingModelIdentifier},
 		{"chunker_schema", DefaultSemanticChunkerSchemaName},
 		{"embedding_dimensions", strconv.Itoa(DefaultSemanticEmbeddingDimensions)},
-		{"window_duration_seconds", strconv.FormatInt(int64(windowDuration/time.Second), 10)},
 		{"updated_at_utc", nowUTC},
 	}
 	for _, pair := range metaPairs {
