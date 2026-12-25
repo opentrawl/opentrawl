@@ -2,8 +2,6 @@ package archive
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -42,55 +40,24 @@ order by c.account_name, c.title, c.calendar_id`, activeOrFutureCalendarEventSel
 func (s *Store) SetCalendarOwnerOrPurposeAnnotation(
 	ctx context.Context,
 	calendarIdentifier CalendarIdentifier,
-	annotation CalendarOwnerOrPurposeAnnotation,
-) (Calendar, error) {
-	calendarIdentifier = CalendarIdentifier(strings.TrimSpace(string(calendarIdentifier)))
-	description := strings.TrimSpace(annotation.CalendarOwnerOrPurposeDescription)
-	if calendarIdentifier == "" {
-		return Calendar{}, fmt.Errorf("calendar identifier is required")
-	}
-	if description == "" {
-		return Calendar{}, fmt.Errorf("calendar owner or purpose description cannot be empty")
-	}
-	descriptionStatedDate, err := storedCalendarDateText(
-		annotation.CalendarOwnerOrPurposeDescriptionStatedDate,
-	)
-	if err != nil {
-		return Calendar{}, fmt.Errorf("calendar owner or purpose description stated date: %w", err)
-	}
+	ownerOrPurposeDescription string,
+	statedTime time.Time,
+) error {
 	result, err := s.store.DB().ExecContext(ctx, `
 update calendars
 set meaning = ?, meaning_stated_at = ?
-where calendar_id = ?`, description, descriptionStatedDate, string(calendarIdentifier))
+where calendar_id = ?`, ownerOrPurposeDescription, statedTime.Format(time.DateOnly), string(calendarIdentifier))
 	if err != nil {
-		return Calendar{}, err
+		return err
 	}
 	changed, err := result.RowsAffected()
 	if err != nil {
-		return Calendar{}, err
+		return err
 	}
 	if changed == 0 {
-		return Calendar{}, fmt.Errorf("calendar not found: %s", calendarIdentifier)
+		return fmt.Errorf("calendar not found: %s", calendarIdentifier)
 	}
-	return s.Calendar(ctx, calendarIdentifier)
-}
-
-func (s *Store) Calendar(ctx context.Context, calendarIdentifier CalendarIdentifier) (Calendar, error) {
-	row := s.store.DB().QueryRowContext(ctx, `
-select c.calendar_id, c.source_row_id, c.title, c.type, c.external_id,
-       c.store_id, c.account_name, c.account_type, c.account_disabled,
-       c.meaning, c.meaning_stated_at, count(e.event_uid)
-from calendars c
-left join events e on e.calendar_id = c.calendar_id
-where c.calendar_id = ?
-group by c.calendar_id, c.source_row_id, c.title, c.type, c.external_id,
-         c.store_id, c.account_name, c.account_type, c.account_disabled,
-         c.meaning, c.meaning_stated_at`, strings.TrimSpace(string(calendarIdentifier)))
-	calendar, err := scanCalendar(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Calendar{}, fmt.Errorf("calendar not found: %s", strings.TrimSpace(string(calendarIdentifier)))
-	}
-	return calendar, err
+	return nil
 }
 
 func (s *Store) CalendarWithActiveOrFutureEventCount(
@@ -114,27 +81,6 @@ group by c.calendar_id, c.source_row_id, c.title, c.type, c.external_id,
 
 type calendarScanner interface {
 	Scan(dest ...any) error
-}
-
-func scanCalendar(row calendarScanner) (Calendar, error) {
-	var calendar Calendar
-	var disabled int64
-	var ownerOrPurposeDescription, ownerOrPurposeDescriptionStatedDate string
-	if err := row.Scan(&calendar.ID, &calendar.SourceRowID, &calendar.Title, &calendar.Type, &calendar.ExternalID,
-		&calendar.StoreID, &calendar.AccountName, &calendar.AccountType, &disabled, &ownerOrPurposeDescription,
-		&ownerOrPurposeDescriptionStatedDate, &calendar.EventCount); err != nil {
-		return Calendar{}, err
-	}
-	annotation, err := calendarOwnerOrPurposeAnnotationFromStoredValues(
-		ownerOrPurposeDescription,
-		ownerOrPurposeDescriptionStatedDate,
-	)
-	if err != nil {
-		return Calendar{}, err
-	}
-	calendar.AccountDisabled = disabled != 0
-	calendar.CalendarOwnerOrPurposeAnnotation = annotation
-	return calendar, nil
 }
 
 func scanCalendarWithActiveOrFutureEventCount(row calendarScanner) (Calendar, error) {
@@ -182,19 +128,4 @@ func calendarOwnerOrPurposeAnnotationFromStoredValues(
 			CalendarDayOfMonth:  int32(parsedDescriptionStatedDate.Day()),
 		},
 	}, nil
-}
-
-func storedCalendarDateText(
-	calendarDate CalendarOwnerOrPurposeDescriptionStatedDate,
-) (string, error) {
-	calendarDateText := fmt.Sprintf(
-		"%04d-%02d-%02d",
-		calendarDate.CalendarYear,
-		calendarDate.CalendarMonthNumber,
-		calendarDate.CalendarDayOfMonth,
-	)
-	if _, err := time.Parse("2006-01-02", calendarDateText); err != nil {
-		return "", err
-	}
-	return calendarDateText, nil
 }

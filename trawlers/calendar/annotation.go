@@ -38,19 +38,11 @@ func (c *Crawler) annotateCalendarOwnerOrPurpose(
 	if err != nil {
 		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
 	}
-	today := time.Now()
-	annotatedCalendar, err := archiveStore.SetCalendarOwnerOrPurposeAnnotation(
-		ctx,
-		calendarIdentifier,
-		archive.CalendarOwnerOrPurposeAnnotation{
-			CalendarOwnerOrPurposeDescription: ownerOrPurposeDescription,
-			CalendarOwnerOrPurposeDescriptionStatedDate: archive.CalendarOwnerOrPurposeDescriptionStatedDate{
-				CalendarYear:        int32(today.Year()),
-				CalendarMonthNumber: int32(today.Month()),
-				CalendarDayOfMonth:  int32(today.Day()),
-			},
-		},
-	)
+	now := time.Now()
+	if err := archiveStore.SetCalendarOwnerOrPurposeAnnotation(ctx, calendarIdentifier, ownerOrPurposeDescription, now); err != nil {
+		return nil, err
+	}
+	annotatedCalendar, err := archiveStore.CalendarWithActiveOrFutureEventCount(ctx, calendarIdentifier, now)
 	if err != nil {
 		return nil, err
 	}
