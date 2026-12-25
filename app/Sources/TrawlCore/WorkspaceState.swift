@@ -161,12 +161,10 @@ public struct AppOperabilityState: Sendable, Equatable {
 
     if let failure = operationFailure {
       let lowerMessage = failure.failureMessage.lowercased()
+      // The two sentences in trawlkit/render for an account that needs signing in.
       if failure.failureCode == .authentication
-        || ((id == "twitter" || id == "x")
-          && (lowerMessage.contains("no longer accepts")
-            || lowerMessage.contains("sign in")
-            || lowerMessage.contains("cookie")
-            || lowerMessage.contains("auth")))
+        || lowerMessage.hasSuffix("is not connected.")
+        || lowerMessage.contains("no longer accepts")
       {
         return signInState(id: id, count: count)
       }
@@ -174,7 +172,6 @@ public struct AppOperabilityState: Sendable, Equatable {
       if failure.failureCode == .permission
         || lowerMessage.contains("operation not permitted")
         || lowerMessage.contains("permission")
-        || lowerMessage.contains("snapshot sqlite")
         || lowerMessage.contains("store could not be read")
       {
         return permissionState(id: id, name: name, count: count)

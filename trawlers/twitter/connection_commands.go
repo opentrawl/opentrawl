@@ -223,12 +223,14 @@ func (r *runtime) webSessionError(err error) error {
 		return render.AccountProviderNoLongerAcceptsConnection(twitterAccountProviderName, twitterDisplayName)
 	case errors.As(err, &rateLimited):
 		return r.contractError("rate_limited", rateLimited.Error())
-	case errors.Is(err, xweb.ErrWebSessionMissing):
+	case errors.Is(err, xweb.ErrWebSessionMissing),
+		errors.Is(err, xweb.ErrWebSessionIncomplete),
+		errors.Is(err, xweb.ErrWebSessionInvalid),
+		errors.Is(err, xweb.ErrWebSessionPermissions):
+		if r.log != nil {
+			_ = r.log.Warn("xweb_session_unusable", err.Error())
+		}
 		return render.TrawlerIsNotConnected(twitterDisplayName)
-	case errors.Is(err, xweb.ErrWebSessionIncomplete), errors.Is(err, xweb.ErrWebSessionInvalid):
-		return r.contractError("credentials_missing", err.Error())
-	case errors.Is(err, xweb.ErrWebSessionPermissions):
-		return r.contractError("credentials_missing", "X web session file has unsafe permissions")
 	default:
 		return err
 	}
