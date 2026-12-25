@@ -45,17 +45,21 @@ prepared candidate and requires the intended tag to be repeated explicitly.
    used.
 
 3. Restore the Sparkle private key to
-   `~/.config/opentrawl/release/sparkle-ed25519-private-key`. Before the first
-   public release only, create the initial key with:
+   `~/.config/opentrawl/release/sparkle-ed25519-private-key`.
+   `app/scripts/setup-release-credentials` refuses a key that does not match
+   `app/Release/SparklePublicKey`. Keep a backup of the private file in an
+   encrypted offline store. Never add it to this repository or GitHub. Losing
+   this key means existing installations cannot trust a replacement update key.
 
-   ```sh
-   app/scripts/setup-release-credentials --create-sparkle-key
-   ```
+4. Put these files in `~/.config/opentrawl/release` with mode 600:
 
-   The command refuses a key that does not match `app/Release/SparklePublicKey`.
-   Back up the private file in an encrypted offline store. Never add it to this
-   repository or GitHub. Once any public version ships, losing this key means
-   existing installations cannot trust a replacement update key.
+   - `org.opentrawl.trawl.provisionprofile`: the Developer ID provisioning
+     profile for `org.opentrawl.trawl`. Both builds embed it and use its app ID,
+     team ID and keychain access groups.
+   - `google-oauth-client-secret`: only the `client_secret` value of the Google
+     desktop OAuth client.
+   - `telegram-api-hash`: the Telegram `api_hash`. Leave it out if
+     `~/.opentrawl/telegram/opentrawl-app-credentials.toml` holds the hash.
 
 ## Prepare an unpublished candidate
 
@@ -67,10 +71,6 @@ devenv shell -- app/scripts/prepare-release \
   --version x.y.z \
   --output "$HOME/Desktop/OpenTrawl-x.y.z-candidate"
 ```
-
-To enable Data Protection Keychain, pass `--provisioning-profile FILE` with
-the Developer ID provisioning profile for `org.opentrawl.trawl`. Both builds
-embed the profile and use its app ID, team ID and keychain access groups.
 
 The command:
 
@@ -147,15 +147,15 @@ app install.
 
 Release builds check the production appcast on launch and hourly thereafter.
 Sparkle verifies the signed download. Once downloaded, the app waits until no
-`trawl` process for the current user and no app archive refresh is running, then
-invokes Sparkle's immediate installation handler. The app relaunches with no
-window. An agent does not need permission for routine installation, update,
-health checks or a release already authorised within its task.
+app archive refresh is running and the current user has no `trawl` process other
+than the archive server that the app itself runs. It then invokes Sparkle's
+immediate installation handler. The app relaunches with no window. An agent does
+not need permission for routine installation, update, health checks or a release
+already authorised within its task.
 
 Before replacing an installed app, preserve its archive and the existing app
 outside this public repository. Do not kill CLI commands to make installation
-proceed. Do not edit a signed bundle's Info.plist. Versions through 0.1.4 need
-one last manual Sparkle installation because they forbid automatic downloads.
+proceed. Do not edit a signed bundle's Info.plist.
 
 Installed acceptance must exercise Sparkle against the exact candidate bytes,
 then inspect the running version, bundled CLI and existing archive. Automatic

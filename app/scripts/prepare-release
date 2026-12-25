@@ -96,7 +96,7 @@ done
 }
 [[ -s "$sparkle_private_key" ]] || {
   echo "prepare-release: missing Sparkle private key: $sparkle_private_key" >&2
-  echo "prepare-release: restore it from backup or run setup-release-credentials --create-sparkle-key before the first public release" >&2
+  echo "prepare-release: restore it from backup" >&2
   exit 1
 }
 if [[ -e "$output" || -L "$output" ]]; then
