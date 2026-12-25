@@ -7,9 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
-	searchcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/search"
 	"github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
@@ -77,10 +75,6 @@ func CleanIndexedPlainText(raw string, maxRunes int) string {
 // Hangul runes are present so SQLite unicode61 tokenizes East Asian substrings.
 func ExpandEastAsianBigrams(text string) string {
 	return store.AppendEastAsianCharacterPairsForFTS5(text)
-}
-
-func isEastAsianScriptRune(r rune) bool {
-	return store.IsEastAsianScriptRune(r)
 }
 
 func TruncateRunes(s string, maxRunes int) string {
@@ -224,145 +218,4 @@ func TokenizeSearchWords(text string) []string {
 		tokens = append(tokens, f)
 	}
 	return tokens
-}
-
-// BuildHighlightedMatchFragments slices a plain-text excerpt around the first
-// matching query token and marks matching spans for canonical rendering.
-func BuildHighlightedMatchFragments(text string, queryTokens []string, maxRunes int) []*searchcontract.SearchMatchTextFragment {
-	clean := strings.TrimSpace(text)
-	if clean == "" {
-		return nil
-	}
-	excerpt := extractExcerptAroundTokens(clean, queryTokens, maxRunes)
-	if len(queryTokens) == 0 {
-		return []*searchcontract.SearchMatchTextFragment{{
-			SearchMatchTextFragmentContent: excerpt,
-		}}
-	}
-	lower := strings.ToLower(excerpt)
-	if len(lower) != len(excerpt) {
-		return []*searchcontract.SearchMatchTextFragment{{
-			SearchMatchTextFragmentContent: excerpt,
-		}}
-	}
-	var fragments []*searchcontract.SearchMatchTextFragment
-	cursor := 0
-	for cursor < len(excerpt) {
-		bestPos := -1
-		bestLen := 0
-		for _, tok := range queryTokens {
-			if tok == "" {
-				continue
-			}
-			absPos := findNextSearchTokenMatch(lower, cursor, tok)
-			if absPos >= 0 {
-				if bestPos == -1 || absPos < bestPos || (absPos == bestPos && len(tok) > bestLen) {
-					bestPos = absPos
-					bestLen = len(tok)
-				}
-			}
-		}
-		if bestPos == -1 {
-			fragments = append(fragments, &searchcontract.SearchMatchTextFragment{
-				SearchMatchTextFragmentContent: excerpt[cursor:],
-			})
-			break
-		}
-		if bestPos > cursor {
-			fragments = append(fragments, &searchcontract.SearchMatchTextFragment{
-				SearchMatchTextFragmentContent: excerpt[cursor:bestPos],
-			})
-		}
-		end := min(bestPos+bestLen, len(excerpt))
-		fragments = append(fragments, &searchcontract.SearchMatchTextFragment{
-			SearchMatchTextFragmentContent:            excerpt[bestPos:end],
-			SearchMatchTextFragmentMatchesSearchQuery: true,
-		})
-		cursor = end
-	}
-	return fragments
-}
-
-func extractExcerptAroundTokens(text string, queryTokens []string, maxRunes int) string {
-	runes := []rune(text)
-	if len(runes) <= maxRunes {
-		return text
-	}
-	lower := strings.ToLower(text)
-	firstByteIdx := -1
-	if len(lower) == len(text) {
-		for _, tok := range queryTokens {
-			if idx := findNextSearchTokenMatch(lower, 0, tok); idx >= 0 && (firstByteIdx == -1 || idx < firstByteIdx) {
-				firstByteIdx = idx
-			}
-		}
-	}
-	if firstByteIdx <= 0 {
-		return string(runes[:maxRunes]) + "…"
-	}
-	matchRuneIdx := len([]rune(text[:firstByteIdx]))
-	start := max(0, matchRuneIdx-maxRunes/3)
-	end := min(len(runes), start+maxRunes)
-	prefix := ""
-	if start > 0 {
-		prefix = "…"
-	}
-	suffix := ""
-	if end < len(runes) {
-		suffix = "…"
-	}
-	return prefix + string(runes[start:end]) + suffix
-}
-
-func findNextSearchTokenMatch(lower string, startOffset int, token string) int {
-	if token == "" || startOffset >= len(lower) {
-		return -1
-	}
-	containsEastAsian := false
-	tokenRunes := 0
-	for _, r := range token {
-		tokenRunes++
-		if isEastAsianScriptRune(r) {
-			containsEastAsian = true
-		}
-	}
-	if containsEastAsian {
-		if rel := strings.Index(lower[startOffset:], token); rel >= 0 {
-			return startOffset + rel
-		}
-		return -1
-	}
-	requireWordEnd := tokenRunes <= 3
-	searchFrom := startOffset
-	for searchFrom < len(lower) {
-		rel := strings.Index(lower[searchFrom:], token)
-		if rel < 0 {
-			return -1
-		}
-		pos := searchFrom + rel
-		end := pos + len(token)
-		startOK := pos == 0
-		if !startOK {
-			prevRune, _ := utf8.DecodeLastRuneInString(lower[:pos])
-			startOK = !isWordHighlightRune(prevRune)
-		}
-		endOK := !requireWordEnd || end == len(lower)
-		if !endOK {
-			nextRune, _ := utf8.DecodeRuneInString(lower[end:])
-			endOK = !isWordHighlightRune(nextRune)
-		}
-		if startOK && endOK {
-			return pos
-		}
-		_, step := utf8.DecodeRuneInString(lower[pos:])
-		if step <= 0 {
-			step = 1
-		}
-		searchFrom = pos + step
-	}
-	return -1
-}
-
-func isWordHighlightRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }

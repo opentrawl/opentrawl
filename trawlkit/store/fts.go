@@ -58,6 +58,11 @@ func ParseFTS5MarkedText(value string) []FTS5TextRun {
 	return runs
 }
 
+// FTS5MarkedMatch marks a match as SQLite's FTS5 snippet function does.
+func FTS5MarkedMatch(value string) string {
+	return fts5MatchStart + value + fts5MatchEnd
+}
+
 func appendFTS5TextRun(runs []FTS5TextRun, text string, matched bool) []FTS5TextRun {
 	if text == "" {
 		return runs
@@ -191,6 +196,31 @@ func AppendEastAsianCharacterPairsForFTS5(text string) string {
 		return text
 	}
 	return text + " " + strings.Join(bigrams, " ")
+}
+
+// WithoutAppendedEastAsianCharacterPairs returns the text that
+// AppendEastAsianCharacterPairsForFTS5 was given.
+func WithoutAppendedEastAsianCharacterPairs(text string) string {
+	if !ContainsEastAsianScript(text) {
+		return text
+	}
+	words := strings.Split(text, " ")
+	firstPossiblePair := len(words)
+	for firstPossiblePair > 0 && isEastAsianCharacterPair(words[firstPossiblePair-1]) {
+		firstPossiblePair--
+	}
+	for pairIndex := max(firstPossiblePair, 1); pairIndex < len(words); pairIndex++ {
+		original := strings.Join(words[:pairIndex], " ")
+		if AppendEastAsianCharacterPairsForFTS5(original) == text {
+			return original
+		}
+	}
+	return text
+}
+
+func isEastAsianCharacterPair(word string) bool {
+	characters := []rune(word)
+	return len(characters) == 2 && IsEastAsianScriptRune(characters[0]) && IsEastAsianScriptRune(characters[1])
 }
 
 func ContainsEastAsianScript(text string) bool {

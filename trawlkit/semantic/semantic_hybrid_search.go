@@ -197,7 +197,7 @@ func SearchSemanticIndex(
 			ConversationKey:  s.conversationKey,
 			ResolvedRef:      s.repResolvedRef,
 			CosineSimilarity: s.cosine,
-			Match:            buildSemanticFederatedMatch(s, link, queryTokens),
+			Match:            buildSemanticFederatedMatch(s, link),
 		})
 	}
 	return hits, nil
@@ -441,7 +441,6 @@ func resolveSemanticShortLinks(
 func buildSemanticFederatedMatch(
 	s scoredSemanticChunk,
 	link string,
-	queryTokens []string,
 ) *federationcontract.FederatedSearchMatch {
 	displayName := firstNonEmptySemantic(s.title, s.displayContext, s.peopleText)
 	pres := &searchcontract.SearchMatchPresentation{
@@ -481,13 +480,11 @@ func buildSemanticFederatedMatch(
 		)
 	}
 	if preview := strings.TrimSpace(s.bodyPreview); preview != "" {
-		fragments := unifiedindex.BuildHighlightedMatchFragments(preview, queryTokens, 220)
-		if len(fragments) > 0 {
-			pres.SearchMatchTextFieldsInDisplayOrder = []*searchcontract.SearchMatchTextField{{
-				SearchMatchTextFieldName:               "",
-				SearchMatchTextFragmentsInDisplayOrder: fragments,
-			}}
-		}
+		pres.SearchMatchTextFieldsInDisplayOrder = []*searchcontract.SearchMatchTextField{{
+			SearchMatchTextFragmentsInDisplayOrder: []*searchcontract.SearchMatchTextFragment{{
+				SearchMatchTextFragmentContent: preview,
+			}},
+		}}
 	}
 	return &federationcontract.FederatedSearchMatch{
 		RecordAnchor: &identity.RecordAnchorIdentifier{
