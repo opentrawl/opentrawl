@@ -53,18 +53,19 @@ func (s *Store) ExportArchiveIndexChanges(
 	}
 	previousHighestMessageRowID, previousDisplayNameFingerprint, previousMessageTextFingerprint, ok := parseIMessageCursor(sinceOpaqueCursor)
 	incremental := false
+	messageTextFingerprint := trawlstore.NewQueryRowsFingerprint()
+	fingerprintedUpToMessageRowID := int64(0)
 	if ok && previousDisplayNameFingerprint == displayNameFingerprint {
-		messageTextFingerprint, err := s.messageTextFingerprint(ctx, previousHighestMessageRowID)
-		if err != nil {
+		if err := s.addMessageTextToFingerprint(ctx, messageTextFingerprint, 0, previousHighestMessageRowID); err != nil {
 			return err
 		}
-		incremental = messageTextFingerprint == previousMessageTextFingerprint
+		fingerprintedUpToMessageRowID = previousHighestMessageRowID
+		incremental = messageTextFingerprint.String() == previousMessageTextFingerprint
 	}
 	if incremental && highestMessageRowID == previousHighestMessageRowID {
 		return nil
 	}
-	messageTextFingerprint, err := s.messageTextFingerprint(ctx, highestMessageRowID)
-	if err != nil {
+	if err := s.addMessageTextToFingerprint(ctx, messageTextFingerprint, fingerprintedUpToMessageRowID, highestMessageRowID); err != nil {
 		return err
 	}
 	nextCursor := fmt.Sprintf("imessage:%d:%s:%s", highestMessageRowID, displayNameFingerprint, messageTextFingerprint)
@@ -198,15 +199,13 @@ func (s *Store) ExportArchiveIndexChanges(
 	return flush(true)
 }
 
-// messageTextFingerprint covers the messages up to one row, so that a newer
-// message does not change it.
-func (s *Store) messageTextFingerprint(ctx context.Context, highestMessageRowID int64) (string, error) {
-	fingerprint, err := trawlstore.FingerprintQueryRows(ctx, s.store.DB(),
-		fmt.Sprintf(`select source_rowid, text from messages where source_rowid <= %d order by source_rowid`, highestMessageRowID))
-	if err != nil {
-		return "", fmt.Errorf("read imessage text for index cursor: %w", err)
+func (s *Store) addMessageTextToFingerprint(ctx context.Context, fingerprint trawlstore.QueryRowsFingerprint, afterMessageRowID, highestMessageRowID int64) error {
+	if err := fingerprint.AddQueryRows(ctx, s.store.DB(),
+		`select source_rowid, text from messages where source_rowid > ? and source_rowid <= ? order by source_rowid`,
+		afterMessageRowID, highestMessageRowID); err != nil {
+		return fmt.Errorf("read imessage text for index cursor: %w", err)
 	}
-	return fingerprint, nil
+	return nil
 }
 
 func (s *Store) loadIMessageChatShortRefs(ctx context.Context) ([]*indexcontract.ShortReferenceOnlyRegistrationEntry, error) {

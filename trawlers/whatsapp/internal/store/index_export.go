@@ -42,18 +42,19 @@ func (s *Store) ExportArchiveIndexChanges(
 	}
 	previousHighestSourcePK, previousDisplayNameFingerprint, previousMessageFingerprint, ok := parseWhatsAppCursor(sinceOpaqueCursor)
 	incremental := false
+	messageFingerprint := ckstore.NewQueryRowsFingerprint()
+	fingerprintedUpToSourcePK := int64(0)
 	if ok && previousDisplayNameFingerprint == displayNameFingerprint {
-		messageFingerprint, err := s.indexedMessageFingerprint(ctx, previousHighestSourcePK)
-		if err != nil {
+		if err := s.addIndexedMessagesToFingerprint(ctx, messageFingerprint, 0, previousHighestSourcePK); err != nil {
 			return err
 		}
-		incremental = messageFingerprint == previousMessageFingerprint
+		fingerprintedUpToSourcePK = previousHighestSourcePK
+		incremental = messageFingerprint.String() == previousMessageFingerprint
 	}
 	if incremental && highestSourcePK == previousHighestSourcePK {
 		return nil
 	}
-	messageFingerprint, err := s.indexedMessageFingerprint(ctx, highestSourcePK)
-	if err != nil {
+	if err := s.addIndexedMessagesToFingerprint(ctx, messageFingerprint, fingerprintedUpToSourcePK, highestSourcePK); err != nil {
 		return err
 	}
 	nextCursor := fmt.Sprintf("whatsapp:%d:%s:%s", highestSourcePK, displayNameFingerprint, messageFingerprint)
@@ -157,18 +158,17 @@ func (s *Store) loadWhatsAppChatShortRefs(ctx context.Context) ([]*indexcontract
 	return out, rows.Err()
 }
 
-// indexedMessageFingerprint covers what the index gets of the messages up to
-// one source key, so that a newer message does not change it. A downloaded file
-// changes the path and size of its media, but not that there is media.
-func (s *Store) indexedMessageFingerprint(ctx context.Context, highestSourcePK int64) (string, error) {
-	fingerprint, err := ckstore.FingerprintQueryRows(ctx, s.db, fmt.Sprintf(`
+// addIndexedMessagesToFingerprint adds what the index gets of the messages. A
+// downloaded file changes the path and size of its media, but not that there is
+// media.
+func (s *Store) addIndexedMessagesToFingerprint(ctx context.Context, fingerprint ckstore.QueryRowsFingerprint, afterSourcePK, highestSourcePK int64) error {
+	if err := fingerprint.AddQueryRows(ctx, s.db, `
 select source_pk, chat_jid, chat_name, msg_id, sender_jid, sender_name, ts, from_me, text, raw_type, message_type, media_type, media_title,
 	media_path <> '' or media_url <> '' or media_size > 0
-from messages where source_pk <= %d order by source_pk`, highestSourcePK))
-	if err != nil {
-		return "", fmt.Errorf("read whatsapp messages for index cursor: %w", err)
+from messages where source_pk > ? and source_pk <= ? order by source_pk`, afterSourcePK, highestSourcePK); err != nil {
+		return fmt.Errorf("read whatsapp messages for index cursor: %w", err)
 	}
-	return fingerprint, nil
+	return nil
 }
 
 func parseWhatsAppCursor(cursor string) (highestSourcePK int64, displayNameFingerprint, messageFingerprint string, ok bool) {

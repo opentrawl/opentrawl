@@ -48,21 +48,22 @@ select (select coalesce(max(rowid), 0) from beeper_messages), (select count(*) f
 
 	previousHighestMessageRowID, previousChatCount, previousFingerprint, ok := parseBeeperIndexCursor(sinceOpaqueCursor)
 	incremental := false
+	messageFingerprint := ckstore.NewQueryRowsFingerprint()
+	fingerprintedUpToMessageRowID := int64(0)
 	if ok {
-		fingerprint, err := s.indexedMessageFingerprint(ctx, previousHighestMessageRowID)
-		if err != nil {
+		if err := s.addIndexedMessagesToFingerprint(ctx, messageFingerprint, 0, previousHighestMessageRowID); err != nil {
 			return err
 		}
-		incremental = fingerprint == previousFingerprint
+		fingerprintedUpToMessageRowID = previousHighestMessageRowID
+		incremental = messageFingerprint.String() == previousFingerprint
 	}
 	if incremental && highestMessageRowID == previousHighestMessageRowID && chatCount == previousChatCount {
 		return nil
 	}
-	fingerprint, err := s.indexedMessageFingerprint(ctx, highestMessageRowID)
-	if err != nil {
+	if err := s.addIndexedMessagesToFingerprint(ctx, messageFingerprint, fingerprintedUpToMessageRowID, highestMessageRowID); err != nil {
 		return err
 	}
-	nextCursor := fmt.Sprintf("beeper:%d:%d:%s", highestMessageRowID, chatCount, fingerprint)
+	nextCursor := fmt.Sprintf("beeper:%d:%d:%s", highestMessageRowID, chatCount, messageFingerprint)
 
 	startRow := int64(0)
 	if incremental {
@@ -327,10 +328,10 @@ func buildIndexedParticipants(
 	return out
 }
 
-// indexedMessageFingerprint covers what the index gets of the messages up to
-// one row: the messages, their conversations and the names of the people in them.
-func (s *BeeperArchiveStore) indexedMessageFingerprint(ctx context.Context, highestMessageRowID int64) (string, error) {
-	fingerprint, err := ckstore.FingerprintQueryRows(ctx, s.db, fmt.Sprintf(`
+// addIndexedMessagesToFingerprint adds what the index gets of the messages: the
+// messages, their conversations and the names of the people in them.
+func (s *BeeperArchiveStore) addIndexedMessagesToFingerprint(ctx context.Context, fingerprint ckstore.QueryRowsFingerprint, afterMessageRowID, highestMessageRowID int64) error {
+	if err := fingerprint.AddQueryRows(ctx, s.db, `
 select `+beeperIndexedMessageFields+`,
 	sender.full_name, sender.username, sender.phone_number, sender.email,
 	recipient.full_name, recipient.username, recipient.phone_number, recipient.email
@@ -339,13 +340,12 @@ left join beeper_chats c on c.chat_id = m.chat_id
 left join beeper_chat_participants sender on sender.chat_id = m.chat_id and sender.user_id = m.sender_id
 left join beeper_chat_participants recipient on m.is_sender = 1 and c.chat_type = 'single'
 	and recipient.chat_id = m.chat_id and recipient.is_self = 0
-where m.rowid <= %d and m.is_hidden = 0
+where m.rowid > ? and m.rowid <= ? and m.is_hidden = 0
 order by m.rowid, recipient.user_id
-`, highestMessageRowID))
-	if err != nil {
-		return "", fmt.Errorf("read beeper messages for index cursor: %w", err)
+`, afterMessageRowID, highestMessageRowID); err != nil {
+		return fmt.Errorf("read beeper messages for index cursor: %w", err)
 	}
-	return fingerprint, nil
+	return nil
 }
 
 func parseBeeperIndexCursor(cursor string) (highestMessageRowID, chatCount int64, fingerprint string, ok bool) {
