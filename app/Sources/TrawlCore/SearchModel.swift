@@ -45,8 +45,9 @@ public enum SearchOpenPhase: Sendable, Equatable {
   case idle
   case loading
   case loaded(OpenResponse, OpenRecord)
-  case failed(String)
-  case timedOut(String)
+  /// The reason, when there is one a person can act on.
+  case failed(String?)
+  case timedOut
 }
 
 @MainActor
@@ -73,9 +74,12 @@ public final class SearchModel {
   public private(set) var committedInput: SearchStateInput?
   public private(set) var timedOutLocally = false
 
+  /// An archive server can return fewer results than asked for. More are then
+  /// not to be had.
   public var canLoadMore: Bool {
     isTruncated
       && !isLoadingMore
+      && resultLimit >= (committedInput?.limit ?? 0)
       && resultLimit < TrawlArchiveSearchRequest.maximumSupportedSearchMatchCount
   }
 
@@ -290,17 +294,18 @@ public final class SearchModel {
         if let record = response.record {
           openPhase = .loaded(response, record)
         } else {
-          openPhase = .failed("OpenTrawl could not open this result.")
+          openPhase = .failed(nil)
         }
       case .partial:
         openPhase = .failed(TrawlClientError.invalidProtobuf.localizedDescription)
       case .failed:
-        if response.failure?.failureCode == .timeout {
-          openPhase = .timedOut(
-            response.failure?.failureMessage ?? "Opening this result timed out.")
-        } else {
-          openPhase = .failed(
-            response.failure?.failureMessage ?? "OpenTrawl could not open this result.")
+        switch response.failure?.failureCode {
+        case .timeout:
+          openPhase = .timedOut
+        case .notFound, .libraryWordedOperationFailure:
+          openPhase = .failed(response.failure?.failureMessage)
+        default:
+          openPhase = .failed(nil)
         }
       }
     } catch is CancellationError {
@@ -310,7 +315,7 @@ public final class SearchModel {
     } catch {
       guard token == openGeneration else { return }
       if let clientError = error as? TrawlClientError, clientError == .timedOut {
-        openPhase = .timedOut(error.localizedDescription)
+        openPhase = .timedOut
       } else {
         openPhase = .failed(error.localizedDescription)
       }

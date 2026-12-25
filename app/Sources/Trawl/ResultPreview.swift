@@ -75,11 +75,11 @@ struct ResultPreview: View {
             .id(matchIdentifier)
           }
         }
-      case .failed:
+      case .failed(let reason):
         ContentUnavailableView(
           OperationalCopy.Record.unavailableTitle,
           systemImage: "exclamationmark.circle",
-          description: Text(OperationalCopy.Record.unavailableDetail)
+          description: Text(reason ?? OperationalCopy.Record.unavailableDetail)
         )
       case .timedOut:
         ContentUnavailableView(
