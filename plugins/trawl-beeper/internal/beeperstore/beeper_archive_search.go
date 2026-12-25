@@ -319,9 +319,10 @@ func buildBeeperPersonFilterClause(personFilter trawlkit.SearchPersonFilter) (st
 	for _, id := range uniqueLowerStrings(exactIDs) {
 		clauses = append(clauses, `(
 			lower(m.sender_id) = lower(?) or
-			c.chat_type = 'single' and exists (
+			exists (
 				select 1 from beeper_chat_participants p
 				where p.chat_id = m.chat_id
+				  and (c.chat_type = 'single' or lower(p.user_id) = lower(m.sender_id))
 				  and (lower(p.user_id) = lower(?) or lower(p.username) = lower(?) or lower(p.phone_number) = lower(?) or lower(p.email) = lower(?))
 			)
 		)`)
