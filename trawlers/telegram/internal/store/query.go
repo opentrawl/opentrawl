@@ -146,11 +146,8 @@ func (s *Store) Messages(ctx context.Context, filter MessageFilter) ([]Message, 
 	return s.messages(ctx, filter, false)
 }
 
-// MessagesBySourcePKs returns only the archived messages identified by the
-// supplied source keys. Update uses this narrow lookup to preserve cloud-derived
-// Telegram fields while merging the much smaller local Postbox cache; loading
-// and humanising the entire lifetime archive on every update would make ordinary
-// incremental work scale with all downloaded history.
+// MessagesBySourcePKs reads only the messages asked for, so that a page of
+// cloud history does not cost a scan of the whole archive.
 func (s *Store) MessagesBySourcePKs(ctx context.Context, sourcePKs []int64) ([]Message, error) {
 	const batchSize = 500 // Stay comfortably below SQLite's variable limit.
 	if len(sourcePKs) == 0 {

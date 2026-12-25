@@ -2,7 +2,6 @@ package telegram
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/opentrawl/opentrawl/trawlers/telegram/internal/historystate"
@@ -55,39 +54,18 @@ func (c *Crawler) updateFullTelegramHistory(ctx context.Context, r *runtime, st 
 		Incremental:      state.Complete,
 		Progress:         progress,
 		DialogBatch: func(checkpoint telegramdesktop.CloudHistoryCheckpoint, result telegramdesktop.ImportResult) error {
-			result.Stats.SourcePath = sourcePath
-			sourcePKs := make([]int64, len(result.Messages))
-			for index := range result.Messages {
-				sourcePKs[index] = result.Messages[index].SourcePK
-			}
-			existing, err := st.MessagesBySourcePKs(ctx, sourcePKs)
-			if err != nil {
+			if err := telegramdesktop.KeepArchivedDetails(ctx, st, contactsByJID, &result); err != nil {
 				return err
 			}
-			existingByPK := make(map[int64]store.Message, len(existing))
-			for _, message := range existing {
-				existingByPK[message.SourcePK] = message
-			}
-			for index := range result.Contacts {
-				result.Contacts[index] = preserveLocalContactFields(result.Contacts[index], contactsByJID[result.Contacts[index].JID])
-				contactsByJID[result.Contacts[index].JID] = result.Contacts[index]
-			}
-			for index := range result.Messages {
-				current, existed := existingByPK[result.Messages[index].SourcePK]
-				if existed {
-					preserveCloudMessageFields(&result.Messages[index], current)
-				}
-				if result.Messages[index].Timestamp.After(chatLatest[result.Messages[index].ChatJID]) {
-					chatLatest[result.Messages[index].ChatJID] = result.Messages[index].Timestamp
+			for _, message := range result.Messages {
+				if message.Timestamp.After(chatLatest[message.ChatJID]) {
+					chatLatest[message.ChatJID] = message.Timestamp
 				}
 			}
 			for index := range result.Chats {
 				result.Chats[index].LastMessageAt = chatLatest[result.Chats[index].JID]
 			}
 			if len(result.Messages) > 0 || !state.Complete {
-				if err := prepareImportResultForWrite(ctx, st, &result); err != nil {
-					return err
-				}
 				counts, err := storeImportResult(ctx, st, &result, "")
 				if err != nil {
 					return err
@@ -121,51 +99,4 @@ func (c *Crawler) updateFullTelegramHistory(ctx context.Context, r *runtime, st 
 		}
 	}
 	return total, nil
-}
-
-// Cloud history carries current Telegram identity fields but not every field
-// decoded from the local Postbox. Preserve local-only data when merging the
-// two projections of the same contact.
-func preserveLocalContactFields(next, current store.Contact) store.Contact {
-	if next.PeerType == "" {
-		next.PeerType = current.PeerType
-	}
-	if next.Phone == "" {
-		next.Phone = current.Phone
-	}
-	if next.FullName == "" {
-		next.FullName = current.FullName
-	}
-	if next.FirstName == "" {
-		next.FirstName = current.FirstName
-	}
-	if next.LastName == "" {
-		next.LastName = current.LastName
-	}
-	if next.Username == "" {
-		next.Username = current.Username
-	}
-	return next
-}
-
-// Cloud history and Postbox describe the same message. Telegram's current
-// message is authoritative for whether media exists; local Postbox remains
-// authoritative for a cached file path and richer local-only metadata.
-func preserveCloudMessageFields(next *store.Message, current store.Message) {
-	if next == nil {
-		return
-	}
-	if next.MediaType != "" && strings.TrimSpace(next.MediaPath) == "" {
-		next.MediaPath = current.MediaPath
-		next.MediaSize = current.MediaSize
-	}
-	if next.MediaType != "" && next.MediaTitle == "" {
-		next.MediaTitle = current.MediaTitle
-	}
-	if next.MetadataType == "" {
-		next.MetadataType = current.MetadataType
-		next.MetadataTitle = current.MetadataTitle
-		next.MetadataURL = current.MetadataURL
-		next.MetadataJSON = current.MetadataJSON
-	}
 }

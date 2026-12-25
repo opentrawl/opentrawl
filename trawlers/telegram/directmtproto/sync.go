@@ -60,6 +60,11 @@ func SyncDirectMTProto(ctx context.Context, sessionPath string, archive *store.S
 		chatsByID[chat.JID] = chat
 	}
 
+	contactsByJID, err := archive.ContactsByJID(ctx)
+	if err != nil {
+		return report, err
+	}
+
 	err = runTelegramSession(ctx, client, func(ctx context.Context) error {
 		self, err := client.Self(ctx)
 		if err != nil {
@@ -79,32 +84,14 @@ func SyncDirectMTProto(ctx context.Context, sessionPath string, archive *store.S
 				if wasComplete && len(batch.Messages) == 0 && checkpoint.NewestMessageID == 0 {
 					return nil
 				}
-				messagePKs := make([]int64, 0, len(batch.Messages))
-				for _, message := range batch.Messages {
-					messagePKs = append(messagePKs, message.SourcePK)
-				}
-				currentMessages, err := archive.MessagesBySourcePKs(ctx, messagePKs)
-				if err != nil {
+				if err := telegramdesktop.KeepArchivedDetails(ctx, archive, contactsByJID, &batch); err != nil {
 					return err
-				}
-				currentMessagesByPK := make(map[int64]store.Message, len(currentMessages))
-				for _, message := range currentMessages {
-					currentMessagesByPK[message.SourcePK] = message
 				}
 				chat := &batch.Chats[0]
 				currentChat := chatsByID[chat.JID]
 				chat.LastMessageAt = currentChat.LastMessageAt
 				chat.UnreadCount = currentChat.UnreadCount
-				for index := range batch.Messages {
-					message := &batch.Messages[index]
-					if current, exists := currentMessagesByPK[message.SourcePK]; exists {
-						if message.MediaType != "" {
-							message.MediaPath = current.MediaPath
-							if current.MediaPath != "" {
-								message.MediaSize = current.MediaSize
-							}
-						}
-					}
+				for _, message := range batch.Messages {
 					if message.Timestamp.After(chat.LastMessageAt) {
 						chat.LastMessageAt = message.Timestamp
 					}
