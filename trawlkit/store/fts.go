@@ -63,6 +63,11 @@ func FTS5MarkedMatch(value string) string {
 	return fts5MatchStart + value + fts5MatchEnd
 }
 
+// FTS5TextWithoutMarks removes the marks of SQLite's FTS5 snippet function.
+func FTS5TextWithoutMarks(value string) string {
+	return strings.NewReplacer(fts5MatchStart, "", fts5MatchEnd, "").Replace(value)
+}
+
 func appendFTS5TextRun(runs []FTS5TextRun, text string, matched bool) []FTS5TextRun {
 	if text == "" {
 		return runs

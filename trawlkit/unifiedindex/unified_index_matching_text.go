@@ -65,10 +65,10 @@ func loadMatchingTextOfIndexedRecordBatch(
 			  AND indexed_archive_records_fts.rowid IN (` + docIDPlaceholders + `)`
 		args = append(args, ftsExpression)
 	}
-	titleByDocID := make(map[int64]string, len(records))
+	recordByDocID := make(map[int64]indexedRecordCandidate, len(records))
 	for _, record := range records {
 		args = append(args, record.docID)
-		titleByDocID[record.docID] = record.title
+		recordByDocID[record.docID] = record
 	}
 	rows, err := db.QueryContext(ctx, textSQL, args...)
 	if err != nil {
@@ -88,11 +88,17 @@ func loadMatchingTextOfIndexedRecordBatch(
 			// SQLite matched pairs of characters appended after the text, so
 			// it cannot mark the text itself.
 			markedBody = markEastAsianSearchWords(body, queryText)
-			markedTitle = markEastAsianSearchWords(titleByDocID[docID], queryText)
+			markedTitle = markEastAsianSearchWords(recordByDocID[docID].title, queryText)
 		} else {
 			markedBody = store.WithoutAppendedEastAsianCharacterPairs(markedBody)
 			markedTitle = store.WithoutAppendedEastAsianCharacterPairs(markedTitle)
 		}
+		record := recordByDocID[docID]
+		if record.title == record.peopleText && strings.TrimSpace(body) != "" {
+			// The person column already shows a payment's counterparty.
+			markedTitle = ""
+		}
+		markedMeta = markedMetadataWithoutRepeats(markedMeta, record.displayContext)
 		matchingTextByDocID[docID] = matchingTextOfRecord(body, markedTitle, markedPeople, markedBody, markedMeta, markedTags)
 	}
 	return rows.Err()
@@ -140,6 +146,41 @@ func matchingTextOfRecord(
 		}
 	}
 	return matchingText
+}
+
+// markedMetadataWithoutRepeats leaves out what the row already shows: the
+// place or conversation that metadata starts with, and any address again.
+func markedMetadataWithoutRepeats(markedMetadata string, displayContext string) string {
+	var metadataMarkedWordByWord strings.Builder
+	for _, textRun := range store.ParseFTS5MarkedText(markedMetadata) {
+		if !textRun.Matched {
+			metadataMarkedWordByWord.WriteString(textRun.Text)
+			continue
+		}
+		for wordIndex, word := range strings.Fields(textRun.Text) {
+			if wordIndex > 0 {
+				metadataMarkedWordByWord.WriteString(" ")
+			}
+			metadataMarkedWordByWord.WriteString(store.FTS5MarkedMatch(word))
+		}
+	}
+	contextWords := strings.Fields(displayContext)
+	seenAddresses := make(map[string]struct{})
+	var keptWords []string
+	for wordIndex, markedWord := range strings.Fields(metadataMarkedWordByWord.String()) {
+		word := strings.ToLower(store.FTS5TextWithoutMarks(markedWord))
+		_, addressWasSeen := seenAddresses[word]
+		if strings.Contains(word, "@") {
+			seenAddresses[word] = struct{}{}
+		}
+		if wordIndex < len(contextWords) && word == strings.ToLower(contextWords[wordIndex]) && len(keptWords) == 0 {
+			continue
+		}
+		if !addressWasSeen {
+			keptWords = append(keptWords, markedWord)
+		}
+	}
+	return strings.Join(keptWords, " ")
 }
 
 func searchMatchTextFieldFromMarkedText(fieldName string, markedText string) *searchcontract.SearchMatchTextField {

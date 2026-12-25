@@ -186,6 +186,11 @@ func searchResultRowFromPresentation(
 	if strings.EqualFold(row.what, row.who) {
 		row.what = ""
 	}
+	// A note's title is its own first line.
+	if presentation.GetMatchingRecordKindDisplayName() == "Note" &&
+		strings.HasPrefix(strings.NewReplacer("‹", "", "›", "").Replace(row.match), row.what) {
+		row.what = ""
+	}
 	if amount := presentation.GetMatchingRecordMonetaryAmount(); amount != nil {
 		row.moneyAmountText = FormatExactMonetaryAmount(amount)
 		row.what = ""
@@ -482,7 +487,9 @@ func searchResultPrimaryMatchedContent(searchResultRow searchResultRow) string {
 }
 
 // searchResultWhatNotDuplicatedInPrimaryMatchedContent drops the record's
-// name when the matched text already shows it, as an email subject does.
+// name when the matched text is that name, as a matching email subject is. A
+// text that only holds the same words, as an email body may, does not name the
+// record.
 func searchResultWhatNotDuplicatedInPrimaryMatchedContent(searchResultRow searchResultRow) string {
 	what := strings.TrimSpace(searchResultRow.what)
 	if searchResultRow.moneyAmountMustRemainWhole {
@@ -491,7 +498,10 @@ func searchResultWhatNotDuplicatedInPrimaryMatchedContent(searchResultRow search
 	matchedTextWithoutHighlights := strings.NewReplacer("‹", "", "›", "").Replace(searchResultPrimaryMatchedContent(searchResultRow))
 	lowerWhat := strings.ToLower(what)
 	lowerMatched := strings.ToLower(matchedTextWithoutHighlights)
-	if what == "" || strings.Contains(lowerMatched, lowerWhat) {
+	matchedParts := " · " + lowerMatched + "; "
+	if what == "" ||
+		strings.Contains(matchedParts, " · "+lowerWhat+"; ") ||
+		strings.Contains(matchedParts, ": "+lowerWhat+"; ") {
 		return ""
 	}
 	if summaryExcerpt, isSummaryMatch := strings.CutPrefix(lowerMatched, "summary: "); isSummaryMatch {
