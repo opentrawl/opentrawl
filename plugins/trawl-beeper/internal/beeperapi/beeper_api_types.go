@@ -15,9 +15,7 @@ type BeeperAccount struct {
 
 // BeeperAccountBridge holds bridge metadata for a connected Beeper account.
 type BeeperAccountBridge struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Network string `json:"network"`
+	Type string `json:"type"`
 }
 
 // BeeperUser represents a Beeper user identity on an account or chat participant.
@@ -46,10 +44,10 @@ type BeeperChatParticipants struct {
 	Total   int64                   `json:"total"`
 }
 
-// BeeperChatMerge is populated when a chat is a merged container across member chats.
+// BeeperChatMerge is set on a merged chat, which groups one person's chats
+// across networks. The messages are in the member chats.
 type BeeperChatMerge struct {
-	MemberChatIDs []string `json:"memberChatIDs"`
-	MergedChatID  string   `json:"mergedChatID"`
+	ChatIDs []string `json:"chatIDs"`
 }
 
 // BeeperChat represents one conversation returned by GET /v1/chats.
@@ -78,7 +76,7 @@ type BeeperChat struct {
 // IsMergedContainer reports whether the chat is a synthetic merged container
 // that holds no messages of its own.
 func (c BeeperChat) IsMergedContainer() bool {
-	return c.Merge != nil && len(c.Merge.MemberChatIDs) > 0
+	return c.Merge != nil && len(c.Merge.ChatIDs) > 0
 }
 
 // BeeperAttachment represents one media or file attachment on a Beeper message.

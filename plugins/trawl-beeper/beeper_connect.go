@@ -171,5 +171,5 @@ func summarizeConnectedBeeperAccounts(accounts []beeperapi.BeeperAccount) string
 }
 
 func resolveAccountNetworkName(acc beeperapi.BeeperAccount) string {
-	return firstNonEmpty(acc.Network, acc.Bridge.Network, acc.Bridge.Name, acc.AccountID)
+	return firstNonEmpty(acc.Network, acc.Bridge.Type, acc.AccountID)
 }
