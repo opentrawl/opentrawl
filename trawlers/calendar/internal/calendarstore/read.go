@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"math"
-	"os"
 	"strings"
 	"time"
 
@@ -34,16 +33,7 @@ func Read(ctx context.Context, path string) (CalendarStoreSnapshot, error) {
 	if err != nil {
 		return CalendarStoreSnapshot{}, err
 	}
-	info, err := os.Stat(snap.SourcePath)
-	if err != nil {
-		return CalendarStoreSnapshot{}, err
-	}
-	return CalendarStoreSnapshot{
-		SourcePath:       snap.SourcePath,
-		SourceModifiedAt: info.ModTime().UTC().Format(time.RFC3339Nano),
-		Calendars:        calendars,
-		Events:           events,
-	}, nil
+	return CalendarStoreSnapshot{Calendars: calendars, Events: events}, nil
 }
 
 func openSnapshot(ctx context.Context, path string) (*store.Store, error) {

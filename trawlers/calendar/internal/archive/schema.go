@@ -57,26 +57,15 @@ create table if not exists participants (
   email text not null default '',
   phone_number text not null default '',
   address text not null default '',
-  rsvp_status text not null default '',
-  role text not null default '',
-  is_self integer not null default 0,
-  comment text not null default '',
   update_run_id text not null default '',
   primary key(event_uid, position),
   foreign key(event_uid) references events(event_uid)
 );
 
-create table if not exists locations (
-  event_uid text primary key,
-  title text not null default '',
-  address text not null default '',
-  update_run_id text not null default '',
-  foreign key(event_uid) references events(event_uid)
-);
+drop table if exists locations;
 
 create index if not exists idx_events_start on events(start_unix, event_uid);
 create index if not exists idx_events_calendar on events(calendar_id, event_uid);
-create index if not exists idx_participants_phone on participants(phone_number);
 
 create virtual table if not exists events_fts using fts5(
   event_uid unindexed,

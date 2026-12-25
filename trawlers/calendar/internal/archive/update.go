@@ -11,14 +11,10 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit/state"
 )
 
-func (s *Store) ApplySnapshot(ctx context.Context, calendars []Calendar, events []Event, runID string, updatedAt time.Time, sourcePath, sourceModifiedAt string) (UpdateStats, error) {
+func (s *Store) ApplySnapshot(ctx context.Context, calendars []Calendar, events []Event, runID string, updatedAt time.Time) (UpdateStats, error) {
 	stats := UpdateStats{
-		Calendars:        len(calendars),
-		Events:           len(events),
-		SourcePath:       sourcePath,
-		SourceModifiedAt: sourceModifiedAt,
-		ArchivePath:      s.path,
-		UpdatedAt:        updatedAt.UTC().Format(time.RFC3339Nano),
+		Calendars: len(calendars),
+		Events:    len(events),
 	}
 	err := s.store.WithTx(ctx, func(tx *sql.Tx) error {
 		for _, calendar := range calendars {
@@ -36,8 +32,6 @@ func (s *Store) ApplySnapshot(ctx context.Context, calendars []Calendar, events 
 				stats.NewEvents++
 			case "changed":
 				stats.ChangedEvents++
-			default:
-				stats.UnchangedEvents++
 			}
 		}
 		deleted, err := cleanupRun(ctx, tx, runID)
@@ -45,17 +39,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, calendars []Calendar, events 
 			return err
 		}
 		stats.DeletedEvents = deleted
-		stateStore := state.New(tx)
-		if err := stateStore.Set(ctx, updateSource, updateEntity, updateStatus, completeState); err != nil {
-			return err
-		}
-		if err := stateStore.Set(ctx, updateSource, updateEntity, updateRunID, runID); err != nil {
-			return err
-		}
-		if err := stateStore.Set(ctx, updateSource, updateEntity, updateLastUpdate, stats.UpdatedAt); err != nil {
-			return err
-		}
-		return stateStore.Set(ctx, updateSource, updateEntity, updateSourceModified, sourceModifiedAt)
+		return state.New(tx).Set(ctx, updateSource, updateEntity, updateLastUpdate, updatedAt.UTC().Format(time.RFC3339Nano))
 	})
 	return stats, err
 }
@@ -155,9 +139,6 @@ on conflict(event_uid) do update set
 	if err := replaceParticipants(ctx, tx, event, runID); err != nil {
 		return "", err
 	}
-	if err := replaceLocation(ctx, tx, event, runID); err != nil {
-		return "", err
-	}
 	if err := replaceFTS(ctx, tx, event); err != nil {
 		return "", err
 	}
@@ -171,28 +152,14 @@ func replaceParticipants(ctx context.Context, tx *sql.Tx, event Event, runID str
 	for i, attendee := range event.Attendees {
 		_, err := tx.ExecContext(ctx, `
 insert into participants(
-  event_uid, position, display_name, email, phone_number, address,
-  rsvp_status, role, is_self, comment, update_run_id
-) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			event.UID, i, attendee.DisplayName, attendee.Email, attendee.PhoneNumber, attendee.Address,
-			attendee.RSVPStatus, attendee.Role, boolInt(attendee.Self), attendee.Comment, runID)
+  event_uid, position, display_name, email, phone_number, address, update_run_id
+) values (?, ?, ?, ?, ?, ?, ?)`,
+			event.UID, i, attendee.DisplayName, attendee.Email, attendee.PhoneNumber, attendee.Address, runID)
 		if err != nil {
 			return fmt.Errorf("insert participant: %w", err)
 		}
 	}
 	return nil
-}
-
-func replaceLocation(ctx context.Context, tx *sql.Tx, event Event, runID string) error {
-	if _, err := tx.ExecContext(ctx, `delete from locations where event_uid = ?`, event.UID); err != nil {
-		return err
-	}
-	if event.Location.Title == "" && event.Location.Address == "" {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, `insert into locations(event_uid, title, address, update_run_id) values (?, ?, ?, ?)`,
-		event.UID, event.Location.Title, event.Location.Address, runID)
-	return err
 }
 
 func replaceFTS(ctx context.Context, tx *sql.Tx, event Event) error {
@@ -217,7 +184,7 @@ func cleanupRun(ctx context.Context, tx *sql.Tx, runID string) (int, error) {
 	if _, err := tx.ExecContext(ctx, `delete from events_fts where event_uid in (select event_uid from events where update_run_id <> ?)`, runID); err != nil {
 		return 0, err
 	}
-	for _, table := range []string{"participants", "locations", "events", "calendars"} {
+	for _, table := range []string{"participants", "events", "calendars"} {
 		if _, err := tx.ExecContext(ctx, `delete from `+table+` where update_run_id <> ?`, runID); err != nil {
 			return 0, err
 		}

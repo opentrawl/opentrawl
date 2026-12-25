@@ -10,109 +10,44 @@ import (
 	"github.com/opentrawl/opentrawl/calendar/internal/archive"
 	"github.com/opentrawl/opentrawl/calendar/internal/calendarstore"
 	"github.com/opentrawl/opentrawl/trawlkit"
-	cklog "github.com/opentrawl/opentrawl/trawlkit/log"
 	update "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 	"google.golang.org/protobuf/proto"
 )
 
-const heartbeatEvery = 30 * time.Second
-
 func (c *Crawler) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*update.TrawlerArchiveUpdateReport, error) {
 	updateStarted := time.Now()
-	sourceProgress := req.TrawlerCommandLog.Progress(cklog.ProgressOptions{Event: "source_progress", Unit: "events"})
-	if err := reportProgress(req, sourceProgress, "source", 0, 0, "reading Calendar data"); err != nil {
-		return nil, err
-	}
-	var data calendarstore.CalendarStoreSnapshot
-	sourceStarted := time.Now()
-	err := withHeartbeat(ctx, func() error {
-		return reportProgress(req, sourceProgress, "source", 0, 0, "reading Calendar data")
-	}, func() error {
-		var readErr error
-		data, readErr = calendarstore.Read(ctx, calendarstore.DefaultPath())
-		return readErr
-	})
-	sourceElapsed := time.Since(sourceStarted)
+	req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: "source", Message: "reading Calendar data"})
+	data, err := calendarstore.Read(ctx, calendarstore.DefaultPath())
 	if err != nil {
 		return nil, sourceErr(fmt.Errorf("read Calendar data: %w", err))
 	}
-	if err := reportProgress(req, sourceProgress, "source", int64(len(data.Events)), 0, "read Calendar data"); err != nil {
-		return nil, err
-	}
-	st, err := archive.Use(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+	readElapsed := time.Since(updateStarted)
+	eventCount := int64(len(data.Events))
+	req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: "archive", Total: eventCount, Message: "writing archive"})
+	st, err := archive.Use(ctx, req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return nil, err
 	}
-	archiveProgress := req.TrawlerCommandLog.Progress(cklog.ProgressOptions{Event: "archive_progress", Unit: "events", Total: int64(len(data.Events))})
-	if err := reportProgress(req, archiveProgress, "archive", 0, int64(len(data.Events)), "writing archive"); err != nil {
-		return nil, err
-	}
-	var stats archive.UpdateStats
-	archiveStarted := time.Now()
-	err = withHeartbeat(ctx, func() error {
-		return reportProgress(req, archiveProgress, "archive", int64(len(data.Events)), int64(len(data.Events)), "writing archive")
-	}, func() error {
-		var applyErr error
-		stats, applyErr = st.ApplySnapshot(ctx, archiveCalendars(data.Calendars), archiveEvents(data.Events), archive.NewRunID(), time.Now(), data.SourcePath, data.SourceModifiedAt)
-		return applyErr
-	})
-	archiveElapsed := time.Since(archiveStarted)
+	writeStarted := time.Now()
+	stats, err := st.ApplySnapshot(ctx, archiveCalendars(data.Calendars), archiveEvents(data.Events), archive.NewRunID(), writeStarted)
 	if err != nil {
 		return nil, err
 	}
-	if err := reportProgress(req, archiveProgress, "archive", int64(len(data.Events)), int64(len(data.Events)), "wrote archive"); err != nil {
-		return nil, err
-	}
-	logUpdateTimings(req, stats, time.Since(updateStarted), sourceElapsed, archiveElapsed)
-	return &update.TrawlerArchiveUpdateReport{
-		ArchiveRecordCountAddedByThisUpdate:   proto.Uint64(uint64(stats.NewEvents)),
-		ArchiveRecordCountUpdatedByThisUpdate: proto.Uint64(uint64(stats.ChangedEvents)),
-		ArchiveRecordCountRemovedByThisUpdate: proto.Uint64(uint64(stats.DeletedEvents)),
-	}, nil
-}
-
-func reportProgress(req *trawlkit.TrawlerCommandExecutionRequest, progress *cklog.Progress, phase string, done, total int64, message string) error {
-	if req.ReportTrawlerCommandProgress != nil {
-		req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: phase, Done: done, Total: total, Message: message})
-	}
-	return progress.Report(done, message)
-}
-
-func withHeartbeat(ctx context.Context, progress func() error, fn func() error) error {
-	doneCh := make(chan error, 1)
-	go func() {
-		doneCh <- fn()
-	}()
-	ticker := time.NewTicker(heartbeatEvery)
-	defer ticker.Stop()
-	for {
-		select {
-		case err := <-doneCh:
-			return err
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-			if err := progress(); err != nil {
-				return err
-			}
-		}
-	}
-}
-
-func logUpdateTimings(req *trawlkit.TrawlerCommandExecutionRequest, stats archive.UpdateStats, totalElapsed, sourceElapsed, archiveElapsed time.Duration) {
+	req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: "archive", Done: eventCount, Total: eventCount, Message: "wrote archive"})
 	_ = req.TrawlerCommandLog.Info("update_done", strings.Join([]string{
 		"calendars=" + strconv.Itoa(stats.Calendars),
 		"events=" + strconv.Itoa(stats.Events),
 		"new=" + strconv.Itoa(stats.NewEvents),
 		"changed=" + strconv.Itoa(stats.ChangedEvents),
 		"deleted=" + strconv.Itoa(stats.DeletedEvents),
-		"elapsed_ms=" + elapsedMS(totalElapsed),
+		"read_ms=" + elapsedMS(readElapsed),
+		"write_ms=" + elapsedMS(time.Since(writeStarted)),
 	}, " "))
-	_ = req.TrawlerCommandLog.Debug("update_phase", strings.Join([]string{
-		"source=" + logQuote("calendar_store"),
-		"read_ms=" + elapsedMS(sourceElapsed),
-		"write_ms=" + elapsedMS(archiveElapsed),
-	}, " "))
+	return &update.TrawlerArchiveUpdateReport{
+		ArchiveRecordCountAddedByThisUpdate:   proto.Uint64(uint64(stats.NewEvents)),
+		ArchiveRecordCountUpdatedByThisUpdate: proto.Uint64(uint64(stats.ChangedEvents)),
+		ArchiveRecordCountRemovedByThisUpdate: proto.Uint64(uint64(stats.DeletedEvents)),
+	}, nil
 }
 
 func archiveCalendars(calendars []calendarstore.Calendar) []archive.Calendar {
@@ -229,17 +164,6 @@ func appendIfNotEmpty(values []string, value string) []string {
 		return values
 	}
 	return append(values, strings.TrimSpace(value))
-}
-
-func logQuote(value string) string {
-	value = strings.Join(strings.Fields(value), " ")
-	if value == "" {
-		return strconv.Quote("")
-	}
-	if strings.ContainsAny(value, " \t\r\n\"") {
-		return strconv.Quote(value)
-	}
-	return value
 }
 
 func elapsedMS(value time.Duration) string {

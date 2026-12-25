@@ -1,10 +1,8 @@
 package calendarstore
 
 type CalendarStoreSnapshot struct {
-	SourcePath       string
-	SourceModifiedAt string
-	Calendars        []Calendar
-	Events           []Event
+	Calendars []Calendar
+	Events    []Event
 }
 
 type Calendar struct {

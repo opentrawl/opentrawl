@@ -25,8 +25,6 @@ type CalendarOwnerOrPurposeDescriptionStatedDate struct {
 const (
 	AppID       = "calendar"
 	DisplayName = "Calendar"
-
-	DefaultSearchLimit = 20
 )
 
 type Calendar struct {
@@ -62,10 +60,10 @@ type Attendee struct {
 }
 
 type WhoCandidate struct {
-	Who                              string   `json:"who"`
-	Identifiers                      []string `json:"identifiers"`
-	LastSeen                         string   `json:"last_seen"`
-	Messages                         int64    `json:"messages"`
+	Who                              string
+	Identifiers                      []string
+	LastSeen                         string
+	Messages                         int64
 	personEmailAddresses             []string
 	personPhoneNumbers               []string
 	calendarPersonAccountIdentifiers []string
@@ -114,57 +112,46 @@ type Event struct {
 }
 
 type UpdateStats struct {
-	Calendars        int
-	Events           int
-	NewEvents        int
-	ChangedEvents    int
-	UnchangedEvents  int
-	DeletedEvents    int
-	SourcePath       string
-	SourceModifiedAt string
-	ArchivePath      string
-	UpdatedAt        string
+	Calendars     int
+	Events        int
+	NewEvents     int
+	ChangedEvents int
+	DeletedEvents int
 }
 
 type Status struct {
-	ArchivePath      string
-	ArchiveBytes     int64
-	LastUpdateAt     string
-	SourceModifiedAt string
-	Calendars        int64
-	Events           int64
-	EarliestUnix     int64
-	LatestUnix       int64
+	LastUpdateAt string
+	Calendars    int64
+	Events       int64
+	LatestUnix   int64
 }
 
 type SearchResult struct {
-	Ref          string        `json:"ref"`
-	ShortRef     string        `json:"short_ref"`
-	Time         string        `json:"time"`
-	Title        string        `json:"title"`
-	Calendar     string        `json:"calendar"`
-	Account      string        `json:"account,omitempty"`
-	Location     *Location     `json:"location,omitempty"`
-	Organizer    Person        `json:"organizer,omitempty"`
-	Attendees    []Attendee    `json:"attendees,omitempty"`
-	AllDay       bool          `json:"all_day"`
-	Availability *int64        `json:"availability,omitempty"`
-	Matches      []SearchMatch `json:"-"`
+	Ref       string
+	Time      string
+	Title     string
+	Calendar  string
+	Account   string
+	Location  *Location
+	Organizer Person
+	Attendees []Attendee
+	AllDay    bool
+	Matches   []SearchMatch
 }
 
 type EventListItem struct {
-	Ref                              string `json:"ref"`
-	Start                            string `json:"start"`
-	End                              string `json:"end"`
-	AllDay                           bool   `json:"all_day"`
-	Title                            string `json:"title"`
-	Status                           string `json:"status,omitempty"`
-	Calendar                         string `json:"calendar,omitempty"`
-	Account                          string `json:"account,omitempty"`
+	Ref                              string
+	Start                            string
+	End                              string
+	AllDay                           bool
+	Title                            string
+	Status                           string
+	Calendar                         string
+	Account                          string
 	CalendarOwnerOrPurposeAnnotation *CalendarOwnerOrPurposeAnnotation
-	Location                         *Location  `json:"location,omitempty"`
-	Organizer                        Person     `json:"organizer,omitempty"`
-	Attendees                        []Attendee `json:"attendees,omitempty"`
+	Location                         *Location
+	Organizer                        Person
+	Attendees                        []Attendee
 }
 
 type SearchMatch struct {
@@ -174,8 +161,6 @@ type SearchMatch struct {
 
 type EventDetail struct {
 	Ref                              string `json:"ref"`
-	UUID                             string `json:"uuid"`
-	UniqueIdentifier                 string `json:"unique_identifier,omitempty"`
 	Title                            string `json:"title"`
 	Description                      string `json:"description,omitempty"`
 	Start                            string `json:"start"`

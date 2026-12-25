@@ -15,7 +15,7 @@ func (c *Crawler) loadOpenEvent(
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	canonicalCalendarEventReference *trawlkit.CanonicalArchiveRecordReference,
 ) (archive.EventDetail, error) {
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+	st, err := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return archive.EventDetail{}, archiveErr(fmt.Errorf("open archive: %w", err))
 	}

@@ -30,11 +30,7 @@ func (c *Crawler) annotateCalendarOwnerOrPurpose(
 	if err != nil {
 		return nil, err
 	}
-	archiveStore, err := archive.UseExisting(
-		ctx,
-		req.OpenedTrawlerArchiveStore,
-		req.TrawlerArchivePaths.TrawlerArchivePath,
-	)
+	archiveStore, err := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
 	}

@@ -21,8 +21,6 @@ var ErrEventNotFound = errors.New("calendar event not found")
 
 func (s *Store) Status(ctx context.Context) (Status, error) {
 	var out Status
-	out.ArchivePath = s.path
-	out.ArchiveBytes = fileSize(s.path)
 	db := s.store.DB()
 	archiveCalendarCount, err := countTable(ctx, db, "calendars")
 	if err != nil {
@@ -34,13 +32,10 @@ func (s *Store) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	out.Events = archiveEventCount
-	_ = db.QueryRowContext(ctx, `select coalesce(min(start_unix), 0), coalesce(max(start_unix), 0) from events`).Scan(&out.EarliestUnix, &out.LatestUnix)
+	_ = db.QueryRowContext(ctx, `select coalesce(max(start_unix), 0) from events`).Scan(&out.LatestUnix)
 	stateStore := state.New(db)
 	if rec, ok, err := stateStore.Get(ctx, updateSource, updateEntity, updateLastUpdate); err == nil && ok {
 		out.LastUpdateAt = rec.Value
-	}
-	if rec, ok, err := stateStore.Get(ctx, updateSource, updateEntity, updateSourceModified); err == nil && ok {
-		out.SourceModifiedAt = rec.Value
 	}
 	return out, nil
 }
@@ -199,17 +194,16 @@ func (s *Store) Search(ctx context.Context, query string, options SearchOptions)
 		}
 		ref := RefForUID(row.UID)
 		results = append(results, SearchResult{
-			Ref:          ref,
-			Time:         canonicalEventTime(row.Start),
-			Title:        row.Summary,
-			Calendar:     row.CalendarTitle,
-			Account:      row.AccountName,
-			Location:     row.Location(),
-			Organizer:    Person{DisplayName: row.OrganizerName, Email: row.OrganizerEmail, PhoneNumber: row.OrganizerPhone},
-			Attendees:    attendees,
-			AllDay:       row.AllDay != 0,
-			Availability: row.AvailabilityPtr(),
-			Matches:      row.SearchMatches(),
+			Ref:       ref,
+			Time:      canonicalEventTime(row.Start),
+			Title:     row.Summary,
+			Calendar:  row.CalendarTitle,
+			Account:   row.AccountName,
+			Location:  row.Location(),
+			Organizer: Person{DisplayName: row.OrganizerName, Email: row.OrganizerEmail, PhoneNumber: row.OrganizerPhone},
+			Attendees: attendees,
+			AllDay:    row.AllDay != 0,
+			Matches:   row.SearchMatches(),
 		})
 	}
 	if err := rows.Close(); err != nil {
@@ -263,8 +257,6 @@ where e.event_uid = ?`, uid).Scan(&row.UID, &row.UUID, &row.UniqueIdentifier, &r
 	}
 	return EventDetail{
 		Ref:                              RefForUID(row.UID),
-		UUID:                             row.UUID,
-		UniqueIdentifier:                 row.UniqueIdentifier,
 		Title:                            row.Title(),
 		Description:                      row.Description,
 		Start:                            canonicalEventTime(row.Start),

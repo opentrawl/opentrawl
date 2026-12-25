@@ -16,11 +16,7 @@ func (c *Crawler) calendars(
 	ctx context.Context,
 	req *trawlkit.TrawlerCommandExecutionRequest,
 ) (*command.TrawlerCommandResponse, error) {
-	archiveStore, err := archive.UseExisting(
-		ctx,
-		req.OpenedTrawlerArchiveStore,
-		req.TrawlerArchivePaths.TrawlerArchivePath,
-	)
+	archiveStore, err := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
 	}
