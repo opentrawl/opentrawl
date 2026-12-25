@@ -172,6 +172,9 @@ func (s *Store) loadGmailLabelNames(ctx context.Context) (map[string]string, err
 	return out, rows.Err()
 }
 
+// resolveGmailObservedLabels gives each label the name Gmail lists for it. The
+// identifier of a label a person made, such as Label_12, would match a search
+// for the word "label", so it stands in only for a name that is not known.
 func resolveGmailObservedLabels(labelsJSON string, labelNames map[string]string) []string {
 	var ids []string
 	if err := json.Unmarshal([]byte(labelsJSON), &ids); err != nil || len(ids) == 0 {
@@ -183,8 +186,8 @@ func resolveGmailObservedLabels(labelsJSON string, labelNames map[string]string)
 		if trimmed == "" {
 			continue
 		}
-		if name, ok := labelNames[trimmed]; ok && name != "" && name != trimmed {
-			out = append(out, trimmed, name)
+		if name := labelNames[trimmed]; name != "" {
+			out = append(out, name)
 		} else {
 			out = append(out, trimmed)
 		}
