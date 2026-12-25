@@ -377,7 +377,6 @@ private struct TrustReview: View {
             systemImage: copiedAuditPrompt ? "checkmark" : "doc.on.doc"
           )
         }
-        .disabled(copiedAuditPrompt)
       }
       .controlSize(.small)
       .buttonStyle(.bordered)

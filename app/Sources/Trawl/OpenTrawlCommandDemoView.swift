@@ -273,7 +273,6 @@ private struct OpenTrawlCommandDemoActions: View {
           systemImage: "doc.on.doc"
         )
       }
-      .disabled(hasCopiedExecutableHelpCommand)
       Button(HumanCopy.ArchiveBuild.startSearchingAction, action: onFinish)
         .buttonStyle(.borderedProminent)
     }
