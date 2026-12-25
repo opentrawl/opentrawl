@@ -648,10 +648,15 @@ func ReadUnifiedIndexStatus(ctx context.Context, stateRoot string) (UnifiedIndex
 			status.UpdatedAtUTC = parsed
 		}
 	}
-	_ = st.DB().QueryRowContext(ctx, `select count(*) from indexed_archive_records`).Scan(&status.TotalIndexedCount)
-	_ = st.DB().QueryRowContext(ctx, `select count(*) from indexed_record_anchors`).Scan(&status.AnchorCount)
-	_ = st.DB().QueryRowContext(ctx, `select count(*) from indexed_money_movements`).Scan(&status.MoneyMovementCount)
-	_ = st.DB().QueryRowContext(ctx, `select count(*) from indexed_time_windows`).Scan(&status.TimeWindowCount)
+	if err := st.DB().QueryRowContext(ctx, `
+		select
+			(select count(*) from indexed_archive_records),
+			(select count(*) from indexed_record_anchors),
+			(select count(*) from indexed_money_movements),
+			(select count(*) from indexed_time_windows)
+	`).Scan(&status.TotalIndexedCount, &status.AnchorCount, &status.MoneyMovementCount, &status.TimeWindowCount); err != nil {
+		return UnifiedIndexStatus{}, fmt.Errorf("count indexed records: %w", err)
+	}
 
 	rows, err := st.DB().QueryContext(ctx, `
 		select trawler, trawler_display_name, record_count, index_cursor, indexed_at_utc

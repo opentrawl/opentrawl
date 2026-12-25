@@ -171,14 +171,16 @@ func SearchSemanticIndex(
 
 	queryTokens := unifiedindex.TokenizeSearchWords(queryText)
 	if indexDB != nil {
-		resolveBestSessionMemberRecords(
+		if err := resolveBestSessionMemberRecords(
 			ctx,
 			semStore.DB(),
 			indexDB,
 			scored,
 			queryTokens,
 			archivetime.InclusiveTimeRangeFromUnixBounds(q.AfterUnix, q.BeforeUnix),
-		)
+		); err != nil {
+			return nil, err
+		}
 	}
 
 	aliasesByTrawlerRef, err := resolveSemanticShortLinks(ctx, indexDB, scored)
@@ -514,9 +516,9 @@ func resolveBestSessionMemberRecords(
 	chunks []scoredSemanticChunk,
 	queryTokens []string,
 	timeRange archivetime.InclusiveTimeRange,
-) {
+) error {
 	if semDB == nil || indexDB == nil || len(chunks) == 0 {
-		return
+		return nil
 	}
 	chunkIndexByChunkID := make(map[int64]int, len(chunks))
 	chunkIDArgs := make([]any, 0, len(chunks))
@@ -527,7 +529,7 @@ func resolveBestSessionMemberRecords(
 		}
 	}
 	if len(chunkIDArgs) == 0 {
-		return
+		return nil
 	}
 
 	ph := strings.TrimSuffix(strings.Repeat("?,", len(chunkIDArgs)), ",")
@@ -537,8 +539,9 @@ func resolveBestSessionMemberRecords(
 		where chunk_id in (`+ph+`)
 	`, chunkIDArgs...)
 	if err != nil {
-		return
+		return fmt.Errorf("read records of semantic chunks: %w", err)
 	}
+	defer func() { _ = memberRows.Close() }()
 	type memberRef struct {
 		trawler      string
 		canonicalRef string
@@ -549,7 +552,7 @@ func resolveBestSessionMemberRecords(
 		var cid int64
 		var tr, cref string
 		if err := memberRows.Scan(&cid, &tr, &cref); err != nil {
-			continue
+			return fmt.Errorf("read records of semantic chunks: %w", err)
 		}
 		membersByChunk[cid] = append(membersByChunk[cid], memberRef{trawler: tr, canonicalRef: cref})
 		if refsByTrawler[tr] == nil {
@@ -557,9 +560,11 @@ func resolveBestSessionMemberRecords(
 		}
 		refsByTrawler[tr][cref] = struct{}{}
 	}
-	_ = memberRows.Close()
+	if err := memberRows.Err(); err != nil {
+		return fmt.Errorf("read records of semantic chunks: %w", err)
+	}
 	if len(membersByChunk) == 0 {
-		return
+		return nil
 	}
 
 	type indexedMember struct {
@@ -594,17 +599,20 @@ func resolveBestSessionMemberRecords(
 				where trawler = ? and canonical_ref in (`+rph+`)
 			`, args...)
 			if qErr != nil {
-				continue
+				return fmt.Errorf("read indexed records of semantic chunks: %w", qErr)
 			}
 			for rows.Next() {
 				var cref string
 				var m indexedMember
 				if err := rows.Scan(&cref, &m.resolvedRef, &m.occurredUnix, &m.hasTimeOfDay, &m.utcOffsetSeconds, &m.displayContext, &m.peopleText, &m.bodyText); err != nil {
-					continue
+					_ = rows.Close()
+					return fmt.Errorf("read indexed records of semantic chunks: %w", err)
 				}
 				memberData[tr+"\x00"+cref] = m
 			}
-			_ = rows.Close()
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("read indexed records of semantic chunks: %w", err)
+			}
 		}
 	}
 
@@ -705,6 +713,7 @@ func resolveBestSessionMemberRecords(
 			}
 		}
 	}
+	return nil
 }
 
 func displayKindForSemanticRecord(kind string) string {
