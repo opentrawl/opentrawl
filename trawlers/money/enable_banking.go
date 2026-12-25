@@ -23,6 +23,7 @@ import (
 
 	contract "github.com/opentrawl/opentrawl/trawlers/money/proto/trawl/money"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	"github.com/opentrawl/opentrawl/trawlkit/config"
 	presentation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/presentation"
 	"github.com/pelletier/go-toml/v2"
 	"google.golang.org/protobuf/encoding/prototext"
@@ -122,7 +123,7 @@ func enableBankingToken(req *trawlkit.TrawlerCommandExecutionRequest, settings *
 		encoded = req.BrokeredSecrets["enable_banking_private_key_pem"]
 	} else {
 		var err error
-		encoded, err = os.ReadFile(settings.PrivateKeyFile)
+		encoded, err = os.ReadFile(config.ExpandHome(settings.PrivateKeyFile))
 		if err != nil {
 			return "", err
 		}
@@ -233,7 +234,7 @@ func (c *enableBankingClient) getJSON(ctx context.Context, endpoint string, dest
 }
 
 func collectEnableBankingConnection(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, settings *enableBankingSettings, connection enableBankingConnectionSettings) error {
-	sessionID, err := readEnableBankingSessionID(connection.SessionFile)
+	sessionID, err := readEnableBankingSessionID(config.ExpandHome(connection.SessionFile))
 	if err != nil {
 		return err
 	}

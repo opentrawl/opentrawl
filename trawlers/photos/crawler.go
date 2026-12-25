@@ -134,7 +134,7 @@ func (c *Crawler) LoadTrawlerConfiguration(trawlerConfigurationFilePath trawlkit
 
 func (c *Crawler) applePhotosLibraryPath() (string, error) {
 	if configuredPath := strings.TrimSpace(c.photosConfiguration.ApplePhotosLibraryPath); configuredPath != "" {
-		return configuredPath, nil
+		return config.ExpandHome(configuredPath), nil
 	}
 	return applelibrary.DefaultApplePhotosLibraryPath()
 }

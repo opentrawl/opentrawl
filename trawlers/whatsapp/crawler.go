@@ -72,6 +72,7 @@ func (c *Crawler) LoadTrawlerConfiguration(trawlerConfigurationFilePath trawlkit
 	if err := config.LoadTOMLFileIfPresent(string(trawlerConfigurationFilePath), &loadedWhatsAppConfiguration); err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+	loadedWhatsAppConfiguration.Source = config.ExpandHome(loadedWhatsAppConfiguration.Source)
 	c.cfg = loadedWhatsAppConfiguration
 	return nil
 }

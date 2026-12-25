@@ -72,7 +72,7 @@ source archives; the SQLite database is their rebuildable projection.
 The optional `enable_banking` table in Money's `config.toml` supplies shared
 `application_id` and `private_key_file` settings. Each
 `[[enable_banking.connections]]` table supplies a unique, stable
-`connection_identifier`, an absolute `session_file` path and a
+`connection_identifier`, a `session_file` path and a
 `first_refresh_date`. Keep the connection identifier when renewing consent;
 it identifies the read limit, not the rotating session. Credentials remain
 outside the repository. Money never starts consent or signs in to a bank.
