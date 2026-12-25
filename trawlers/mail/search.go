@@ -2,7 +2,6 @@ package mail
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlers/mail/internal/archive"
@@ -28,18 +27,9 @@ func (*Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecutio
 	}
 	if resolvedPersonFilter := query.PersonFilter.ResolvedPersonFilter(); resolvedPersonFilter != nil {
 		options.ExactPersonFilterIdentifiers = resolvedPersonFilter.ExactPersonFilterIdentifiers
-	} else {
-		options.UnresolvedPersonFilterText = query.PersonFilter.UnresolvedPersonFilterText()
 	}
 	result, err := archiveStore.SearchMessages(ctx, options)
-	var ambiguousPersonFilter *archive.AmbiguousPersonFilterError
-	var unknownPersonFilter *archive.UnknownPersonFilterError
-	switch {
-	case errors.As(err, &ambiguousPersonFilter):
-		return nil, newMailCommandError("ambiguous_who", err.Error(), err)
-	case errors.As(err, &unknownPersonFilter):
-		return nil, newMailCommandError("unknown_who", err.Error(), err)
-	case err != nil:
+	if err != nil {
 		return nil, err
 	}
 	matches := make([]*search.TrawlerSearchMatch, 0, len(result.MailSearchHitsInDisplayOrder))

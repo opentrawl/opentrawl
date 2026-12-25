@@ -34,7 +34,6 @@ type MailSearchOptions struct {
 	SearchTotalIsLowerBoundAtLimit bool
 	ReceivedAtOrAfter              time.Time
 	ReceivedAtOrBefore             time.Time
-	UnresolvedPersonFilterText     string
 	ExactPersonFilterIdentifiers   []*person.ExactPersonFilterIdentifier
 }
 
@@ -66,10 +65,7 @@ type MailSearchResult struct {
 // deleted from Apple Mail stays openable by its link but leaves search.
 func (s *Store) SearchMessages(ctx context.Context, options MailSearchOptions) (MailSearchResult, error) {
 	searchText := strings.TrimSpace(options.SearchText)
-	personFilterEnabled, participantKeys, err := s.personFilterParticipantKeys(ctx, options.UnresolvedPersonFilterText, options.ExactPersonFilterIdentifiers)
-	if err != nil {
-		return MailSearchResult{}, err
-	}
+	personFilterEnabled := len(options.ExactPersonFilterIdentifiers) > 0
 	if searchText == "" && !personFilterEnabled && options.ReceivedAtOrAfter.IsZero() && options.ReceivedAtOrBefore.IsZero() {
 		return MailSearchResult{}, errors.New("search text is required")
 	}
@@ -94,6 +90,7 @@ func (s *Store) SearchMessages(ctx context.Context, options MailSearchOptions) (
 		arguments = append(arguments, options.ReceivedAtOrBefore.Unix())
 	}
 	if personFilterEnabled {
+		participantKeys := personFilterParticipantKeys(options.ExactPersonFilterIdentifiers)
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(participantKeys)), ",")
 		if placeholders == "" {
 			placeholders = "null"

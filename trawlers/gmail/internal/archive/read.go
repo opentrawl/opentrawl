@@ -8,9 +8,7 @@ import (
 	"strings"
 	"time"
 
-	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	ckstore "github.com/opentrawl/opentrawl/trawlkit/store"
-	"github.com/opentrawl/opentrawl/trawlkit/whomatch"
 )
 
 func (s *Store) Status(ctx context.Context) (Status, error) {
@@ -40,16 +38,11 @@ func (s *Store) Status(ctx context.Context) (Status, error) {
 
 func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, error) {
 	query := strings.TrimSpace(opts.Query)
-	whoValue := whomatch.Normalize(opts.PersonFilter.UnresolvedPersonFilterText())
-	var exactPersonFilterIdentifiers []*person.ExactPersonFilterIdentifier
-	if resolvedPersonFilter := opts.PersonFilter.ResolvedPersonFilter(); resolvedPersonFilter != nil {
-		exactPersonFilterIdentifiers = resolvedPersonFilter.ExactPersonFilterIdentifiers
-	}
-	hasFilters := opts.After != nil || opts.Before != nil || whoValue != "" || len(exactPersonFilterIdentifiers) > 0
+	hasFilters := opts.After != nil || opts.Before != nil || len(opts.ExactPersonFilterIdentifiers) > 0
 	if query == "" && !hasFilters {
 		return SearchResult{}, fmt.Errorf("search query is required")
 	}
-	whoFilter, err := s.resolveSearchWho(ctx, whoValue, exactPersonFilterIdentifiers)
+	whoFilter, err := s.resolveSearchWho(ctx, opts.ExactPersonFilterIdentifiers)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -98,7 +91,7 @@ select m.id, m.time, m.from_name, m.from_address, m.subject, m.body, m.is_unread
 	if err != nil {
 		return SearchResult{}, fmt.Errorf("search messages: %w", err)
 	}
-	result := SearchResult{Query: query, WhoResolved: whoFilter.resolved, WhoQuery: whoFilter.query, TotalMatches: total, Truncated: limit > 0 && total > int64(limit)}
+	result := SearchResult{TotalMatches: total, Truncated: limit > 0 && total > int64(limit)}
 	for rows.Next() {
 		var id, when, fromName, fromAddress, subject, body, subjectMatch, bodyMatch, participantsMatch string
 		var unread bool

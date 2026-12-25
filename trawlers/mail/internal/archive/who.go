@@ -2,7 +2,6 @@ package archive
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -23,24 +22,6 @@ type MailPersonCandidate struct {
 	MessageCountInvolvingPerson int64
 
 	participantKeys []string
-	matchRank       whomatch.Rank
-}
-
-type AmbiguousPersonFilterError struct {
-	PersonFilterText string
-	Candidates       []MailPersonCandidate
-}
-
-func (e *AmbiguousPersonFilterError) Error() string {
-	return fmt.Sprintf("who %q matched more than one person", e.PersonFilterText)
-}
-
-type UnknownPersonFilterError struct {
-	PersonFilterText string
-}
-
-func (e *UnknownPersonFilterError) Error() string {
-	return fmt.Sprintf("who %q did not match a person", e.PersonFilterText)
 }
 
 // ExportContacts returns correspondents the archive owner has emailed, with
@@ -166,53 +147,19 @@ func (s *Store) ResolveMailPersonCandidates(ctx context.Context, personQuery str
 	})
 	matches := make([]MailPersonCandidate, 0, len(ranked))
 	for _, match := range ranked {
-		candidate := match.Item
-		candidate.matchRank = match.Rank
-		matches = append(matches, candidate)
+		matches = append(matches, match.Item)
 	}
 	return matches, nil
 }
 
-// personFilterParticipantKeys turns a search person filter into participant
-// keys. Exact identifiers come from cross-trawler resolution; free text is
-// resolved here and must name exactly one person.
-func (s *Store) personFilterParticipantKeys(
-	ctx context.Context,
-	unresolvedPersonFilterText string,
-	exactPersonFilterIdentifiers []*person.ExactPersonFilterIdentifier,
-) (bool, []string, error) {
-	if len(exactPersonFilterIdentifiers) > 0 {
-		var keys []string
-		for _, exactIdentifier := range exactPersonFilterIdentifiers {
-			keys = append(keys, exactIdentifierParticipantKeys(exactIdentifier.GetExactPersonFilterIdentifier())...)
+func personFilterParticipantKeys(exactPersonFilterIdentifiers []*person.ExactPersonFilterIdentifier) []string {
+	var keys []string
+	for _, exactIdentifier := range exactPersonFilterIdentifiers {
+		if emailAddress := exactIdentifier.GetExactPersonFilterIdentifier(); mailparse.IsEmailAddressText(emailAddress) {
+			keys = append(keys, "addr:"+string(mailparse.NormalizeEmailAddress(emailAddress)))
 		}
-		return true, keys, nil
 	}
-	unresolvedPersonFilterText = whomatch.Normalize(unresolvedPersonFilterText)
-	if unresolvedPersonFilterText == "" {
-		return false, nil, nil
-	}
-	if keys := exactIdentifierParticipantKeys(unresolvedPersonFilterText); len(keys) > 0 {
-		return true, keys, nil
-	}
-	candidates, err := s.ResolveMailPersonCandidates(ctx, unresolvedPersonFilterText)
-	if err != nil {
-		return false, nil, err
-	}
-	switch {
-	case len(candidates) == 0 || (len(candidates) == 1 && candidates[0].matchRank == whomatch.RankCloseSpelling):
-		return false, nil, &UnknownPersonFilterError{PersonFilterText: unresolvedPersonFilterText}
-	case len(candidates) > 1:
-		return false, nil, &AmbiguousPersonFilterError{PersonFilterText: unresolvedPersonFilterText, Candidates: candidates}
-	}
-	return true, candidates[0].participantKeys, nil
-}
-
-func exactIdentifierParticipantKeys(identifier string) []string {
-	if !mailparse.IsEmailAddressText(identifier) {
-		return nil
-	}
-	return []string{"addr:" + string(mailparse.NormalizeEmailAddress(identifier))}
+	return keys
 }
 
 type mailPersonAggregate struct {

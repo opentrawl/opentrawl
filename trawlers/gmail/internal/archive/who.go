@@ -2,7 +2,6 @@ package archive
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -16,26 +15,6 @@ import (
 type searchWhoFilter struct {
 	enabled         bool
 	participantKeys []string
-	resolved        *WhoResolved
-	query           string
-}
-
-type AmbiguousWhoError struct {
-	Query      string
-	Candidates []WhoCandidate
-}
-
-func (e *AmbiguousWhoError) Error() string {
-	return fmt.Sprintf("who %q matched more than one person", e.Query)
-}
-
-type UnknownWhoError struct {
-	Query      string
-	DidYouMean []WhoCandidate
-}
-
-func (e *UnknownWhoError) Error() string {
-	return fmt.Sprintf("who %q did not match a person", e.Query)
 }
 
 type rawWhoParticipant struct {
@@ -212,65 +191,28 @@ func (s *Store) ResolveWho(ctx context.Context, query string) (WhoResult, error)
 
 func (s *Store) resolveSearchWho(
 	ctx context.Context,
-	who string,
 	exactPersonFilterIdentifiers []*person.ExactPersonFilterIdentifier,
 ) (searchWhoFilter, error) {
-	if len(exactPersonFilterIdentifiers) > 0 {
-		participantKeySet := map[string]struct{}{}
-		for _, exactPersonFilterIdentifier := range exactPersonFilterIdentifiers {
-			exactPersonFilterIdentifierText := whomatch.Normalize(
-				exactPersonFilterIdentifier.GetExactPersonFilterIdentifier(),
-			)
-			if exactPersonFilterIdentifierText == "" {
-				continue
-			}
-			participantKeys, err := s.exactIdentifierParticipantKeys(ctx, exactPersonFilterIdentifierText)
-			if err != nil {
-				return searchWhoFilter{}, err
-			}
-			for _, participantKey := range participantKeys {
-				participantKeySet[participantKey] = struct{}{}
-			}
-		}
-		participantKeys := make([]string, 0, len(participantKeySet))
-		for participantKey := range participantKeySet {
-			participantKeys = append(participantKeys, participantKey)
-		}
-		sort.Strings(participantKeys)
-		return searchWhoFilter{enabled: true, participantKeys: participantKeys}, nil
-	}
-	who = whomatch.Normalize(who)
-	if who == "" {
+	if len(exactPersonFilterIdentifiers) == 0 {
 		return searchWhoFilter{}, nil
 	}
-	if isExactIdentifierValue(who) {
-		keys, err := s.exactIdentifierParticipantKeys(ctx, who)
+	participantKeySet := map[string]struct{}{}
+	for _, exactPersonFilterIdentifier := range exactPersonFilterIdentifiers {
+		exactPersonFilterIdentifierText := whomatch.Normalize(
+			exactPersonFilterIdentifier.GetExactPersonFilterIdentifier(),
+		)
+		if exactPersonFilterIdentifierText == "" {
+			continue
+		}
+		participantKeys, err := s.exactIdentifierParticipantKeys(ctx, exactPersonFilterIdentifierText)
 		if err != nil {
 			return searchWhoFilter{}, err
 		}
-		return searchWhoFilter{enabled: true, participantKeys: keys}, nil
-	}
-	resolved, err := s.ResolveWho(ctx, who)
-	if err != nil {
-		return searchWhoFilter{}, err
-	}
-	switch len(resolved.Candidates) {
-	case 0:
-		return searchWhoFilter{}, &UnknownWhoError{Query: who, DidYouMean: []WhoCandidate{}}
-	case 1:
-		candidate := resolved.Candidates[0]
-		if candidate.matchRank == whomatch.RankCloseSpelling {
-			return searchWhoFilter{}, &UnknownWhoError{Query: who, DidYouMean: []WhoCandidate{candidate}}
+		for _, participantKey := range participantKeys {
+			participantKeySet[participantKey] = struct{}{}
 		}
-		return searchWhoFilter{
-			enabled:         true,
-			participantKeys: candidate.participantKeys,
-			resolved:        candidate.resolved(),
-			query:           who,
-		}, nil
-	default:
-		return searchWhoFilter{}, &AmbiguousWhoError{Query: who, Candidates: resolved.Candidates}
 	}
+	return searchWhoFilter{enabled: true, participantKeys: sortedKeys(participantKeySet)}, nil
 }
 
 func (s *Store) allWhoCandidates(ctx context.Context) ([]WhoCandidate, error) {
@@ -486,11 +428,6 @@ func whoCandidateFromMatcher(candidate whomatch.Candidate, data *whoCandidateArc
 	return out
 }
 
-func (c WhoCandidate) resolved() *WhoResolved {
-	identifiers := append([]string(nil), c.Identifiers...)
-	return &WhoResolved{Who: c.Who, Identifiers: identifiers}
-}
-
 func matchWhoCandidates(query string, candidates []WhoCandidate) []WhoCandidate {
 	query = whomatch.Normalize(query)
 	if query == "" {
@@ -622,30 +559,6 @@ func isOwnerIdentity(value string) bool {
 func isOwnerEmail(address string, ownerEmails map[string]struct{}) bool {
 	_, ok := ownerEmails[normalizeEmail(address)]
 	return ok
-}
-
-func isExactIdentifierValue(value string) bool {
-	value = strings.TrimSpace(value)
-	if isEmailIdentifier(value) {
-		return true
-	}
-	if strings.HasPrefix(value, "@") && !strings.ContainsAny(value[1:], " \t\r\n") {
-		return len(value) > 1
-	}
-	if strings.HasPrefix(value, "+") {
-		hasDigit := false
-		for _, r := range value[1:] {
-			switch {
-			case r >= '0' && r <= '9':
-				hasDigit = true
-			case r == ' ' || r == '-' || r == '(' || r == ')':
-			default:
-				return false
-			}
-		}
-		return hasDigit
-	}
-	return false
 }
 
 func isEmailIdentifier(value string) bool {

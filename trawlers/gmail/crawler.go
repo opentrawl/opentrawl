@@ -178,14 +178,7 @@ func (c *Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 		BoundedTotals: query.SearchTotalIsLowerBoundWhenResultLimitIsReached,
 	}
 	if resolvedPersonFilter := query.PersonFilter.ResolvedPersonFilter(); resolvedPersonFilter != nil {
-		archiveSearchOptions.PersonFilter = trawlkit.NewResolvedSearchPersonFilter(
-			resolvedPersonFilter.PersonFilterText,
-			resolvedPersonFilter.ExactPersonFilterIdentifiers,
-		)
-	} else {
-		archiveSearchOptions.PersonFilter = trawlkit.NewUnresolvedSearchPersonFilter(
-			query.PersonFilter.UnresolvedPersonFilterText(),
-		)
+		archiveSearchOptions.ExactPersonFilterIdentifiers = resolvedPersonFilter.ExactPersonFilterIdentifiers
 	}
 	if !query.After.IsZero() {
 		archiveSearchOptions.After = &query.After

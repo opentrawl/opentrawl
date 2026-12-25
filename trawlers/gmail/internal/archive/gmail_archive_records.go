@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"github.com/opentrawl/opentrawl/gmail/internal/gmailapi"
-	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/mailparse"
+	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	"github.com/opentrawl/opentrawl/trawlkit/store"
 	"github.com/opentrawl/opentrawl/trawlkit/whomatch"
 )
@@ -68,13 +68,12 @@ type SearchOptions struct {
 	BoundedTotals bool
 	After         *time.Time
 	Before        *time.Time
-	PersonFilter  trawlkit.SearchPersonFilter
+	// ExactPersonFilterIdentifiers limits the search to mail that involves one
+	// person. No identifiers means no limit.
+	ExactPersonFilterIdentifiers []*person.ExactPersonFilterIdentifier
 }
 
 type SearchResult struct {
-	Query             string
-	WhoResolved       *WhoResolved
-	WhoQuery          string
 	Results           []SearchHit
 	TotalMatches      int64
 	TotalIsLowerBound bool
@@ -137,9 +136,4 @@ type WhoCandidate struct {
 	matchRank       whomatch.Rank
 	lastSeenUnix    int64
 	messageIDs      []string
-}
-
-type WhoResolved struct {
-	Who         string
-	Identifiers []string
 }
