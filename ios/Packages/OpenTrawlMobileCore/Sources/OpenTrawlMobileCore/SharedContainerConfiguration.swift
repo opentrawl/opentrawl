@@ -10,6 +10,7 @@ import TrawlClient
 public enum OpenTrawlSharedContainer {
     public static let appGroupIdentifier = "group.org.opentrawl.ios"
     public static let savedServerAddressKey = "OpenTrawlHomeArchiveServerAddress"
+    public static let savedServerAddressKeychainAccount = "archive-server-address"
     public static let accessTokenAccount = "archive-access-token"
 
     public static func sharedDefaults() -> UserDefaults {
@@ -36,14 +37,18 @@ public enum OpenTrawlSharedContainer {
     }
 
     /// Resolves the paired home archive endpoint from shared App Group defaults
-    /// + shared Keychain access group, so the Share Extension and App Intents
-    /// can upload immediately over Tailscale without opening the main app.
+    /// or the shared Keychain access group, so the Share Extension and App
+    /// Intents can upload immediately over Tailscale without opening the main app.
     public static func loadPairedEndpointConfiguration(
         credentialStore: any SecretCredentialStore = KeychainSecretCredentialStore(),
         fallbackDefaults: UserDefaults = .standard
     ) -> RemoteArchiveEndpointConfiguration? {
         let groupDefaults = sharedDefaults()
+        let keychainAddress = credentialStore
+            .readSecret(account: savedServerAddressKeychainAccount)
+            .flatMap { String(data: $0, encoding: .utf8) }
         let rawAddress = (groupDefaults.string(forKey: savedServerAddressKey)
+            ?? keychainAddress
             ?? fallbackDefaults.string(forKey: savedServerAddressKey)
             ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawAddress.isEmpty,
@@ -56,13 +61,17 @@ public enum OpenTrawlSharedContainer {
         return RemoteArchiveEndpointConfiguration(serverBaseURL: url, bearerToken: token)
     }
 
-    public static func mirrorServerAddressToSharedDefaults(_ address: String) {
+    public static func mirrorServerAddressToSharedDefaults(
+        _ address: String,
+        credentialStore: any SecretCredentialStore = KeychainSecretCredentialStore()
+    ) {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let groupDefaults = UserDefaults(suiteName: appGroupIdentifier) else { return }
         if trimmed.isEmpty {
-            groupDefaults.removeObject(forKey: savedServerAddressKey)
+            UserDefaults(suiteName: appGroupIdentifier)?.removeObject(forKey: savedServerAddressKey)
+            credentialStore.deleteSecret(account: savedServerAddressKeychainAccount)
         } else {
-            groupDefaults.set(trimmed, forKey: savedServerAddressKey)
+            UserDefaults(suiteName: appGroupIdentifier)?.set(trimmed, forKey: savedServerAddressKey)
+            _ = credentialStore.writeSecret(Data(trimmed.utf8), account: savedServerAddressKeychainAccount)
         }
     }
 }
