@@ -11,9 +11,9 @@ No gold, no other colours in the mark.
 
 Which asset where:
 
-- app icon (macOS 26+): `OpenTrawl.icon`, compiled to Assets.car at build time
-- app icon (pre-Tahoe): `exports/icns/OpenTrawl.icns`
-- menu bar: `exports/menubar/template-*.png` (or `src/glyph-menubar.svg`)
+- app icon: `OpenTrawl.icon`, compiled at build time
+- menu bar: drawn by `app/Sources/Trawl/TrawlApp.swift` from the coordinates of
+  `src/mark-small.svg`
 - website: `exports/web/` — favicons, touch icon, `mark.svg`, lockups
 - link previews: `exports/social/card.png` — 1200x630, built by
   `build/build_card.py`, which takes its words from `website/copy.txt` and
@@ -48,20 +48,18 @@ Rules, learned the hard way — do not relitigate without a strong reason:
 
 - `src/` — canonical vector sources. `mark.svg` is the full mark, `mark-small.svg`
   the simplified variant used below 128px (thicker seams, vertex nodes only,
-  no wrap), `glyph-menubar.svg` the mono menu bar glyph, `lockup.svg` the mark
-  plus wordmark. Two colour tokens are replaced at build time: `#FNT` (faint
-  wrap: `#c9c9c9` on light, `#48484a` on dark) and `#INK` (text/glyph ink).
-  The gem's own seams are always literal `#101010`, never theme-swapped.
+  no wrap), `lockup.svg` the mark plus wordmark. Two colour tokens are replaced
+  at build time: `#FNT` (faint wrap: `#c9c9c9` on light, `#48484a` on dark) and
+  `#INK` (text ink). The gem's own seams are always literal `#101010`, never
+  theme-swapped.
 - `OpenTrawl.icon/` — hand-authored Icon Composer bundle (icon.json + layers).
   The system renders Liquid Glass from it; the artwork carries no baked
   effects. `fill-specializations` pins the light background for dark mode:
   the icon does not change colour in dark mode.
-- `build/` — python scripts that regenerate `exports/` from `src/` (headless
-  Chrome for rendering, `iconutil` for the icns). Run from inside `build/`.
-- `exports/` — committed build outputs: legacy `OpenTrawl.icns` (light tile,
-  full ladder), (compile `Assets.car` for macOS 26+ from `OpenTrawl.icon` — see below; it is not committed because it is a >1MB reproducible binary), menu bar template PNGs
-  (16/18pt + @2x, black + alpha only), and the web set (favicons, touch icon,
-  mark, lockups).
+- `build/` — `build_card.py` draws the social card with headless Chrome. Run it
+  from inside `build/`.
+- `exports/` — committed images: the web set (favicons, touch icon, mark,
+  lockups), the social set and the disk image background.
 
 ## The Apple pipeline (no GUI needed)
 
@@ -69,7 +67,7 @@ Compile the .icon bundle:
 
     DEVELOPER_DIR=/Applications/Xcode-beta.app xcrun actool \
       --output-format human-readable-text --notices --warnings \
-      --platform macosx --minimum-deployment-target 15.0 \
+      --platform macosx --minimum-deployment-target 26.0 \
       --app-icon OpenTrawl --output-partial-info-plist partial.plist \
       --compile out OpenTrawl.icon
 
@@ -82,8 +80,7 @@ ClearDark):
 
 Known caveat: ictool previews ignore `fill-specializations`, so its Dark
 export shows an auto-darkened tile. The real system renderer reads the pin
-from the compiled Assets.car. Verify in a live dock once the Mac app ships
-the icon.
+from the compiled Assets.car.
 
 Regenerate `exports/social/avatar-glass.jpg` (the glass tile as a flat image):
 export the Default rendition with ictool at 1024, composite onto white
@@ -91,13 +88,8 @@ export the Default rendition with ictool at 1024, composite onto white
 `sips -s format jpeg -s formatOptions 92`. The transparent ictool PNG is
 not committed (over the repo's 1MB binary limit).
 
-Ship in an app bundle: `Assets.car` into `Contents/Resources`, set
-`CFBundleIconName` to `OpenTrawl`, keep `OpenTrawl.icns` alongside with
-`CFBundleIconFile` for pre-Tahoe macOS, sign last.
-
-Menu bar: load a template PNG pair (or the glyph SVG) with
-`NSImage.isTemplate = true`; artwork is black + alpha only and the system
-tints it per appearance.
+`app/scripts/build-release` and `app/scripts/dev-run` compile the icon into the
+app's `Contents/Resources`.
 
 ## Other companies' app icons
 
