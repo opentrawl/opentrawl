@@ -78,7 +78,8 @@ func humanIMessagePersonDisplayName(personDisplayName string, personIdentifiers 
 			return ""
 		}
 	}
-	if messages.LooksPhoneLike(personDisplayName) || strings.Contains(personDisplayName, "@") {
+	nameIsAddress := strings.Contains(personDisplayName, "@") && !strings.Contains(personDisplayName, " ")
+	if messages.LooksPhoneLike(personDisplayName) || nameIsAddress {
 		return ""
 	}
 	return personDisplayName

@@ -156,13 +156,10 @@ func isHandleLikeTitle(title string) bool {
 	if title == "" {
 		return false
 	}
-	lowerTitle := strings.ToLower(title)
-	if strings.Contains(title, "@") ||
-		strings.HasPrefix(lowerTitle, "mailto:") ||
-		strings.HasPrefix(lowerTitle, "tel:") {
+	if _, isEmailAddress := humanParticipantEmailContactPoint(title); isEmailAddress {
 		return true
 	}
-	return looksPhoneLikeTitle(title)
+	return strings.HasPrefix(strings.ToLower(title), "tel:") || looksPhoneLikeTitle(title)
 }
 
 func humanParticipantPhoneContactPoint(value string) (string, bool) {
@@ -179,7 +176,7 @@ func humanParticipantPhoneContactPoint(value string) (string, bool) {
 			digitCount++
 		}
 	}
-	if digitCount < 8 || digitCount > 15 {
+	if digitCount > 15 {
 		return "", false
 	}
 	return phoneNumber, true
