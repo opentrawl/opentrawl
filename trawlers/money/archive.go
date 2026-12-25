@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	contract "github.com/opentrawl/opentrawl/trawlers/money/proto/trawl/money"
 	"github.com/opentrawl/opentrawl/trawlkit"
@@ -138,6 +139,9 @@ func (*App) applyCompletedImports(ctx context.Context, req *trawlkit.TrawlerComm
 		}
 		for _, directory := range directories {
 			if strings.HasPrefix(directory.Name(), unfinishedEnableBankingReadPrefix) {
+				if information, err := directory.Info(); err != nil || time.Since(information.ModTime()) < timeBetweenEnableBankingReads {
+					continue
+				}
 				if err := os.RemoveAll(filepath.Join(base, directory.Name())); err != nil {
 					return nil, err
 				}

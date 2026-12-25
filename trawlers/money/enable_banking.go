@@ -232,6 +232,9 @@ func (c *enableBankingClient) getJSON(ctx context.Context, endpoint string, dest
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(body, &refusal)
+		if refusal.Message == "" {
+			return fmt.Errorf("enable banking read %d returned HTTP %d", c.sequence, response.StatusCode)
+		}
 		return fmt.Errorf("enable banking read %d returned HTTP %d: %s", c.sequence, response.StatusCode, refusal.Message)
 	}
 	return json.Unmarshal(body, destination)
@@ -341,9 +344,11 @@ func readEnableBankingSessionID(sessionFile string) (string, error) {
 	return credential.SessionID, nil
 }
 
+const timeBetweenEnableBankingReads = 24 * time.Hour
+
 func claimEnableBankingRefreshSlot(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, connectionID enableBankingConnectionIdentifier) (bool, error) {
 	attemptedTime := time.Now().UTC()
-	refreshClaim, err := req.OpenedTrawlerArchiveStore.DB().ExecContext(ctx, `INSERT INTO money_enable_banking_refresh VALUES(?,?) ON CONFLICT(connection_identifier) DO UPDATE SET attempted_time=excluded.attempted_time WHERE attempted_time<=?`, connectionID, attemptedTime.Format(time.RFC3339Nano), attemptedTime.Add(-24*time.Hour).Format(time.RFC3339Nano))
+	refreshClaim, err := req.OpenedTrawlerArchiveStore.DB().ExecContext(ctx, `INSERT INTO money_enable_banking_refresh VALUES(?,?) ON CONFLICT(connection_identifier) DO UPDATE SET attempted_time=excluded.attempted_time WHERE attempted_time<=?`, connectionID, attemptedTime.Format(time.RFC3339Nano), attemptedTime.Add(-timeBetweenEnableBankingReads).Format(time.RFC3339Nano))
 	if err != nil {
 		return false, err
 	}
@@ -361,7 +366,8 @@ func claimEnableBankingRefreshSlot(ctx context.Context, req *trawlkit.TrawlerCom
 }
 
 // unfinishedEnableBankingReadPrefix starts the name of the directory that a bank
-// read fills. A read that completes renames its directory.
+// read fills. A read that completes renames its directory. One that fails leaves
+// what the bank answered there until the bank is read again.
 const unfinishedEnableBankingReadPrefix = ".enable-banking-"
 
 func prepareEnableBankingImportDir(importsDirectory string) (string, string, error) {
