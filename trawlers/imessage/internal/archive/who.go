@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/messages"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	"github.com/opentrawl/opentrawl/trawlkit/whomatch"
 )
@@ -375,11 +376,13 @@ func normalizedSearchHandleKey(handle string) string {
 	if strings.Contains(handle, "@") {
 		return searchMappingKey("email", strings.ToLower(strings.TrimSpace(handle)))
 	}
-	normalized := normalizeSearchPhone(handle)
-	if normalized == "" {
+	// A business can send from a name such as Bank24, whose digits are not a
+	// phone number.
+	phone := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(handle)), "tel:")
+	if !messages.LooksPhoneLike(phone) {
 		return ""
 	}
-	return searchMappingKey("phone", normalized)
+	return searchMappingKey("phone", normalizeSearchPhone(phone))
 }
 
 func searchMappingKey(kind, handle string) string {
