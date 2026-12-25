@@ -259,7 +259,8 @@ func (client *AntigravityACPCardModelClient) callRPCLocked(
 		Method:  method,
 		Params:  params,
 	}); err != nil {
-		return nil, &CardModelCallFailedError{CardModelCallFailureMessage: "Antigravity ACP write failed: " + err.Error()}
+		client.stopServerLocked()
+		return nil, acpConnectionFailure(ctx, method, "Antigravity ACP write failed: "+err.Error())
 	}
 
 	type readResult struct {
@@ -267,21 +268,22 @@ func (client *AntigravityACPCardModelClient) callRPCLocked(
 		ok   bool
 		err  error
 	}
+	acpStdout := client.acpStdout
 	for {
 		lineCh := make(chan readResult, 1)
 		go func() {
-			ok := client.acpStdout.Scan()
+			ok := acpStdout.Scan()
 			var lineCopy []byte
 			if ok {
-				lineCopy = append([]byte(nil), client.acpStdout.Bytes()...)
+				lineCopy = append([]byte(nil), acpStdout.Bytes()...)
 			}
-			lineCh <- readResult{line: lineCopy, ok: ok, err: client.acpStdout.Err()}
+			lineCh <- readResult{line: lineCopy, ok: ok, err: acpStdout.Err()}
 		}()
 		var res readResult
 		select {
 		case <-ctx.Done():
 			client.stopServerLocked()
-			return nil, ctx.Err()
+			return nil, acpConnectionFailure(ctx, method, "")
 		case res = <-lineCh:
 		}
 		if !res.ok {
@@ -290,7 +292,7 @@ func (client *AntigravityACPCardModelClient) callRPCLocked(
 				errText = res.err.Error()
 			}
 			client.stopServerLocked()
-			return nil, &CardModelCallFailedError{CardModelCallFailureMessage: "Antigravity ACP closed the connection: " + errText}
+			return nil, acpConnectionFailure(ctx, method, "Antigravity ACP closed the connection: "+errText)
 		}
 		trimmed := strings.TrimSpace(string(res.line))
 		if trimmed == "" || trimmed[0] != '{' {
@@ -344,6 +346,20 @@ func (client *AntigravityACPCardModelClient) callRPCLocked(
 			return nil, &CardModelCallFailedError{CardModelCallFailureMessage: "Antigravity ACP " + method + " failed: " + errMsg}
 		}
 		return message.Result, nil
+	}
+}
+
+// acpConnectionFailure says why the connection to the server ended. A timeout
+// fails this one photo, which may pass later. A cancelled run, which also ends
+// the server, stays a cancelled run.
+func acpConnectionFailure(ctx context.Context, method, failureMessage string) error {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return &CardModelCallFailedError{CardModelCallFailureMessage: "Antigravity ACP timed out during " + method + "."}
+	case ctx.Err() != nil:
+		return ctx.Err()
+	default:
+		return &CardModelCallFailedError{CardModelCallFailureMessage: failureMessage}
 	}
 }
 
@@ -444,12 +460,6 @@ func (client *AntigravityACPCardModelClient) AnswerPhotoCardModelInput(ctx conte
 	defer client.mu.Unlock()
 
 	if err := client.ensureServerStartedLocked(callContext); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			if ctx.Err() != nil {
-				return CardModelAnswer{}, ctx.Err()
-			}
-			return CardModelAnswer{}, &CardModelCallFailedError{CardModelCallFailureMessage: "Antigravity ACP timed out starting."}
-		}
 		return CardModelAnswer{}, err
 	}
 
@@ -465,9 +475,6 @@ func (client *AntigravityACPCardModelClient) AnswerPhotoCardModelInput(ctx conte
 		},
 	}, nil)
 	if err != nil {
-		if ctx.Err() != nil {
-			return CardModelAnswer{}, ctx.Err()
-		}
 		return CardModelAnswer{}, err
 	}
 	var sessionNew acpSessionNewResult
@@ -507,9 +514,6 @@ func (client *AntigravityACPCardModelClient) AnswerPhotoCardModelInput(ctx conte
 					"value":     targetValue,
 				}, nil)
 				if err != nil {
-					if ctx.Err() != nil {
-						return CardModelAnswer{}, ctx.Err()
-					}
 					return CardModelAnswer{}, err
 				}
 				var updated struct {
@@ -542,9 +546,6 @@ func (client *AntigravityACPCardModelClient) AnswerPhotoCardModelInput(ctx conte
 					"configId":  matchedEffort.ID,
 					"value":     targetValue,
 				}, nil); err != nil {
-					if ctx.Err() != nil {
-						return CardModelAnswer{}, ctx.Err()
-					}
 					return CardModelAnswer{}, err
 				}
 			}
@@ -584,12 +585,6 @@ func (client *AntigravityACPCardModelClient) AnswerPhotoCardModelInput(ctx conte
 		}
 	})
 	if err != nil {
-		if ctx.Err() != nil {
-			return CardModelAnswer{}, ctx.Err()
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return CardModelAnswer{}, &CardModelCallFailedError{CardModelCallFailureMessage: "Antigravity ACP timed out writing the photo card."}
-		}
 		return CardModelAnswer{}, err
 	}
 	var promptResult acpPromptResult
