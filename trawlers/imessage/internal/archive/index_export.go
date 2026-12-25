@@ -15,6 +15,9 @@ const (
 	ownerSenderDisplayName     = "me"
 	imessageIndexBatchSize     = 5000
 	appleCoreDataEpochUnixSecs = int64(978307200)
+	// attachmentPlaceholder stands in the message text where Messages shows an
+	// attachment.
+	attachmentPlaceholder = "\uFFFC"
 )
 
 // IndexedMessageHumanDisplayNames carries the names a person sees for
@@ -25,27 +28,20 @@ type IndexedMessageHumanDisplayNames struct {
 	SenderDisplayNameFromContactNameAndHandle func(contactDisplayName, handle string) string
 }
 
-// ExportArchiveIndexChanges streams iMessage messages (with explicit opaque
-// chat_identifier conversation keys separate from display names) and chat
-// short references incrementally into core index.db.
+// ExportArchiveIndexChanges sends messages, with the conversation key kept apart
+// from its display name, and the links of conversations to core index.db. It
+// sends only new messages while the names and the text of the messages it sent
+// before are unchanged. After an edit, an unsent or deleted message or a changed
+// name it sends everything, so that index.db forgets what is gone.
 func (s *Store) ExportArchiveIndexChanges(
 	ctx context.Context,
 	sinceOpaqueCursor string,
 	humanDisplayNames IndexedMessageHumanDisplayNames,
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
-	var maxMsgRow, msgCount, maxChatRow, chatCount int64
-	if err := s.store.DB().QueryRowContext(
-		ctx,
-		`select coalesce(max(source_rowid), 0), count(*) from messages`,
-	).Scan(&maxMsgRow, &msgCount); err != nil {
-		return fmt.Errorf("read imessage index cursor state: %w", err)
-	}
-	if err := s.store.DB().QueryRowContext(
-		ctx,
-		`select coalesce(max(source_rowid), 0), count(*) from chats`,
-	).Scan(&maxChatRow, &chatCount); err != nil {
-		return fmt.Errorf("read imessage chat cursor state: %w", err)
+	var highestMessageRowID int64
+	if err := s.store.DB().QueryRowContext(ctx, `select coalesce(max(source_rowid), 0) from messages`).Scan(&highestMessageRowID); err != nil {
+		return fmt.Errorf("read highest imessage row for index cursor: %w", err)
 	}
 	displayNameFingerprint, err := trawlstore.FingerprintQueryRows(ctx, s.store.DB(),
 		`select source_rowid, handle, display_name from handles order by source_rowid`,
@@ -55,23 +51,29 @@ func (s *Store) ExportArchiveIndexChanges(
 	if err != nil {
 		return fmt.Errorf("read imessage display names for index cursor: %w", err)
 	}
-	nextCursor := fmt.Sprintf("imessage:%d:%d:%d:%d:%s", maxMsgRow, msgCount, maxChatRow, chatCount, displayNameFingerprint)
-	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
+	previousHighestMessageRowID, previousDisplayNameFingerprint, previousMessageTextFingerprint, ok := parseIMessageCursor(sinceOpaqueCursor)
+	incremental := false
+	if ok && previousDisplayNameFingerprint == displayNameFingerprint {
+		messageTextFingerprint, err := s.messageTextFingerprint(ctx, previousHighestMessageRowID)
+		if err != nil {
+			return err
+		}
+		incremental = messageTextFingerprint == previousMessageTextFingerprint
+	}
+	if incremental && highestMessageRowID == previousHighestMessageRowID {
 		return nil
 	}
-
-	prevMsgRow, prevMsgCount, prevChatRow, prevChatCount, prevDisplayNameFingerprint, ok := parseIMessageCursor(sinceOpaqueCursor)
-	incremental := ok && prevDisplayNameFingerprint == displayNameFingerprint &&
-		msgCount >= prevMsgCount && chatCount >= prevChatCount && maxMsgRow >= prevMsgRow && maxChatRow >= prevChatRow
-
-	startMsgRow, startChatRow := int64(0), int64(0)
-	if incremental {
-		startMsgRow = prevMsgRow
-		startChatRow = prevChatRow
-	}
-
-	chatShortRefs, err := s.loadIMessageChatShortRefs(ctx, startChatRow)
+	messageTextFingerprint, err := s.messageTextFingerprint(ctx, highestMessageRowID)
 	if err != nil {
+		return err
+	}
+	nextCursor := fmt.Sprintf("imessage:%d:%s:%s", highestMessageRowID, displayNameFingerprint, messageTextFingerprint)
+
+	startMessageRowID := int64(0)
+	var chatShortRefs []*indexcontract.ShortReferenceOnlyRegistrationEntry
+	if incremental {
+		startMessageRowID = previousHighestMessageRowID
+	} else if chatShortRefs, err = s.loadIMessageChatShortRefs(ctx); err != nil {
 		return err
 	}
 
@@ -85,8 +87,8 @@ func (s *Store) ExportArchiveIndexChanges(
 		left join chat_messages cm on cm.message_rowid = m.source_rowid
 		left join chats ch on ch.source_rowid = cm.chat_rowid
 		where m.source_rowid > ?
-		order by m.source_rowid
-	`, startMsgRow)
+		order by m.source_rowid, cm.chat_rowid
+	`, startMessageRowID)
 	if err != nil {
 		return fmt.Errorf("read imessage messages for unified index: %w", err)
 	}
@@ -94,7 +96,7 @@ func (s *Store) ExportArchiveIndexChanges(
 
 	upserts := make([]*indexcontract.IndexedArchiveRecordUpsert, 0, imessageIndexBatchSize)
 	shortRefOnly := chatShortRefs
-	seenRowIDs := make(map[int64]struct{}, 1024)
+	previousRowID := int64(0)
 	firstBatch := true
 	flush := func(isFinal bool) error {
 		batch := &indexcontract.ArchiveIndexChangeBatch{
@@ -129,13 +131,14 @@ func (s *Store) ExportArchiveIndexChanges(
 		); err != nil {
 			return fmt.Errorf("scan imessage row for unified index: %w", err)
 		}
-		if _, dup := seenRowIDs[rowID]; dup {
-			continue
+		if rowID == previousRowID {
+			continue // the same message in a second conversation
 		}
-		seenRowIDs[rowID] = struct{}{}
+		previousRowID = rowID
 
 		canonical := trawlkit.NewCanonicalArchiveRecordReference(MessageRef(strconv.FormatInt(rowID, 10)))
-		if strings.TrimSpace(text) == "" {
+		text = strings.TrimSpace(strings.ReplaceAll(text, attachmentPlaceholder, ""))
+		if text == "" {
 			shortRefOnly = append(shortRefOnly, &indexcontract.ShortReferenceOnlyRegistrationEntry{
 				StableRecordReference:   canonical,
 				ResolvedRecordReference: canonical,
@@ -180,7 +183,7 @@ func (s *Store) ExportArchiveIndexChanges(
 			OccurredUnixSeconds:            occUnix,
 			HasOccurredTime:                hasTime,
 			HasTimeOfDay:                   true,
-			BodyText:                       strings.TrimSpace(text),
+			BodyText:                       text,
 			Participants:                   participants,
 		})
 		if len(upserts)+len(shortRefOnly) >= imessageIndexBatchSize {
@@ -195,8 +198,19 @@ func (s *Store) ExportArchiveIndexChanges(
 	return flush(true)
 }
 
-func (s *Store) loadIMessageChatShortRefs(ctx context.Context, afterChatRowID int64) ([]*indexcontract.ShortReferenceOnlyRegistrationEntry, error) {
-	rows, err := s.store.DB().QueryContext(ctx, `select source_rowid from chats where source_rowid > ? order by source_rowid`, afterChatRowID)
+// messageTextFingerprint covers the messages up to one row, so that a newer
+// message does not change it.
+func (s *Store) messageTextFingerprint(ctx context.Context, highestMessageRowID int64) (string, error) {
+	fingerprint, err := trawlstore.FingerprintQueryRows(ctx, s.store.DB(),
+		fmt.Sprintf(`select source_rowid, text from messages where source_rowid <= %d order by source_rowid`, highestMessageRowID))
+	if err != nil {
+		return "", fmt.Errorf("read imessage text for index cursor: %w", err)
+	}
+	return fingerprint, nil
+}
+
+func (s *Store) loadIMessageChatShortRefs(ctx context.Context) ([]*indexcontract.ShortReferenceOnlyRegistrationEntry, error) {
+	rows, err := s.store.DB().QueryContext(ctx, `select source_rowid from chats order by source_rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -216,19 +230,16 @@ func (s *Store) loadIMessageChatShortRefs(ctx context.Context, afterChatRowID in
 	return out, rows.Err()
 }
 
-func parseIMessageCursor(cursor string) (int64, int64, int64, int64, string, bool) {
+func parseIMessageCursor(cursor string) (highestMessageRowID int64, displayNameFingerprint, messageTextFingerprint string, ok bool) {
 	parts := strings.Split(cursor, ":")
-	if len(parts) != 6 || parts[0] != "imessage" || parts[5] == "" {
-		return 0, 0, 0, 0, "", false
+	if len(parts) != 4 || parts[0] != "imessage" {
+		return 0, "", "", false
 	}
-	a, e1 := strconv.ParseInt(parts[1], 10, 64)
-	b, e2 := strconv.ParseInt(parts[2], 10, 64)
-	c, e3 := strconv.ParseInt(parts[3], 10, 64)
-	d, e4 := strconv.ParseInt(parts[4], 10, 64)
-	if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
-		return 0, 0, 0, 0, "", false
+	highestMessageRowID, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return 0, "", "", false
 	}
-	return a, b, c, d, parts[5], true
+	return highestMessageRowID, parts[2], parts[3], true
 }
 
 func decodeAppleIMessageDate(rawDate int64) (int64, bool) {
