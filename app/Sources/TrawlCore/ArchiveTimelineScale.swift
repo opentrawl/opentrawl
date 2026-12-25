@@ -126,6 +126,21 @@ public struct ArchiveTimelineTimeAxis: Sendable, Equatable {
     return max(dayStart, nextDay.addingTimeInterval(-0.001))
   }
 
+  /// The Monday to Sunday that a weekly count covers, as whole days on this Mac.
+  /// Weekly counts begin at Monday midnight in UTC.
+  public static func inclusiveCalendarDayRange(
+    ofWeekStartingAt utcWeekStart: Date
+  ) -> (earliestInclusive: Date, latestInclusive: Date) {
+    var utcCalendar = Calendar(identifier: .gregorian)
+    utcCalendar.timeZone = .gmt
+    let calendar = Calendar(identifier: .gregorian)
+    let monday =
+      calendar.date(from: utcCalendar.dateComponents([.year, .month, .day], from: utcWeekStart))
+      ?? utcWeekStart
+    let sunday = calendar.date(byAdding: .day, value: 6, to: monday) ?? monday
+    return (monday, inclusiveEndOfDay(for: sunday, calendar: calendar))
+  }
+
   public func inclusiveCalendarDayRange(
     fromNormalizedPosition startPosition: Double,
     toNormalizedPosition endPosition: Double,

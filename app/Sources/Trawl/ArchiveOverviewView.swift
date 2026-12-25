@@ -806,7 +806,7 @@ struct ArchiveOverviewView: View {
   }
 
   private func hoverSummary(for hovered: HoveredTimelineWeek) -> String {
-    let weekLabel = hovered.weekStart.formatted(.dateTime.year().month(.abbreviated).day())
+    let weekLabel = hovered.weekStart.formatted(.dateWithoutTimeOfDay)
     let countWord = hovered.recordCount == 1 ? "item" : "items"
     return "\(hovered.trawlerDisplayName) · week of \(weekLabel) · \(hovered.recordCount.formatted()) \(countWord)"
   }
@@ -913,8 +913,9 @@ struct ArchiveOverviewView: View {
                 } else {
                   weekStart = utcWeekStart(for: clickedDate)
                 }
-                let weekEnd = weekStart.addingTimeInterval(7 * 86_400 - 1)
-                onSelectDateRange(trawler.id, weekStart, min(weekEnd, Date()))
+                let range = ArchiveTimelineTimeAxis.inclusiveCalendarDayRange(
+                  ofWeekStartingAt: weekStart)
+                onSelectDateRange(trawler.id, range.earliestInclusive, range.latestInclusive)
               } else {
                 let range = axis.inclusiveCalendarDayRange(
                   fromNormalizedPosition: Double(min(s, e)),

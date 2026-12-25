@@ -119,7 +119,7 @@ private struct TrawlerSpecificOpenedRecordPresentationFieldValueView: View {
         case .exactTime(let time):
           Text(time, format: .dateTime.year().month().day().hour().minute())
         case .calendarDate(let date):
-          Text(date, format: .dateTime.year().month().day())
+          Text(date.formatted(.dateWithoutTimeOfDay))
         }
       case .exactMonetaryAmount(let amount):
         Text(amount.formattedDisplayString)

@@ -644,9 +644,7 @@ private struct SearchResultRow: View {
   private var formattedTime: String? {
     guard let time = searchMatch.time else { return nil }
     if searchMatch.associatedTimeHasNoTimeOfDay {
-      var format = Date.FormatStyle.dateTime.year().month(.abbreviated).day().locale(locale)
-      format.timeZone = .gmt
-      return time.formatted(format)
+      return time.formatted(.dateWithoutTimeOfDay.locale(locale))
     }
     let isCurrentYear = Calendar.current.isDate(time, equalTo: Date(), toGranularity: .year)
     if isCurrentYear {
