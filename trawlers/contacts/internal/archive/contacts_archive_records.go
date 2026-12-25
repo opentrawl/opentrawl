@@ -17,15 +17,10 @@ const (
 type Store struct {
 	store *ckstore.Store
 	tx    *sql.Tx
-	path  string
 }
 
 type Status struct {
-	ArchivePath                                string
-	ArchiveBytes                               int64
 	People                                     int64
-	Notes                                      int64
-	Sources                                    int64
 	LastSuccessfullyCompletedArchiveUpdateTime time.Time
 	NewestArchivedRecordTime                   time.Time
 }
@@ -38,18 +33,15 @@ type SearchOptions struct {
 }
 
 type SearchResult struct {
-	AnchorID                   string
-	Ref                        string
-	Time                       time.Time
-	Who                        string
-	AlternativePersonNames     []string
-	PersonTechnicalIdentifiers []string
-	Snippet                    string
-	PersonID                   string
-	ShortRef                   string
-	PhysicalPlaceName          string
-	AccountProviderName        string
-	Matches                    []SearchMatch
+	AnchorID                                        string
+	Ref                                             string
+	Time                                            time.Time
+	Who                                             string
+	AlternativePersonNames                          []string
+	IdentifierValuesNotSuitableAsPersonDisplayNames []string
+	PhysicalPlaceName                               string
+	AccountProviderName                             string
+	Matches                                         []SearchMatch
 }
 
 type SearchMatch struct {

@@ -32,7 +32,7 @@ func personListCommand() trawlkit.TrawlerCommand {
 			if limit < 1 {
 				return nil, usageError(render.LimitMustBeAtLeastOne())
 			}
-			st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+			st, err := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 			if err != nil {
 				return nil, archiveErr(fmt.Errorf("open archive: %w", err))
 			}
@@ -67,7 +67,7 @@ func personShowCommand() trawlkit.TrawlerCommand {
 		TrawlerCommandPositionalArgumentNames: []string{"QUERY"},
 		TrawlerCommandArchiveAccess:           trawlkit.TrawlerCommandArchiveAccessRequired,
 		ExecuteTrawlerCommand: func(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
-			st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+			st, err := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 			if err != nil {
 				return nil, archiveErr(fmt.Errorf("open archive: %w", err))
 			}
@@ -132,11 +132,7 @@ func annotatePersonRelationshipOrContextCommand() trawlkit.TrawlerCommand {
 			if err != nil {
 				return nil, err
 			}
-			archiveStore, err := archive.UseExisting(
-				ctx,
-				req.OpenedTrawlerArchiveStore,
-				req.TrawlerArchivePaths.TrawlerArchivePath,
-			)
+			archiveStore, err := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 			if err != nil {
 				return nil, archiveErr(fmt.Errorf("open archive: %w", err))
 			}

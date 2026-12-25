@@ -7,24 +7,12 @@ create table if not exists people (
   sort_name text not null default '',
   aka_json text not null default '[]',
   tags_json text not null default '[]',
-  avatar_json text not null default '{}',
   accounts_json text not null default '{}',
   sources_json text not null default '{}',
-  apple_json text not null default '{}',
-  google_json text not null default '{}',
   body text not null default '',
   person_relationship_or_context_description text not null default '',
   person_relationship_or_context_description_stated_date text not null default '',
   created_at text not null,
-  updated_at text not null
-);
-
-create table if not exists person_avatars (
-  person_id text primary key references people(id) on delete cascade,
-  data blob not null,
-  mime text not null default '',
-  sha256 text not null,
-  source text not null default '',
   updated_at text not null
 );
 
@@ -37,13 +25,6 @@ create table if not exists contact_values (
   source text not null default '',
   primary_value integer not null default 0,
   primary key(person_id, kind, position)
-);
-
-create table if not exists identifiers (
-  person_id text not null references people(id) on delete cascade,
-  kind text not null check(kind in ('email', 'phone', 'handle')),
-  value text not null,
-  primary key(kind, value, person_id)
 );
 
 create table if not exists source_contacts (
@@ -80,7 +61,6 @@ create table if not exists notes (
 );
 
 create index if not exists idx_contact_values_person on contact_values(person_id, kind, position);
-create index if not exists idx_identifiers_person on identifiers(person_id);
 create index if not exists idx_source_contacts_person on source_contacts(person_id);
 create index if not exists idx_notes_person on notes(person_id, occurred_at);
 

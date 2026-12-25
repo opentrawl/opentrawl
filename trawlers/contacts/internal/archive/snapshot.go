@@ -94,7 +94,6 @@ func (s *Store) updateContactSnapshot(ctx context.Context, source string, contac
 	seen := make(map[string]bool, len(contacts))
 	affected := map[string]bool{}
 	var movedContacts []movedSourceContact
-	pendingAvatars := map[string]*model.SourceAvatar{}
 	stats := SnapshotStats{}
 	for _, contact := range cleaned {
 		sourceID := sourceContactID(contact)
@@ -103,7 +102,7 @@ func (s *Store) updateContactSnapshot(ctx context.Context, source string, contac
 		}
 		seen[sourceID] = true
 		var err error
-		people, err = s.upsertSnapshotSourceContact(ctx, source, sourceID, contact, byID, people, policy, now, affected, &movedContacts, pendingAvatars, &stats)
+		people, err = s.upsertSnapshotSourceContact(ctx, source, sourceID, contact, byID, people, policy, now, affected, &movedContacts, &stats)
 		if err != nil {
 			return SnapshotStats{}, err
 		}
@@ -126,7 +125,7 @@ func (s *Store) updateContactSnapshot(ctx context.Context, source string, contac
 		if managedSources == nil {
 			managedSources = map[string]bool{source: true}
 		}
-		if err := s.rebuildPersonFromSourceSet(ctx, personID, managedSources, pendingAvatars, now); err != nil {
+		if err := s.rebuildPersonFromSourceSet(ctx, personID, managedSources, now); err != nil {
 			return SnapshotStats{}, err
 		}
 	}
@@ -155,7 +154,6 @@ func (s *Store) upsertSnapshotSourceContact(
 	now time.Time,
 	affected map[string]bool,
 	movedContacts *[]movedSourceContact,
-	pendingAvatars map[string]*model.SourceAvatar,
 	stats *SnapshotStats,
 ) ([]model.Person, error) {
 	row, found := byID[sourceID]
@@ -181,9 +179,6 @@ func (s *Store) upsertSnapshotSourceContact(
 		if err := s.reconcileExistingSourceContactGrouping(ctx, &row, previousPersonID, policy, affected, movedContacts); err != nil {
 			return people, err
 		}
-	}
-	if contact.Avatar != nil && len(contact.Avatar.Data) > 0 {
-		pendingAvatars[sourceContactKey(source, sourceID)] = contact.Avatar
 	}
 	if err := s.saveSourceContact(ctx, row); err != nil {
 		return people, err
@@ -667,7 +662,7 @@ on conflict(source, source_id) do update set
 	return err
 }
 
-func (s *Store) rebuildPersonFromSourceSet(ctx context.Context, personID string, reconciledSources map[string]bool, pendingAvatars map[string]*model.SourceAvatar, now time.Time) error {
+func (s *Store) rebuildPersonFromSourceSet(ctx context.Context, personID string, reconciledSources map[string]bool, now time.Time) error {
 	person, err := s.Person(ctx, personID)
 	if err != nil {
 		if errorsIsPersonMissing(err) {
@@ -700,25 +695,9 @@ func (s *Store) rebuildPersonFromSourceSet(ctx context.Context, personID string,
 	person.Addresses = removeManagedValues(person.Addresses, managed)
 	person.Tags = subtractStrings(person.Tags, oldManagedTags)
 	person.Accounts = subtractAccounts(person.Accounts, oldManagedAccounts)
-	previousAvatar := person.Avatar
-	if managed[previousAvatar.Source] {
-		person.Avatar = model.AvatarRef{}
-	}
-	if managed["apple"] {
-		person.Apple = model.ExternalRef{}
-	}
-	if managed["google"] {
-		person.Google = model.ExternalRef{}
-	}
 	newNames := []string{}
 	for _, row := range rows {
 		contact := row.Contact
-		contactAvatar := contact.Avatar
-		if pending := pendingAvatars[sourceContactKey(row.Source, row.SourceID)]; pending != nil {
-			contactAvatar = pending
-		} else if contactAvatar != nil && person.Avatar.SHA256 == "" && previousAvatar.Source == row.Source && previousAvatar.SHA256 != "" && previousAvatar.SHA256 == contactAvatar.SHA256 {
-			person.Avatar = previousAvatar
-		}
 		newNames = append(newNames, contact.Name)
 		person.Tags = appendMissingStrings(person.Tags, contact.Tags)
 		person.Emails = appendMissingValues(person.Emails, contact.Emails, row.Source, model.NormalizeEmail)
@@ -726,8 +705,6 @@ func (s *Store) rebuildPersonFromSourceSet(ctx context.Context, personID string,
 		person.Addresses = appendMissingValues(person.Addresses, contact.Addresses, row.Source, model.NormalizeAddress)
 		person.Accounts = mergeAccounts(person.Accounts, contact.Accounts)
 		person.Sources = mergePersonSource(person.Sources, row)
-		setExternal(&person, row.Source, contact, row.UpdatedAt)
-		setImportedAvatar(&person, contactAvatar, row.Source, row.UpdatedAt)
 	}
 	if stringIn(person.Name, oldManagedNames) || strings.TrimSpace(person.Name) == "" {
 		if len(newNames) > 0 {
@@ -740,10 +717,6 @@ func (s *Store) rebuildPersonFromSourceSet(ctx context.Context, personID string,
 		return err
 	}
 	return s.SavePerson(ctx, person)
-}
-
-func sourceContactKey(source, sourceID string) string {
-	return source + "\x00" + sourceID
 }
 
 func cleanSourceContact(source string, contact model.SourceContact) model.SourceContact {
@@ -803,8 +776,6 @@ func addSourceContactProjection(person model.Person, contact model.SourceContact
 	person.Phones = appendMissingValues(person.Phones, contact.Phones, contact.Source, model.NormalizePhone)
 	person.Addresses = appendMissingValues(person.Addresses, contact.Addresses, contact.Source, model.NormalizeAddress)
 	person.Accounts = mergeAccounts(person.Accounts, contact.Accounts)
-	setExternal(&person, contact.Source, contact, now)
-	setImportedAvatar(&person, contact.Avatar, contact.Source, now)
 	return person
 }
 

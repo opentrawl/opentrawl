@@ -2,9 +2,7 @@ package archive
 
 import (
 	"strings"
-	"time"
 
-	"github.com/opentrawl/opentrawl/trawlers/contacts/internal/avatar"
 	"github.com/opentrawl/opentrawl/trawlers/contacts/internal/model"
 )
 
@@ -64,18 +62,6 @@ func matchContact(people []model.Person, contact model.SourceContact, policy con
 	for i, person := range people {
 		if accountsOverlap(person.Accounts, contact.Accounts, policy) {
 			return i
-		}
-	}
-	for i, person := range people {
-		switch contact.Source {
-		case "apple":
-			if contact.ExternalID != "" && person.Apple.ID == contact.ExternalID {
-				return i
-			}
-		case "google":
-			if contact.ExternalID != "" && person.Google.Resource == contact.ExternalID {
-				return i
-			}
 		}
 	}
 	for i, person := range people {
@@ -200,47 +186,4 @@ func personHasPhone(person model.Person, phone string) bool {
 		}
 	}
 	return false
-}
-
-func setExternal(person *model.Person, source string, contact model.SourceContact, now time.Time) {
-	switch source {
-	case "apple":
-		if contact.ExternalID == "" {
-			return
-		}
-		person.Apple.ID = contact.ExternalID
-		person.Apple.LastSeenAt = now.UTC()
-	case "google":
-		if contact.ExternalID == "" && contact.ETag == "" {
-			return
-		}
-		person.Google.Resource = contact.ExternalID
-		person.Google.ETag = contact.ETag
-		person.Google.LastSeenAt = now.UTC()
-	}
-}
-
-func setImportedAvatar(person *model.Person, incoming *model.SourceAvatar, source string, now time.Time) {
-	if incoming == nil || len(incoming.Data) == 0 {
-		return
-	}
-	inspected, err := avatar.InspectBytes(incoming.Data)
-	if err != nil {
-		return
-	}
-	incoming.MIME = inspected.MIME
-	incoming.SHA256 = inspected.SHA256
-	if person.Avatar.SHA256 == inspected.SHA256 {
-		return
-	}
-	if len(person.Avatar.Data) > 0 && person.Avatar.Source != "" && person.Avatar.Source != source {
-		return
-	}
-	person.Avatar = model.AvatarRef{
-		Source:    source,
-		MIME:      inspected.MIME,
-		SHA256:    inspected.SHA256,
-		Data:      inspected.Data,
-		UpdatedAt: now.UTC(),
-	}
 }

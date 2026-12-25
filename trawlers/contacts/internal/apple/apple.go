@@ -78,7 +78,6 @@ type Contact struct {
 	Emails     []LabeledContactValue
 	Phones     []LabeledContactValue
 	Addresses  []LabeledContactValue
-	AvatarData []byte
 }
 
 type LabeledContactValue struct {
@@ -93,14 +92,11 @@ func (c Contact) Name() string {
 	return strings.TrimSpace(strings.Join([]string{c.FirstName, c.LastName}, " "))
 }
 
-func (c Contact) SourceContact(includeAvatar bool) model.SourceContact {
+func (c Contact) SourceContact() model.SourceContact {
 	out := model.SourceContact{Source: "apple", ExternalID: c.Identifier, Name: c.Name()}
 	out.Emails = archivedContactValues(c.Emails)
 	out.Phones = archivedContactValues(c.Phones)
 	out.Addresses = archivedContactValues(c.Addresses)
-	if includeAvatar && len(c.AvatarData) > 0 {
-		out.Avatar = &model.SourceAvatar{Data: append([]byte(nil), c.AvatarData...)}
-	}
 	return out
 }
 
@@ -122,13 +118,13 @@ func contactValueLabel(appleLabel string) string {
 	return strings.ToLower(strings.TrimSuffix(appleOwnLabel, ">!$_"))
 }
 
-func ToSourceContacts(contacts []Contact, includeAvatars bool) []model.SourceContact {
+func ToSourceContacts(contacts []Contact) []model.SourceContact {
 	out := make([]model.SourceContact, 0, len(contacts))
 	for _, contact := range contacts {
 		if strings.TrimSpace(contact.Name()) == "" {
 			continue
 		}
-		out = append(out, contact.SourceContact(includeAvatars))
+		out = append(out, contact.SourceContact())
 	}
 	return out
 }

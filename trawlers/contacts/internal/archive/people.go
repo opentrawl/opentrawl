@@ -42,8 +42,8 @@ func (e personSearchMatchedMoreThanOnePersonError) Unwrap() error {
 
 func (s *Store) People(ctx context.Context) ([]model.Person, error) {
 	rows, err := s.database().QueryContext(ctx, `
-select id, name, sort_name, aka_json, tags_json, avatar_json, accounts_json,
-       sources_json, apple_json, google_json, body, person_relationship_or_context_description,
+select id, name, sort_name, aka_json, tags_json, accounts_json,
+       sources_json, body, person_relationship_or_context_description,
        person_relationship_or_context_description_stated_date, created_at, updated_at
 from people
 order by lower(name), id`)
@@ -69,17 +69,14 @@ order by lower(name), id`)
 		if err := s.loadContactValues(ctx, &people[i]); err != nil {
 			return nil, err
 		}
-		if err := s.loadAvatar(ctx, &people[i]); err != nil {
-			return nil, err
-		}
 	}
 	return people, nil
 }
 
 func (s *Store) Person(ctx context.Context, id string) (model.Person, error) {
 	row := s.database().QueryRowContext(ctx, `
-select id, name, sort_name, aka_json, tags_json, avatar_json, accounts_json,
-       sources_json, apple_json, google_json, body, person_relationship_or_context_description,
+select id, name, sort_name, aka_json, tags_json, accounts_json,
+       sources_json, body, person_relationship_or_context_description,
        person_relationship_or_context_description_stated_date, created_at, updated_at
 from people
 where id = ?`, strings.TrimSpace(id))
@@ -91,9 +88,6 @@ where id = ?`, strings.TrimSpace(id))
 		return model.Person{}, err
 	}
 	if err := s.loadContactValues(ctx, &person); err != nil {
-		return model.Person{}, err
-	}
-	if err := s.loadAvatar(ctx, &person); err != nil {
 		return model.Person{}, err
 	}
 	return person, nil
@@ -133,26 +127,17 @@ func (s *Store) savePerson(ctx context.Context, person model.Person) error {
 		if err := upsertPersonRow(ctx, tx, person); err != nil {
 			return err
 		}
-		if err := replaceContactValues(ctx, tx, person); err != nil {
-			return err
-		}
-		if err := replaceIdentifiers(ctx, tx, person); err != nil {
-			return err
-		}
-		if err := replaceAvatar(ctx, tx, person); err != nil {
-			return err
-		}
-		return nil
+		return replaceContactValues(ctx, tx, person)
 	})
 }
 
 func scanPerson(row interface{ Scan(dest ...any) error }) (model.Person, error) {
 	var person model.Person
-	var akaJSON, tagsJSON, avatarJSON, accountsJSON, sourcesJSON, appleJSON, googleJSON string
+	var akaJSON, tagsJSON, accountsJSON, sourcesJSON string
 	var storedPersonRelationshipOrContextDescriptionStatedDate string
 	var createdAt, updatedAt string
-	if err := row.Scan(&person.ID, &person.Name, &person.SortName, &akaJSON, &tagsJSON, &avatarJSON,
-		&accountsJSON, &sourcesJSON, &appleJSON, &googleJSON, &person.Body,
+	if err := row.Scan(&person.ID, &person.Name, &person.SortName, &akaJSON, &tagsJSON,
+		&accountsJSON, &sourcesJSON, &person.Body,
 		&person.PersonRelationshipOrContextDescription,
 		&storedPersonRelationshipOrContextDescriptionStatedDate, &createdAt, &updatedAt); err != nil {
 		return model.Person{}, err
@@ -172,19 +157,10 @@ func scanPerson(row interface{ Scan(dest ...any) error }) (model.Person, error) 
 	if err := decodeJSONList(tagsJSON, &person.Tags); err != nil {
 		return model.Person{}, err
 	}
-	if err := decodeJSON(avatarJSON, &person.Avatar); err != nil {
-		return model.Person{}, err
-	}
 	if err := decodeJSON(accountsJSON, &person.Accounts); err != nil {
 		return model.Person{}, err
 	}
 	if err := decodeJSON(sourcesJSON, &person.Sources); err != nil {
-		return model.Person{}, err
-	}
-	if err := decodeJSON(appleJSON, &person.Apple); err != nil {
-		return model.Person{}, err
-	}
-	if err := decodeJSON(googleJSON, &person.Google); err != nil {
 		return model.Person{}, err
 	}
 	person.CreatedAt = parseTime(createdAt)
@@ -222,23 +198,6 @@ order by kind, position`, person.ID)
 	return rows.Err()
 }
 
-func (s *Store) loadAvatar(ctx context.Context, person *model.Person) error {
-	row := s.database().QueryRowContext(ctx, `
-select data, mime, sha256, source, updated_at
-from person_avatars
-where person_id = ?`, person.ID)
-	var updatedAt string
-	err := row.Scan(&person.Avatar.Data, &person.Avatar.MIME, &person.Avatar.SHA256, &person.Avatar.Source, &updatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	person.Avatar.UpdatedAt = parseTime(updatedAt)
-	return nil
-}
-
 func upsertPersonRow(ctx context.Context, tx *sql.Tx, person model.Person) error {
 	storedPersonRelationshipOrContextDescriptionStatedDate, err :=
 		storedPersonRelationshipOrContextDescriptionStatedDateText(
@@ -249,29 +208,26 @@ func upsertPersonRow(ctx context.Context, tx *sql.Tx, person model.Person) error
 	}
 	_, err = tx.ExecContext(ctx, `
 insert into people(
-  id, name, sort_name, aka_json, tags_json, avatar_json, accounts_json,
-  sources_json, apple_json, google_json, body, person_relationship_or_context_description,
+  id, name, sort_name, aka_json, tags_json, accounts_json,
+  sources_json, body, person_relationship_or_context_description,
   person_relationship_or_context_description_stated_date,
   created_at, updated_at
-) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 on conflict(id) do update set
   name = excluded.name,
   sort_name = excluded.sort_name,
   aka_json = excluded.aka_json,
   tags_json = excluded.tags_json,
-  avatar_json = excluded.avatar_json,
   accounts_json = excluded.accounts_json,
   sources_json = excluded.sources_json,
-  apple_json = excluded.apple_json,
-  google_json = excluded.google_json,
   body = excluded.body,
   person_relationship_or_context_description = excluded.person_relationship_or_context_description,
   person_relationship_or_context_description_stated_date = excluded.person_relationship_or_context_description_stated_date,
   created_at = excluded.created_at,
   updated_at = excluded.updated_at`,
 		person.ID, person.Name, person.SortName, mustJSONList(person.AKA), mustJSONList(person.Tags),
-		mustJSON(avatarMetadata(person.Avatar)), mustJSON(person.Accounts), mustJSON(person.Sources),
-		mustJSON(person.Apple), mustJSON(person.Google), person.Body,
+		mustJSON(person.Accounts), mustJSON(person.Sources),
+		person.Body,
 		person.PersonRelationshipOrContextDescription,
 		storedPersonRelationshipOrContextDescriptionStatedDate,
 		timeText(person.CreatedAt),
@@ -281,26 +237,6 @@ on conflict(id) do update set
 		return fmt.Errorf("upsert person: %w", err)
 	}
 	return nil
-}
-
-func replaceAvatar(ctx context.Context, tx *sql.Tx, person model.Person) error {
-	if _, err := tx.ExecContext(ctx, `delete from person_avatars where person_id = ?`, person.ID); err != nil {
-		return err
-	}
-	if len(person.Avatar.Data) == 0 {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, `
-insert into person_avatars(person_id, data, mime, sha256, source, updated_at)
-values (?, ?, ?, ?, ?, ?)`,
-		person.ID, person.Avatar.Data, person.Avatar.MIME, person.Avatar.SHA256,
-		person.Avatar.Source, timeText(person.Avatar.UpdatedAt))
-	return err
-}
-
-func avatarMetadata(avatar model.AvatarRef) model.AvatarRef {
-	avatar.Data = nil
-	return avatar
 }
 
 func replaceContactValues(ctx context.Context, tx *sql.Tx, person model.Person) error {
@@ -338,8 +274,6 @@ func canonicalPerson(person model.Person) model.Person {
 	person.ID = strings.TrimSpace(person.ID)
 	person.Name = strings.Join(strings.Fields(person.Name), " ")
 	person.SortName = strings.TrimSpace(person.SortName)
-	person.Path = ""
-	person.Extra = nil
 	if person.CreatedAt.IsZero() {
 		person.CreatedAt = time.Now().UTC()
 	}
@@ -355,24 +289,7 @@ func canonicalPerson(person model.Person) model.Person {
 	person.Addresses = cleanContactValues(person.Addresses)
 	person.Accounts = cleanAccounts(person.Accounts)
 	person.Sources = cleanSources(person.Sources)
-	person.Avatar = cleanAvatar(person.Avatar)
 	return person
-}
-
-func cleanAvatar(value model.AvatarRef) model.AvatarRef {
-	if len(value.Data) == 0 {
-		return model.AvatarRef{}
-	}
-	value.Source = strings.TrimSpace(value.Source)
-	value.MIME = strings.TrimSpace(value.MIME)
-	value.SHA256 = strings.TrimSpace(value.SHA256)
-	if !value.UpdatedAt.IsZero() {
-		value.UpdatedAt = value.UpdatedAt.UTC()
-	}
-	if len(value.Data) > 0 {
-		value.Data = append([]byte(nil), value.Data...)
-	}
-	return value
 }
 
 func cleanContactValues(values []model.ContactValue) []model.ContactValue {

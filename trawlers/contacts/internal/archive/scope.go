@@ -21,15 +21,6 @@ func contactArchiveSourceKeyAllowed(sourceKey string, allowedSources map[string]
 	return allowed
 }
 
-func noteAllowedBySources(note model.Note, allowedSources map[string]struct{}) bool {
-	source := strings.ToLower(strings.TrimSpace(note.Source))
-	if source == "" {
-		_, allowed := allowedSources[AppID]
-		return allowed
-	}
-	return contactArchiveSourceKeyAllowed(source, allowedSources)
-}
-
 // projectPersonForAllowedSources rebuilds a Person strictly from facts
 // contributed by allowedSources so merged records never leak display names,
 // aliases, tags, contact values, handles, timestamps, or message counts from
@@ -37,8 +28,6 @@ func noteAllowedBySources(note model.Note, allowedSources map[string]struct{}) b
 // to this person.
 func projectPersonForAllowedSources(person model.Person, allowedSources map[string]struct{}) (model.Person, bool) {
 	contactsAllowed := contactArchiveSourceKeyAllowed(AppID, allowedSources)
-	appleAllowed := contactArchiveSourceKeyAllowed("apple", allowedSources)
-	googleAllowed := contactArchiveSourceKeyAllowed("google", allowedSources)
 
 	filteredSources := make(map[string]model.PersonSource, len(person.Sources))
 	sourceKeys := make([]string, 0, len(person.Sources))
@@ -180,15 +169,6 @@ func projectPersonForAllowedSources(person model.Person, allowedSources map[stri
 		Sources:   filteredSources,
 		UpdatedAt: latestAllowedTime,
 	}
-	if appleAllowed {
-		projected.Apple = person.Apple
-	}
-	if googleAllowed {
-		projected.Google = person.Google
-	}
-	if contactArchiveSourceKeyAllowed(person.Avatar.Source, allowedSources) {
-		projected.Avatar = person.Avatar
-	}
 	if contactsAllowed {
 		projected.Body = person.Body
 		projected.PersonRelationshipOrContextDescription = person.PersonRelationshipOrContextDescription
@@ -204,10 +184,8 @@ func sourceProjectionPriority(sourceKey string) int {
 	switch strings.ToLower(strings.TrimSpace(sourceKey)) {
 	case "apple", AppID:
 		return 0
-	case "google":
-		return 1
 	default:
-		return 2
+		return 1
 	}
 }
 

@@ -18,7 +18,7 @@ import (
 
 func (a *App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*update.TrawlerArchiveUpdateReport, error) {
 	// The tables come first, so that status can say that a first update failed.
-	st, err := archive.Use(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+	st, err := archive.Use(ctx, req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return nil, archiveErr(fmt.Errorf("open Contacts archive: %w", err))
 	}
@@ -31,7 +31,7 @@ func (a *App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionR
 	if err != nil {
 		return nil, apple.ActionableReadError(err)
 	}
-	return a.reconcileContacts(ctx, req, st, "apple", apple.ToSourceContacts(contacts, false))
+	return a.reconcileContacts(ctx, req, st, "apple", apple.ToSourceContacts(contacts))
 }
 
 // ReconcilePeopleSnapshot lets the root CLI add another crawler's current
@@ -93,7 +93,7 @@ func (a *App) ReconcilePeopleSnapshot(
 			MessageCountInvolvingPersonInSourceArchive:            personIdentity.GetMessageCountInvolvingPersonInTrawlerArchive(),
 		})
 	}
-	st, err := archive.Use(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+	st, err := archive.Use(ctx, req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return nil, archiveErr(fmt.Errorf("open Contacts archive: %w", err))
 	}

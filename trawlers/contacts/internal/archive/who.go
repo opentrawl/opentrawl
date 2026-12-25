@@ -94,7 +94,7 @@ func (s *Store) PeopleMatchingQuery(ctx context.Context, query string) ([]model.
 func (s *Store) personIdentifiersMatchingResolverQuery(ctx context.Context, query string) ([]string, error) {
 	allowedSources, scoped := trawlkit.AllowedSourceIdentitiesFromContext(ctx)
 	rows, err := s.database().QueryContext(ctx, `
-select id, name, sort_name, aka_json, tags_json, accounts_json, sources_json, apple_json, google_json
+select id, name, sort_name, aka_json, tags_json, accounts_json, sources_json
 from people
 order by lower(name), id`)
 	if err != nil {
@@ -103,7 +103,7 @@ order by lower(name), id`)
 	var matchingPersonIdentifiers []string
 	for rows.Next() {
 		var person model.Person
-		var akaJSON, tagsJSON, accountsJSON, sourcesJSON, appleJSON, googleJSON string
+		var akaJSON, tagsJSON, accountsJSON, sourcesJSON string
 		if err := rows.Scan(
 			&person.ID,
 			&person.Name,
@@ -112,8 +112,6 @@ order by lower(name), id`)
 			&tagsJSON,
 			&accountsJSON,
 			&sourcesJSON,
-			&appleJSON,
-			&googleJSON,
 		); err != nil {
 			_ = rows.Close()
 			return nil, err
@@ -131,14 +129,6 @@ order by lower(name), id`)
 			return nil, err
 		}
 		if err := decodeJSON(sourcesJSON, &person.Sources); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		if err := decodeJSON(appleJSON, &person.Apple); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		if err := decodeJSON(googleJSON, &person.Google); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -519,15 +509,6 @@ func exactPersonFilterIdentifierTexts(
 		identifierTexts = append(identifierTexts, value.GetExactPersonFilterIdentifier())
 	}
 	return identifierTexts
-}
-
-func resolverIdentifiers(person model.Person) []string {
-	keys := personIdentifierKeys(person)
-	values := make([]string, 0, len(keys))
-	for _, key := range keys {
-		values = append(values, strings.TrimSpace(key.value))
-	}
-	return cleanSortedStrings(values)
 }
 
 func latestArchiveRecordTimeInvolvingPerson(person model.Person) time.Time {

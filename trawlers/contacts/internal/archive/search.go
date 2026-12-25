@@ -2,9 +2,6 @@ package archive
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -50,7 +47,7 @@ func (s *Store) Search(ctx context.Context, query string, options SearchOptions)
 	for _, person := range people {
 		byID[person.ID] = person
 	}
-	hits := []scoredHit{}
+	hits := []personSearchHit{}
 	for _, person := range people {
 		if len(exactPersonFilterIdentifierSet) > 0 {
 			personIdentifierValues := append(
@@ -70,33 +67,14 @@ func (s *Store) Search(ctx context.Context, query string, options SearchOptions)
 		}
 		matches := personSearchMatches(person, query)
 		if query == "" || len(matches) > 0 {
-			hits = append(hits, scoredHit{AnchorID: personSearchAnchor(matches), PersonID: person.ID, Who: person.Name, AccountProviderName: personSearchMatchedAccountProviderName(matches), Score: 100, Snippet: firstSearchMatchText(matches, person.Name), Time: personSearchRecordTime(person), Matches: matches})
-		}
-		if query == "" {
-			continue
-		}
-		notes, err := s.Notes(ctx, person.ID)
-		if err != nil {
-			return nil, 0, err
-		}
-		for _, note := range notes {
-			if scoped && !noteAllowedBySources(note, allowedSources) {
-				continue
-			}
-			text := strings.ToLower(strings.Join(append([]string{note.Kind, note.Source, note.Body}, note.Topics...), " "))
-			if score := scoreText(text, query); score > 0 {
-				hits = append(hits, scoredHit{AnchorID: NoteAnchorID(note.ID), PersonID: person.ID, Who: person.Name, AccountProviderName: note.Source, Score: score, Snippet: noteSnippet(note, query), Time: note.OccurredAt, Matches: noteSearchMatches(note, query)})
-			}
+			hits = append(hits, personSearchHit{AnchorID: personSearchAnchor(matches), PersonID: person.ID, Who: person.Name, AccountProviderName: personSearchMatchedAccountProviderName(matches), Time: personSearchRecordTime(person), Matches: matches})
 		}
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
 		if !hits[i].Time.Equal(hits[j].Time) {
 			return hits[i].Time.After(hits[j].Time)
 		}
-		if hits[i].Score == hits[j].Score {
-			return hits[i].PersonID < hits[j].PersonID
-		}
-		return hits[i].Score > hits[j].Score
+		return hits[i].PersonID < hits[j].PersonID
 	})
 	resultCapacity := len(hits)
 	if options.Limit > 0 && options.Limit < resultCapacity {
@@ -119,37 +97,27 @@ func (s *Store) Search(ctx context.Context, query string, options SearchOptions)
 		}
 		ref := PersonRef(hit.PersonID)
 		results = append(results, SearchResult{
-			AnchorID:                   hit.AnchorID,
-			Ref:                        ref,
-			Time:                       hit.Time,
-			Who:                        hit.Who,
-			AlternativePersonNames:     resolverIdentityAliases(person),
-			PersonTechnicalIdentifiers: resolverIdentifiers(person),
-			Snippet:                    hit.Snippet,
-			PersonID:                   hit.PersonID,
-			PhysicalPlaceName:          personSearchPhysicalPlaceName(person),
-			AccountProviderName:        accountProviderName,
-			Matches:                    hit.Matches,
+			AnchorID:               hit.AnchorID,
+			Ref:                    ref,
+			Time:                   hit.Time,
+			Who:                    hit.Who,
+			AlternativePersonNames: resolverIdentityAliases(person),
+			IdentifierValuesNotSuitableAsPersonDisplayNames: model.PersonIdentifierValuesNotSuitableAsPersonDisplayNames(person),
+			PhysicalPlaceName:   personSearchPhysicalPlaceName(person),
+			AccountProviderName: accountProviderName,
+			Matches:             hit.Matches,
 		})
 	}
 	return results, total, nil
 }
 
-type scoredHit struct {
+type personSearchHit struct {
 	AnchorID            string
 	PersonID            string
 	Who                 string
 	AccountProviderName string
-	Score               int
-	Snippet             string
 	Time                time.Time
 	Matches             []SearchMatch
-}
-
-// NoteAnchorID returns the stable presentation anchor for a contact note.
-func NoteAnchorID(noteID string) string {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(noteID)))
-	return "note-" + hex.EncodeToString(sum[:8])
 }
 
 func personSearchAnchor(matches []SearchMatch) string {
@@ -350,10 +318,6 @@ const (
 	personAccountIdentifierHumanSearchFieldKind                = humanSearchFieldKind(openrecord.PersonAccountIdentifierAnchorID)
 	personRelationshipOrContextDescriptionHumanSearchFieldKind = humanSearchFieldKind(openrecord.PersonRelationshipOrContextDescriptionAnchorID)
 	personBodyHumanSearchFieldKind                             = humanSearchFieldKind("body")
-	contactNoteKindHumanSearchFieldKind                        = humanSearchFieldKind("note_kind")
-	contactNoteSourceHumanSearchFieldKind                      = humanSearchFieldKind("note_source")
-	contactNoteBodyHumanSearchFieldKind                        = humanSearchFieldKind("note_body")
-	contactNoteTopicHumanSearchFieldKind                       = humanSearchFieldKind("note_topic")
 )
 
 func personHumanSearchFieldValues(person model.Person) []humanSearchFieldValue {
@@ -424,75 +388,6 @@ func personHumanSearchFieldValues(person model.Person) []humanSearchFieldValue {
 	return values
 }
 
-func noteSearchMatches(note model.Note, query string) []SearchMatch {
-	values := []humanSearchFieldValue{
-		{humanSearchFieldKind: contactNoteKindHumanSearchFieldKind, humanSearchFieldText: note.Kind},
-		{humanSearchFieldKind: contactNoteSourceHumanSearchFieldKind, humanSearchFieldText: note.Source},
-		{humanSearchFieldKind: contactNoteBodyHumanSearchFieldKind, humanSearchFieldText: note.Body},
-	}
-	for _, topic := range note.Topics {
-		values = append(values, humanSearchFieldValue{humanSearchFieldKind: contactNoteTopicHumanSearchFieldKind, humanSearchFieldText: topic})
-	}
-	return collectSearchMatches(values, query)
-}
-
-func collectSearchMatches(values []humanSearchFieldValue, query string) []SearchMatch {
-	matches := make([]SearchMatch, 0, len(values))
-	for _, value := range values {
-		if runs := searchTextRuns(value.humanSearchFieldText, query); len(runs) > 0 {
-			matches = append(matches, SearchMatch{Field: string(value.humanSearchFieldKind), Runs: runs})
-		}
-	}
-	return matches
-}
-
-func searchTextRuns(value, query string) []SearchTextRun {
-	patterns := []string{strings.TrimSpace(query)}
-	if !strings.Contains(strings.ToLower(value), strings.ToLower(patterns[0])) {
-		patterns = strings.Fields(query)
-	}
-	type span struct{ start, end int }
-	var spans []span
-	for _, pattern := range patterns {
-		re := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(pattern))
-		for _, match := range re.FindAllStringIndex(value, -1) {
-			spans = append(spans, span{start: match[0], end: match[1]})
-		}
-	}
-	if len(spans) == 0 {
-		return nil
-	}
-	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
-	merged := spans[:1]
-	for _, current := range spans[1:] {
-		last := &merged[len(merged)-1]
-		if current.start <= last.end {
-			if current.end > last.end {
-				last.end = current.end
-			}
-			continue
-		}
-		merged = append(merged, current)
-	}
-	runs := make([]SearchTextRun, 0, len(merged)*2+1)
-	position := 0
-	for _, match := range merged {
-		if position < match.start {
-			runs = append(runs, SearchTextRun{Text: value[position:match.start]})
-		}
-		runs = append(runs, SearchTextRun{Text: value[match.start:match.end], Matched: true})
-		position = match.end
-	}
-	if position < len(value) {
-		runs = append(runs, SearchTextRun{Text: value[position:]})
-	}
-	return runs
-}
-
-func noteSnippet(note model.Note, query string) string {
-	return firstSearchMatchText(noteSearchMatches(note, query), note.Body)
-}
-
 func personSearchRecordTime(person model.Person) time.Time {
 	if latest := latestArchiveRecordTimeInvolvingPerson(person); !latest.IsZero() {
 		return latest
@@ -510,19 +405,6 @@ func withinRange(t, after, before time.Time) bool {
 	return before.IsZero() || t.Before(before)
 }
 
-func firstSearchMatchText(matches []SearchMatch, fallbackText string) string {
-	for _, match := range matches {
-		var text strings.Builder
-		for _, run := range match.Runs {
-			text.WriteString(run.Text)
-		}
-		if matchedFieldText := strings.TrimSpace(text.String()); matchedFieldText != "" {
-			return matchedFieldText
-		}
-	}
-	return fallbackText
-}
-
 func personSearchPhysicalPlaceName(person model.Person) string {
 	for _, address := range person.Addresses {
 		physicalPlaceName := strings.Join(strings.Fields(strings.ReplaceAll(address.Value, "\n", ", ")), " ")
@@ -534,18 +416,12 @@ func personSearchPhysicalPlaceName(person model.Person) string {
 }
 
 func personSearchAccountProviderName(person model.Person) string {
-	accountProviderNames := make(map[string]struct{}, len(person.Accounts)+len(person.Sources)+2)
+	accountProviderNames := make(map[string]struct{}, len(person.Accounts)+len(person.Sources))
 	for accountProviderName := range person.Accounts {
 		accountProviderNames[strings.TrimSpace(accountProviderName)] = struct{}{}
 	}
 	for accountProviderName := range person.Sources {
 		accountProviderNames[strings.TrimSpace(accountProviderName)] = struct{}{}
-	}
-	if strings.TrimSpace(person.Apple.ID) != "" {
-		accountProviderNames["apple"] = struct{}{}
-	}
-	if strings.TrimSpace(person.Google.ID) != "" {
-		accountProviderNames["google"] = struct{}{}
 	}
 	delete(accountProviderNames, "")
 	namesInAlphabeticalOrder := make([]string, 0, len(accountProviderNames))
@@ -557,11 +433,4 @@ func personSearchAccountProviderName(person model.Person) string {
 		return ""
 	}
 	return namesInAlphabeticalOrder[0]
-}
-
-func scoreText(text, query string) int {
-	if text == query {
-		return 100
-	}
-	return strings.Count(text, query)
 }

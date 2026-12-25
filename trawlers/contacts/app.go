@@ -69,7 +69,7 @@ func (a *App) ExportArchiveIndexChanges(
 	sinceOpaqueCursor string,
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+	st, err := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return archiveErr(fmt.Errorf("open archive: %w", err))
 	}
@@ -99,7 +99,7 @@ func (a *App) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecutionR
 	if req.OpenedTrawlerArchiveStore == nil {
 		return response, nil
 	}
-	archiveStore, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+	archiveStore, err := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return response, nil
 	}
@@ -121,7 +121,7 @@ func (a *App) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecutionR
 }
 
 func (a *App) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, query trawlkit.Query) (*search.TrawlerSearchResponse, error) {
-	archiveStore, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+	archiveStore, err := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
 	}
@@ -148,9 +148,7 @@ func (a *App) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecutionR
 	}
 	trawlerSearchMatches := make([]*search.TrawlerSearchMatch, 0, len(archiveSearchResults))
 	for _, archiveSearchResult := range archiveSearchResults {
-		identifierValuesNotSuitableAsPersonDisplayNames := append([]string(nil), archiveSearchResult.PersonTechnicalIdentifiers...)
-		identifierValuesNotSuitableAsPersonDisplayNames = append(identifierValuesNotSuitableAsPersonDisplayNames, contactSearchResultIdentifierValuesNotSuitableAsPersonDisplayNames(archiveSearchResult.Matches)...)
-		identifierValuesNotSuitableAsPersonDisplayNames = append(identifierValuesNotSuitableAsPersonDisplayNames, archiveSearchResult.PersonID)
+		identifierValuesNotSuitableAsPersonDisplayNames := archiveSearchResult.IdentifierValuesNotSuitableAsPersonDisplayNames
 		searchMatchTextFields := contactSearchMatchTextFields(archiveSearchResult.Matches, identifierValuesNotSuitableAsPersonDisplayNames)
 		name := humanReadablePersonDisplayName(archiveSearchResult.Who, archiveSearchResult.AlternativePersonNames, identifierValuesNotSuitableAsPersonDisplayNames)
 		searchMatchPresentation := &search.SearchMatchPresentation{
@@ -211,12 +209,6 @@ func contactSearchMatchTextFields(matches []archive.SearchMatch, identifierValue
 			searchMatchTextFieldName = "Phone"
 		case openrecord.PersonAccountIdentifierAnchorID:
 			searchMatchTextFieldName = "Account"
-		case "note_kind":
-			searchMatchTextFieldName = "Note kind"
-		case "note_body":
-			searchMatchTextFieldName = "Note"
-		case "note_topic":
-			searchMatchTextFieldName = "Note topic"
 		}
 		if searchMatchTextFieldName == "" {
 			continue
@@ -278,11 +270,7 @@ func contactSearchResultPhysicalPlaceNames(archiveSearchResult archive.SearchRes
 
 func contactSearchResultDigitalContainerNames(archiveSearchResult archive.SearchResult) []string {
 	for _, match := range archiveSearchResult.Matches {
-		accountProviderName := match.AccountProviderName
-		if accountProviderName == "" && match.Field == "note_source" {
-			accountProviderName = contactSearchResultMatchText(match)
-		}
-		if accountProviderDisplayName := contactSearchResultAccountProviderDisplayName(accountProviderName); accountProviderDisplayName != "" {
+		if accountProviderDisplayName := contactSearchResultAccountProviderDisplayName(match.AccountProviderName); accountProviderDisplayName != "" {
 			return []string{accountProviderDisplayName}
 		}
 	}
@@ -300,17 +288,6 @@ func contactSearchResultAccountProviderDisplayName(accountProviderName string) s
 	return accountProviderName
 }
 
-func contactSearchResultIdentifierValuesNotSuitableAsPersonDisplayNames(matches []archive.SearchMatch) []string {
-	identifierValuesNotSuitableAsPersonDisplayNames := make([]string, 0, len(matches))
-	for _, match := range matches {
-		switch match.Field {
-		case openrecord.PersonAccountIdentifierAnchorID, "identifier":
-			identifierValuesNotSuitableAsPersonDisplayNames = append(identifierValuesNotSuitableAsPersonDisplayNames, contactSearchResultMatchText(match))
-		}
-	}
-	return identifierValuesNotSuitableAsPersonDisplayNames
-}
-
 func contactSearchResultMatchText(match archive.SearchMatch) string {
 	var text strings.Builder
 	for _, run := range match.Runs {
@@ -320,7 +297,7 @@ func contactSearchResultMatchText(match archive.SearchMatch) string {
 }
 
 func (a *App) Who(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, personQuery string) (*person.TrawlerPersonMatchResponse, error) {
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+	st, err := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
 	}
@@ -486,7 +463,7 @@ func (a *App) loadOpenPerson(
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	canonicalRecordReference *trawlkit.CanonicalArchiveRecordReference,
 ) (openedPersonValuesLoadedFromContactsArchive, error) {
-	st, err := archive.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
+	st, err := archive.UseExisting(req.OpenedTrawlerArchiveStore)
 	if err != nil {
 		return openedPersonValuesLoadedFromContactsArchive{}, archiveErr(fmt.Errorf("open archive: %w", err))
 	}

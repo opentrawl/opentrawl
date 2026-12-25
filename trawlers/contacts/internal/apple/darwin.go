@@ -290,15 +290,11 @@ func unrecognisedAddressBookLayout(path, table, column string) error {
 func readAddressBookRecords(ctx context.Context, db *sql.DB, schema addressBookSchema) (map[int64]*Contact, []int64, error) {
 	idExpr := firstPresentExpression(schema.recordColumns, "ZUNIQUEID", "ZEXTERNALUUID", "ZEXTERNALIDENTIFIER")
 	middleExpr := optionalTextExpression(schema.recordColumns, "ZMIDDLENAME")
-	avatarExpr := "null"
-	if schema.recordColumns["ZTHUMBNAILIMAGEDATA"] {
-		avatarExpr = "ZTHUMBNAILIMAGEDATA"
-	}
 	query := fmt.Sprintf(`
-select Z_PK, %s, coalesce(ZFIRSTNAME, ''), %s, coalesce(ZLASTNAME, ''), coalesce(ZORGANIZATION, ''), %s
+select Z_PK, %s, coalesce(ZFIRSTNAME, ''), %s, coalesce(ZLASTNAME, ''), coalesce(ZORGANIZATION, '')
 from ZABCDRECORD
 where Z_ENT = ?
-order by Z_PK`, idExpr, middleExpr, avatarExpr)
+order by Z_PK`, idExpr, middleExpr)
 	rows, err := db.QueryContext(ctx, query, schema.contactEntity)
 	if err != nil {
 		return nil, nil, err
@@ -309,8 +305,7 @@ order by Z_PK`, idExpr, middleExpr, avatarExpr)
 	for rows.Next() {
 		var pk int64
 		var identifier, firstName, middleName, lastName, organisation string
-		var avatar []byte
-		if err := rows.Scan(&pk, &identifier, &firstName, &middleName, &lastName, &organisation, &avatar); err != nil {
+		if err := rows.Scan(&pk, &identifier, &firstName, &middleName, &lastName, &organisation); err != nil {
 			return nil, nil, err
 		}
 		identifier = strings.TrimSpace(identifier)
@@ -322,7 +317,6 @@ order by Z_PK`, idExpr, middleExpr, avatarExpr)
 			FirstName:  strings.TrimSpace(firstName),
 			LastName:   strings.TrimSpace(lastName),
 			FullName:   fullName(firstName, middleName, lastName, organisation),
-			AvatarData: append([]byte(nil), avatar...),
 		}
 		records[pk] = &contact
 		order = append(order, pk)
@@ -560,9 +554,6 @@ func mergeContact(base, incoming Contact) Contact {
 	base.Emails = appendUniqueLabeledValue(base.Emails, incoming.Emails...)
 	base.Phones = appendUniqueLabeledValue(base.Phones, incoming.Phones...)
 	base.Addresses = appendUniqueLabeledValue(base.Addresses, incoming.Addresses...)
-	if len(base.AvatarData) == 0 && len(incoming.AvatarData) > 0 {
-		base.AvatarData = append([]byte(nil), incoming.AvatarData...)
-	}
 	return base
 }
 

@@ -4,34 +4,26 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
-	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlkit/state"
 	ckstore "github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
-func Use(ctx context.Context, st *ckstore.Store, path string) (*Store, error) {
+func Use(ctx context.Context, st *ckstore.Store) (*Store, error) {
 	if st == nil {
 		return nil, errors.New("archive store is not open")
-	}
-	if strings.TrimSpace(path) == "" {
-		path = st.Path()
 	}
 	if err := ensureCurrentSchema(ctx, st); err != nil {
 		return nil, err
 	}
-	return &Store{store: st, path: path}, nil
+	return &Store{store: st}, nil
 }
 
-func UseExisting(ctx context.Context, st *ckstore.Store, path string) (*Store, error) {
+func UseExisting(st *ckstore.Store) (*Store, error) {
 	if st == nil {
 		return nil, errors.New("archive store is not open")
 	}
-	if strings.TrimSpace(path) == "" {
-		path = st.Path()
-	}
-	return &Store{store: st, path: path}, nil
+	return &Store{store: st}, nil
 }
 
 func ensureCurrentSchema(ctx context.Context, st *ckstore.Store) error {
@@ -63,12 +55,4 @@ func (s *Store) withTransaction(ctx context.Context, fn func(*Store) error) erro
 		scoped.tx = tx
 		return fn(&scoped)
 	})
-}
-
-func fileSize(path string) int64 {
-	info, err := os.Stat(path)
-	if err != nil {
-		return 0
-	}
-	return info.Size()
 }

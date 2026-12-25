@@ -25,13 +25,7 @@ func PersonDisplayNameIsSuitableForHumanPresentation(value string, identifierVal
 }
 
 func PersonIdentifierValuesNotSuitableAsPersonDisplayNames(person Person) []string {
-	identifiers := []string{
-		person.ID,
-		person.Apple.ID,
-		person.Apple.Resource,
-		person.Google.ID,
-		person.Google.Resource,
-	}
+	identifiers := []string{person.ID}
 	appendAccountIdentifiers := func(accounts map[string][]string) {
 		for _, accountIdentifiers := range accounts {
 			identifiers = append(identifiers, accountIdentifiers...)
