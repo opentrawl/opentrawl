@@ -49,7 +49,7 @@ type AgentConnectionSetupPresentation struct {
 type AgentMCPServerListeningPresentation struct {
 	AgentMCPServerListeningSentence string
 	AgentMCPServerFacts             []FieldValueRow
-	NextTrawlCommands               [][]string
+	NextTrawlCommands               []NextCommand
 }
 
 // AgentAccessOperationFailed words a token, mcp or connect operation failure.
@@ -82,7 +82,7 @@ func (output TrawlCommandOutput) WriteAgentAccessTokenCreated(token AgentAccessT
 	}); err != nil {
 		return err
 	}
-	return writeNextCommands(writer, []NextCommand{nextCommandWithLabel(nextCommandLabelHelp, "token", "list")})
+	return writeNextCommands(writer, []NextCommand{NextCommandListingAgentAccessTokens()})
 }
 
 // WriteAgentAccessTokenList renders every token, newest first.
@@ -178,11 +178,7 @@ func (output TrawlCommandOutput) WriteAgentMCPServerListening(listening AgentMCP
 	if err := writeSentenceAndFieldValueRows(writer, listening.AgentMCPServerListeningSentence, listening.AgentMCPServerFacts); err != nil {
 		return err
 	}
-	nextCommands := make([]NextCommand, 0, len(listening.NextTrawlCommands))
-	for _, arguments := range listening.NextTrawlCommands {
-		nextCommands = append(nextCommands, nextCommandWithLabel(nextCommandLabelHelp, arguments...))
-	}
-	return writeNextCommands(writer, nextCommands)
+	return writeNextCommands(writer, listening.NextTrawlCommands)
 }
 
 func writeSentenceAndFieldValueRows(writer io.Writer, sentence string, facts []FieldValueRow) error {

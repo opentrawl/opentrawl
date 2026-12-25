@@ -64,10 +64,7 @@ func (output TrawlCommandOutput) WriteUnifiedIndexStatus(status UnifiedIndexStat
 		if err := writeLine(w, "Unified index has not been built yet."); err != nil {
 			return err
 		}
-		return writeNextCommands(w, []NextCommand{{
-			nextCommandLabel:                     nextCommandLabelUpdateArchive,
-			trawlCommandArgumentsAfterInvocation: []string{"index", "rebuild"},
-		}})
+		return writeNextCommands(w, []NextCommand{nextCommandWithLabel(nextCommandLabelBuildIndex, "index", "rebuild")})
 	}
 	header := fmt.Sprintf(
 		"Unified index: %s records · %s anchors · %s money movements · %s",

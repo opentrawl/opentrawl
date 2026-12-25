@@ -446,7 +446,7 @@ func (c *McpCmd) runRelay(r *Runtime) error {
 	if err := r.output.WriteAgentMCPServerListening(render.AgentMCPServerListeningPresentation{
 		AgentMCPServerListeningSentence: "OpenTrawl remote MCP server is live over HTTPS. TLS ends on this Mac; every request requires OAuth 2.1 or a scoped bearer token.",
 		AgentMCPServerFacts:             facts,
-		NextTrawlCommands:               [][]string{{"token", "list"}},
+		NextTrawlCommands:               []render.NextCommand{render.NextCommandListingAgentAccessTokens()},
 	}); err != nil {
 		return err
 	}
@@ -532,7 +532,7 @@ func (c *McpCmd) runHTTP(r *Runtime) error {
 	if err := r.output.WriteAgentMCPServerListening(render.AgentMCPServerListeningPresentation{
 		AgentMCPServerListeningSentence: "OpenTrawl HTTP server is listening for MCP and remote archive clients. Every request needs OAuth 2.1 or a scoped bearer token.",
 		AgentMCPServerFacts:             facts,
-		NextTrawlCommands:               [][]string{{"connect", "--transport", "http"}},
+		NextTrawlCommands:               []render.NextCommand{render.NextCommandConnectingAgentsOverHTTP()},
 	}); err != nil {
 		return err
 	}

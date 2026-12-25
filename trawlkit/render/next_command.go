@@ -35,7 +35,9 @@ const (
 	nextCommandLabelPhotoCardModelInput      nextCommandLabel = "Card model input"
 	nextCommandLabelPhotos                   nextCommandLabel = "Photos"
 	nextCommandLabelAllStays                 nextCommandLabel = "All stays"
-	nextCommandLabelCoverage                 nextCommandLabel = "Coverage"
+	nextCommandLabelEnableSemanticSearch     nextCommandLabel = "Enable"
+	nextCommandLabelBuildIndex               nextCommandLabel = "Build"
+	nextCommandLabelAgentAccessTokens        nextCommandLabel = "Tokens"
 	nextCommandLabelUpdateArchive            nextCommandLabel = "Update"
 	nextCommandLabelConnectAccount           nextCommandLabel = "Connect"
 )
@@ -60,6 +62,14 @@ func nextCommandWithLabel(label nextCommandLabel, trawlCommandArgumentsAfterInvo
 		nextCommandLabel:                     label,
 		trawlCommandArgumentsAfterInvocation: trawlCommandArgumentsAfterInvocation,
 	}
+}
+
+func NextCommandListingAgentAccessTokens() NextCommand {
+	return nextCommandWithLabel(nextCommandLabelAgentAccessTokens, "token", "list")
+}
+
+func NextCommandConnectingAgentsOverHTTP() NextCommand {
+	return nextCommandWithLabel(nextCommandLabelConnectAccount, "connect", "--transport", "http")
 }
 
 func (nextCommand NextCommand) isEmpty() bool {

@@ -112,16 +112,10 @@ func (output TrawlCommandOutput) WriteSemanticIndexStatus(status SemanticIndexSt
 	}
 
 	if !status.SemanticSearchEnabled {
-		return writeNextCommands(w, []NextCommand{{
-			nextCommandLabel:                     nextCommandLabelUpdateArchive,
-			trawlCommandArgumentsAfterInvocation: []string{"semantic", "enable"},
-		}})
+		return writeNextCommands(w, []NextCommand{nextCommandWithLabel(nextCommandLabelEnableSemanticSearch, "semantic", "enable")})
 	}
 	if status.TotalChunkCount == 0 {
-		return writeNextCommands(w, []NextCommand{{
-			nextCommandLabel:                     nextCommandLabelUpdateArchive,
-			trawlCommandArgumentsAfterInvocation: []string{"semantic", "build"},
-		}})
+		return writeNextCommands(w, []NextCommand{nextCommandWithLabel(nextCommandLabelBuildIndex, "semantic", "build")})
 	}
 	return nil
 }
