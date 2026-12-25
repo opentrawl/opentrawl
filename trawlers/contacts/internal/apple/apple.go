@@ -1,7 +1,6 @@
 package apple
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -72,34 +71,19 @@ func sourceStateForError(err error) SourceState {
 }
 
 type Contact struct {
-	Identifier string          `json:"identifier"`
-	FirstName  string          `json:"first_name"`
-	LastName   string          `json:"last_name"`
-	FullName   string          `json:"full_name"`
-	Emails     []string        `json:"emails"`
-	Phones     []string        `json:"phones"`
-	Addresses  []PostalAddress `json:"addresses,omitempty"`
-	AvatarData []byte          `json:"avatar_data,omitempty"`
+	Identifier string
+	FirstName  string
+	LastName   string
+	FullName   string
+	Emails     []LabeledContactValue
+	Phones     []LabeledContactValue
+	Addresses  []LabeledContactValue
+	AvatarData []byte
 }
 
-type PostalAddress struct {
-	Value string `json:"value"`
-	Label string `json:"label,omitempty"`
-}
-
-func (a *PostalAddress) UnmarshalJSON(data []byte) error {
-	var value string
-	if err := json.Unmarshal(data, &value); err == nil {
-		*a = PostalAddress{Value: value}
-		return nil
-	}
-	type postalAddress PostalAddress
-	var parsed postalAddress
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return err
-	}
-	*a = PostalAddress(parsed)
-	return nil
+type LabeledContactValue struct {
+	Value      string
+	AppleLabel string
 }
 
 func (c Contact) Name() string {
@@ -111,40 +95,31 @@ func (c Contact) Name() string {
 
 func (c Contact) SourceContact(includeAvatar bool) model.SourceContact {
 	out := model.SourceContact{Source: "apple", ExternalID: c.Identifier, Name: c.Name()}
-	for i, email := range c.Emails {
-		if strings.TrimSpace(email) != "" {
-			out.Emails = append(out.Emails, model.ContactValue{Value: email, Label: "other", Source: "apple", Primary: i == 0})
-		}
-	}
-	for i, phone := range c.Phones {
-		if strings.TrimSpace(phone) != "" {
-			out.Phones = append(out.Phones, model.ContactValue{Value: phone, Label: "other", Source: "apple", Primary: i == 0})
-		}
-	}
-	for i, address := range c.Addresses {
-		value := strings.TrimSpace(address.Value)
-		if value != "" {
-			out.Addresses = append(out.Addresses, model.ContactValue{Value: value, Label: addressLabel(address.Label), Source: "apple", Primary: i == 0})
-		}
-	}
+	out.Emails = archivedContactValues(c.Emails)
+	out.Phones = archivedContactValues(c.Phones)
+	out.Addresses = archivedContactValues(c.Addresses)
 	if includeAvatar && len(c.AvatarData) > 0 {
 		out.Avatar = &model.SourceAvatar{Data: append([]byte(nil), c.AvatarData...)}
 	}
 	return out
 }
 
-func addressLabel(label string) string {
-	normalized := strings.ToLower(strings.TrimSpace(label))
-	normalized = strings.TrimPrefix(normalized, "_$!<")
-	normalized = strings.TrimSuffix(normalized, ">!$_")
-	switch normalized {
-	case "home":
-		return "home"
-	case "work":
-		return "work"
-	default:
-		return "other"
+func archivedContactValues(values []LabeledContactValue) []model.ContactValue {
+	archived := make([]model.ContactValue, 0, len(values))
+	for _, value := range values {
+		archived = append(archived, model.ContactValue{Value: value.Value, Label: contactValueLabel(value.AppleLabel)})
 	}
+	return archived
+}
+
+// contactValueLabel reads Apple's own labels, stored as _$!<Mobile>!$_, and
+// keeps a label the person typed as it is.
+func contactValueLabel(appleLabel string) string {
+	appleOwnLabel, isAppleOwnLabel := strings.CutPrefix(appleLabel, "_$!<")
+	if !isAppleOwnLabel {
+		return appleLabel
+	}
+	return strings.ToLower(strings.TrimSuffix(appleOwnLabel, ">!$_"))
 }
 
 func ToSourceContacts(contacts []Contact, includeAvatars bool) []model.SourceContact {

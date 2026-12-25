@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -53,18 +54,6 @@ type addressBookSchema struct {
 	phoneColumns  map[string]bool
 	emailColumns  map[string]bool
 	postalColumns map[string]bool
-}
-
-type addressBookRecord struct {
-	contact Contact
-	phones  []labeledValue
-	emails  []labeledValue
-	postal  []PostalAddress
-}
-
-type labeledValue struct {
-	value string
-	label string
 }
 
 func ReadSystem(ctx context.Context) ([]Contact, error) {
@@ -190,20 +179,13 @@ func readAddressBookDatabase(ctx context.Context, path string) ([]Contact, error
 	contacts := make([]Contact, 0, len(records))
 	for _, pk := range order {
 		record := records[pk]
-		if strings.TrimSpace(record.contact.Name()) == "" {
+		if strings.TrimSpace(record.Name()) == "" {
 			continue
 		}
-		for _, email := range record.emails {
-			record.contact.Emails = append(record.contact.Emails, email.value)
-		}
-		for _, phone := range record.phones {
-			record.contact.Phones = append(record.contact.Phones, phone.value)
-		}
-		record.contact.Addresses = append(record.contact.Addresses, record.postal...)
-		if len(record.contact.Emails) == 0 && len(record.contact.Phones) == 0 && len(record.contact.Addresses) == 0 {
+		if len(record.Emails) == 0 && len(record.Phones) == 0 && len(record.Addresses) == 0 {
 			continue
 		}
-		contacts = append(contacts, record.contact)
+		contacts = append(contacts, *record)
 	}
 	return contacts, nil
 }
@@ -305,7 +287,7 @@ func unrecognisedAddressBookLayout(path, table, column string) error {
 	return invalidSchema(fmt.Errorf("unrecognised AddressBook database layout in %s: missing column %s.%s", path, table, column))
 }
 
-func readAddressBookRecords(ctx context.Context, db *sql.DB, schema addressBookSchema) (map[int64]*addressBookRecord, []int64, error) {
+func readAddressBookRecords(ctx context.Context, db *sql.DB, schema addressBookSchema) (map[int64]*Contact, []int64, error) {
 	idExpr := firstPresentExpression(schema.recordColumns, "ZUNIQUEID", "ZEXTERNALUUID", "ZEXTERNALIDENTIFIER")
 	middleExpr := optionalTextExpression(schema.recordColumns, "ZMIDDLENAME")
 	avatarExpr := "null"
@@ -322,7 +304,7 @@ order by Z_PK`, idExpr, middleExpr, avatarExpr)
 		return nil, nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	records := map[int64]*addressBookRecord{}
+	records := map[int64]*Contact{}
 	var order []int64
 	for rows.Next() {
 		var pk int64
@@ -342,7 +324,7 @@ order by Z_PK`, idExpr, middleExpr, avatarExpr)
 			FullName:   fullName(firstName, middleName, lastName, organisation),
 			AvatarData: append([]byte(nil), avatar...),
 		}
-		records[pk] = &addressBookRecord{contact: contact}
+		records[pk] = &contact
 		order = append(order, pk)
 	}
 	if err := rows.Err(); err != nil {
@@ -351,7 +333,7 @@ order by Z_PK`, idExpr, middleExpr, avatarExpr)
 	return records, order, nil
 }
 
-func readAddressBookPhones(ctx context.Context, db *sql.DB, schema addressBookSchema, records map[int64]*addressBookRecord) error {
+func readAddressBookPhones(ctx context.Context, db *sql.DB, schema addressBookSchema, records map[int64]*Contact) error {
 	owner, err := ownerExpression(schema.phoneColumns)
 	if err != nil {
 		return err
@@ -363,14 +345,14 @@ select %s, coalesce(ZFULLNUMBER, ''), %s
 from ZABCDPHONENUMBER
 where trim(coalesce(ZFULLNUMBER, '')) <> ''
 order by %s`, owner, labelExpr, orderExpr)
-	return readLabeledValues(ctx, db, query, func(owner int64, value labeledValue) {
+	return readLabeledValues(ctx, db, query, func(owner int64, value LabeledContactValue) {
 		if record := records[owner]; record != nil {
-			record.phones = appendUniqueLabeledValue(record.phones, value)
+			record.Phones = appendUniqueLabeledValue(record.Phones, value)
 		}
 	})
 }
 
-func readAddressBookEmails(ctx context.Context, db *sql.DB, schema addressBookSchema, records map[int64]*addressBookRecord) error {
+func readAddressBookEmails(ctx context.Context, db *sql.DB, schema addressBookSchema, records map[int64]*Contact) error {
 	owner, err := ownerExpression(schema.emailColumns)
 	if err != nil {
 		return err
@@ -382,14 +364,14 @@ select %s, coalesce(ZADDRESS, ''), %s
 from ZABCDEMAILADDRESS
 where trim(coalesce(ZADDRESS, '')) <> ''
 order by %s`, owner, labelExpr, orderExpr)
-	return readLabeledValues(ctx, db, query, func(owner int64, value labeledValue) {
+	return readLabeledValues(ctx, db, query, func(owner int64, value LabeledContactValue) {
 		if record := records[owner]; record != nil {
-			record.emails = appendUniqueLabeledValue(record.emails, value)
+			record.Emails = appendUniqueLabeledValue(record.Emails, value)
 		}
 	})
 }
 
-func readAddressBookPostalAddresses(ctx context.Context, db *sql.DB, schema addressBookSchema, records map[int64]*addressBookRecord) error {
+func readAddressBookPostalAddresses(ctx context.Context, db *sql.DB, schema addressBookSchema, records map[int64]*Contact) error {
 	owner, err := ownerExpression(schema.postalColumns)
 	if err != nil {
 		return err
@@ -426,13 +408,13 @@ order by %s`,
 			continue
 		}
 		if record := records[owner]; record != nil {
-			record.postal = appendUniquePostalAddress(record.postal, PostalAddress{Value: value, Label: label})
+			record.Addresses = appendUniqueLabeledValue(record.Addresses, LabeledContactValue{Value: value, AppleLabel: strings.TrimSpace(label)})
 		}
 	}
 	return rows.Err()
 }
 
-func readLabeledValues(ctx context.Context, db *sql.DB, query string, add func(int64, labeledValue)) error {
+func readLabeledValues(ctx context.Context, db *sql.DB, query string, add func(int64, LabeledContactValue)) error {
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return err
@@ -448,7 +430,7 @@ func readLabeledValues(ctx context.Context, db *sql.DB, query string, add func(i
 		if owner == 0 || value == "" {
 			continue
 		}
-		add(owner, labeledValue{value: value, label: label})
+		add(owner, LabeledContactValue{Value: value, AppleLabel: strings.TrimSpace(label)})
 	}
 	return rows.Err()
 }
@@ -575,58 +557,23 @@ func mergeContact(base, incoming Contact) Contact {
 	if strings.TrimSpace(base.FullName) == "" {
 		base.FullName = incoming.FullName
 	}
-	base.Emails = appendUniqueStrings(base.Emails, incoming.Emails...)
-	base.Phones = appendUniqueStrings(base.Phones, incoming.Phones...)
-	for _, address := range incoming.Addresses {
-		base.Addresses = appendUniquePostalAddress(base.Addresses, address)
-	}
+	base.Emails = appendUniqueLabeledValue(base.Emails, incoming.Emails...)
+	base.Phones = appendUniqueLabeledValue(base.Phones, incoming.Phones...)
+	base.Addresses = appendUniqueLabeledValue(base.Addresses, incoming.Addresses...)
 	if len(base.AvatarData) == 0 && len(incoming.AvatarData) > 0 {
 		base.AvatarData = append([]byte(nil), incoming.AvatarData...)
 	}
 	return base
 }
 
-func appendUniqueStrings(values []string, incoming ...string) []string {
-	seen := map[string]bool{}
-	for _, value := range values {
-		seen[strings.ToLower(strings.TrimSpace(value))] = true
-	}
-	for _, value := range incoming {
-		value = strings.TrimSpace(value)
-		key := strings.ToLower(value)
-		if value == "" || seen[key] {
-			continue
+func appendUniqueLabeledValue(values []LabeledContactValue, incoming ...LabeledContactValue) []LabeledContactValue {
+	for _, incomingValue := range incoming {
+		alreadyIncluded := slices.ContainsFunc(values, func(value LabeledContactValue) bool {
+			return strings.EqualFold(value.Value, incomingValue.Value)
+		})
+		if !alreadyIncluded {
+			values = append(values, incomingValue)
 		}
-		values = append(values, value)
-		seen[key] = true
 	}
 	return values
-}
-
-func appendUniqueLabeledValue(values []labeledValue, incoming labeledValue) []labeledValue {
-	key := strings.ToLower(strings.TrimSpace(incoming.value))
-	if key == "" {
-		return values
-	}
-	for _, value := range values {
-		if strings.ToLower(strings.TrimSpace(value.value)) == key {
-			return values
-		}
-	}
-	return append(values, labeledValue{value: strings.TrimSpace(incoming.value), label: strings.TrimSpace(incoming.label)})
-}
-
-func appendUniquePostalAddress(values []PostalAddress, incoming PostalAddress) []PostalAddress {
-	incoming.Value = strings.TrimSpace(incoming.Value)
-	incoming.Label = strings.TrimSpace(incoming.Label)
-	if incoming.Value == "" {
-		return values
-	}
-	key := strings.ToLower(incoming.Value + "\x00" + incoming.Label)
-	for _, value := range values {
-		if strings.ToLower(strings.TrimSpace(value.Value)+"\x00"+strings.TrimSpace(value.Label)) == key {
-			return values
-		}
-	}
-	return append(values, incoming)
 }
