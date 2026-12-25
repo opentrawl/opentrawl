@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -9,10 +10,11 @@ import (
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
+	"github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
 type SearchCmd struct {
-	Query   []string `arg:"" optional:"" name:"words" help:"Words that must all match; optional with --who, --after or --before. Use \"quotes\" for a phrase, and OR between words"`
+	Query   []string `arg:"" optional:"" name:"words" help:"Words that must all match; optional with --who, --after or --before. Use \"quotes\" for a phrase, and OR between choices, with brackets beside other words: invoice (hotel OR flight)"`
 	Trawler string   `name:"trawler" aliases:"source" placeholder:"TRAWLERS" help:"Trawler names, separated by commas"`
 	Limit   int      `name:"limit" default:"20" placeholder:"COUNT" help:"Maximum number of results"`
 	After   string   `name:"after" placeholder:"DATE" help:"${on_or_after_date_option_description}"`
@@ -60,6 +62,9 @@ func (c *SearchCmd) execute(r *Runtime) (searchCommandExecution, error) {
 	whoInput := strings.TrimSpace(c.Who)
 	if strings.TrimSpace(query) == "" && whoInput == "" && strings.TrimSpace(c.After) == "" && strings.TrimSpace(c.Before) == "" {
 		return searchCommandExecution{}, render.SearchNeedsWordsPersonOrDates()
+	}
+	if store.SearchMixesOrWithUngroupedWords(query) {
+		return searchCommandExecution{}, render.SearchMixesOrWithUngroupedWords()
 	}
 	if len(selectedTrawlers) == 0 {
 		return searchCommandExecution{}, render.NoTrawlersAreAvailable()
@@ -193,14 +198,31 @@ func containsWhoIdentifier(identifiers []string, value string) bool {
 // resolveSearchTarget uses --trawler as the only trawler selection path.
 func (r *Runtime) resolveSearchTarget(installed []InstalledTrawler, words []string, trawlerCSV string) (string, []InstalledTrawler, string, error) {
 	trawlerCSV = strings.TrimSpace(trawlerCSV)
+	query := searchQueryFromCommandLineWords(words)
 	if trawlerCSV == "" {
-		return strings.Join(words, " "), installed, "", nil
+		return query, installed, "", nil
 	}
 	selectedTrawlers, err := r.selectInstalledTrawlers(installed, splitTrawlerCSV(trawlerCSV))
 	if err != nil {
 		return "", nil, "", err
 	}
-	return strings.Join(words, " "), selectedTrawlers, trawlerCSV, nil
+	return query, selectedTrawlers, trawlerCSV, nil
+}
+
+// searchQueryFromCommandLineWords gives back the quotes the shell removed from
+// a search such as "train ticket" OR flight.
+func searchQueryFromCommandLineWords(words []string) string {
+	if !slices.Contains(words, "OR") {
+		return strings.Join(words, " ")
+	}
+	quotedWords := make([]string, 0, len(words))
+	for _, word := range words {
+		if strings.Contains(word, " ") && !strings.ContainsAny(word, `"()`) && !strings.Contains(word, " OR ") {
+			word = `"` + word + `"`
+		}
+		quotedWords = append(quotedWords, word)
+	}
+	return strings.Join(quotedWords, " ")
 }
 
 func supportsSharedTrawlerOperation(
