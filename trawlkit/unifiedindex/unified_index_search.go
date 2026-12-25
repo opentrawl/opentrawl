@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -355,11 +356,25 @@ func buildPersonFilterSQLClause(terms []string) (string, []any) {
 	parts := make([]string, 0, len(cleaned))
 	args := make([]any, 0, len(cleaned)*2)
 	for _, term := range cleaned {
-		like := "%" + term + "%"
-		parts = append(parts, `(lower(r.people_text) LIKE ? OR lower(r.meta_text) LIKE ?)`)
-		args = append(args, like, like)
+		clause, clauseArgs := PersonFilterTermSQLClause(term, "r.people_text", "r.meta_text")
+		parts = append(parts, clause)
+		args = append(args, clauseArgs...)
 	}
 	return "(" + strings.Join(parts, " OR ") + ")", args
+}
+
+var personHandlePattern = regexp.MustCompile(`^@[a-z0-9_]+$`)
+
+// PersonFilterTermSQLClause finds a person's name or identifier in either
+// column. An @handle must match to its end: @ann is not @anna.
+func PersonFilterTermSQLClause(term, firstColumn, secondColumn string) (string, []any) {
+	term = strings.ToLower(strings.TrimSpace(term))
+	if personHandlePattern.MatchString(term) {
+		wholeHandle := "*" + term + "[^a-z0-9_]*"
+		return `(lower(` + firstColumn + `) || ' ' GLOB ? OR lower(` + secondColumn + `) || ' ' GLOB ?)`, []any{wholeHandle, wholeHandle}
+	}
+	like := "%" + term + "%"
+	return `(lower(` + firstColumn + `) LIKE ? OR lower(` + secondColumn + `) LIKE ?)`, []any{like, like}
 }
 
 func scoreCandidate(c indexedRecordCandidate, hasTextQuery bool, nowUnix int64) float64 {

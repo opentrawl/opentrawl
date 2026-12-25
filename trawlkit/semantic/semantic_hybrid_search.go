@@ -365,9 +365,9 @@ func buildSemanticFilterSQL(q SemanticSearchQuery) ([]string, []any) {
 			if trimmed == "" {
 				continue
 			}
-			like := "%" + trimmed + "%"
-			parts = append(parts, `(lower(people_text) LIKE ? OR lower(display_context) LIKE ?)`)
-			args = append(args, like, like)
+			clause, clauseArgs := unifiedindex.PersonFilterTermSQLClause(trimmed, "people_text", "display_context")
+			parts = append(parts, clause)
+			args = append(args, clauseArgs...)
 		}
 		if len(parts) > 0 {
 			where = append(where, "("+strings.Join(parts, " OR ")+")")

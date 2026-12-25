@@ -86,7 +86,8 @@ func resolveWhoThroughContacts(
 }
 
 // addHolderOfHandle asks trawlers who holds an account with exactly the handle
-// asked for. The author of a bookmarked post is not in Contacts.
+// asked for. The author of a bookmarked post is not in Contacts. All accounts
+// with the handle are one person: an archive can hold one account twice.
 func (r *Runtime) addHolderOfHandle(resolution *federatedWhoResolution, trawlers []InstalledTrawler) {
 	handle := strings.TrimPrefix(strings.TrimSpace(resolution.Query), "@")
 	for _, trawler := range trawlers {
@@ -104,10 +105,18 @@ func (r *Runtime) addHolderOfHandle(resolution *federatedWhoResolution, trawlers
 		resolution.TrawlersConsulted = append(resolution.TrawlersConsulted, installedTrawlerIdentityText(trawler))
 		for _, candidate := range result.Candidates {
 			for _, identifier := range exactPersonFilterIdentifiersFromWhoCandidate(candidate) {
-				if strings.EqualFold(strings.TrimPrefix(identifier, "@"), handle) {
-					resolution.Candidates = append(resolution.Candidates, candidate)
-					break
+				if !strings.EqualFold(strings.TrimPrefix(identifier, "@"), handle) {
+					continue
 				}
+				if len(resolution.Candidates) == 0 {
+					resolution.Candidates = append(resolution.Candidates, candidate)
+				} else {
+					holder := &resolution.Candidates[0]
+					holder.PersonMatchFactsFromTrawlers = normalizedPersonMatchFactsFromTrawlers(
+						append(holder.PersonMatchFactsFromTrawlers, candidate.PersonMatchFactsFromTrawlers...),
+					)
+				}
+				break
 			}
 		}
 	}
