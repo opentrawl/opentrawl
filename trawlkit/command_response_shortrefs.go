@@ -43,12 +43,6 @@ func trawlerCommandResponseCanonicalRecordReferences(
 				add(messageRecord.GetCanonicalRecordReference())
 			}
 		}
-	case *command.TrawlerCommandResponse_ConversationListResponse:
-		for _, conversationRecord := range typedResponse.ConversationListResponse.GetConversationRecordsNewestFirst() {
-			if conversationRecord != nil {
-				add(conversationRecord.GetCanonicalRecordReference())
-			}
-		}
 	case *command.TrawlerCommandResponse_PersonListResponse:
 		for _, personRecord := range typedResponse.PersonListResponse.GetPersonRecordsInDisplayOrder() {
 			if personRecord != nil {

@@ -8,6 +8,8 @@
 // ArchiveIndexChangeBatch, SecretMutation, OpenBrowserURLNotice), followed by
 // exactly one terminal PluginStreamFrame carrying PluginInvocationResult, and
 // then exits.
+//
+// A reserved field number is one that plugins people have installed still use.
 syntax = "proto3";
 
 package trawl.plugin;
@@ -18,7 +20,6 @@ import "trawl/conversation/conversation.proto";
 import "trawl/federation/federation.proto";
 import "trawl/identity/identity.proto";
 import "trawl/index/index.proto";
-import "trawl/message/message.proto";
 import "trawl/open/open.proto";
 import "trawl/person/person.proto";
 import "trawl/search/search.proto";
@@ -40,6 +41,7 @@ message SelfHostedNetworkHostApproval {
 // shared operations that a standalone plugin executable declares during
 // zero-privilege manifest probing.
 message PluginDeclaredCapabilities {
+  reserved 9, 11, 12;
   repeated string declared_network_hosts = 1;
   repeated string declared_self_hosted_network_hosts = 2;
   repeated string declared_read_secret_keys = 3;
@@ -51,10 +53,7 @@ message PluginDeclaredCapabilities {
   // for bundled first-party plugins; user-installed plugins use trust.pb).
   repeated string declared_config_read_path_fields = 7;
   bool supports_archive_index_change_export = 8;
-  bool supports_who_person_matching = 9;
   bool supports_person_message_counting = 10;
-  bool supports_conversation_listing = 11;
-  bool supports_message_listing = 12;
   bool supports_people_snapshot_export = 13;
   repeated string mutating_bespoke_command_names = 14;
 }
@@ -157,21 +156,11 @@ message PluginWhoOperationRequest {
 }
 
 message PluginConversationsOperationRequest {
+  reserved 3, 4;
   uint32 result_limit = 1;
   bool include_all_conversations = 2;
-  string person_filter_text = 3;
-  repeated trawl.person.ExactPersonFilterIdentifier exact_person_filter_identifiers = 4;
   bool unread_only = 5;
   trawl.person.PersonConversationFilterResolvedAcrossTrawlerArchives resolved_person_conversation_filter = 6;
-}
-
-message PluginMessagesOperationRequest {
-  trawl.identity.LocalTrawlerShortReference local_conversation_short_reference = 1;
-  uint32 result_limit = 2;
-  google.protobuf.Timestamp after_time = 3;
-  google.protobuf.Timestamp before_time = 4;
-  bool after_time_is_set = 5;
-  bool before_time_is_set = 6;
 }
 
 message PluginPeopleSnapshotOperationRequest {}
@@ -189,6 +178,7 @@ message PluginRunLog {
 // PluginInvocationRequest is the single length-delimited protobuf message
 // written to a standalone plugin executable's stdin.
 message PluginInvocationRequest {
+  reserved 11, 23, 28;
   oneof operation {
     PluginManifestOperationRequest manifest = 1;
     PluginStatusOperationRequest status = 2;
@@ -200,19 +190,16 @@ message PluginInvocationRequest {
     PluginWhoOperationRequest who = 8;
     trawl.person.ExactPersonMessageCountRequest count_person_messages = 9;
     PluginConversationsOperationRequest conversations = 10;
-    PluginMessagesOperationRequest messages = 11;
     PluginPeopleSnapshotOperationRequest people_snapshot = 12;
   }
 
   string archive_directory_path = 20;
   string archive_database_path = 21;
   string configuration_file_path = 22;
-  repeated string approved_read_paths = 23;
   repeated ResolvedLocalShortReferenceMapping pre_resolved_local_short_references = 24;
   repeated PluginSecretEntry brokered_secrets = 25;
   PluginProxyConnectionGrant network_proxy_grant = 26;
   int32 verbosity_level = 27;
-  bool is_internal_app_request = 28;
   // Set for an operation that may change the archive.
   PluginRunLog run_log = 29;
 }
@@ -226,11 +213,12 @@ message PluginOpenBrowserURLNotice {
 // PluginArchiveIndexExportCompleted is the terminal success payload for an
 // export_archive_index_changes operation.
 message PluginArchiveIndexExportCompleted {
-  bool exported_any_batches = 1;
+  reserved 1;
 }
 
 // PluginInvocationResult is the terminal payload of a plugin invocation.
 message PluginInvocationResult {
+  reserved 11;
   oneof success {
     PluginManifestResponse manifest = 1;
     trawl.status.TrawlerStatusResponse status = 2;
@@ -242,7 +230,6 @@ message PluginInvocationResult {
     trawl.person.TrawlerPersonMatchResponse who = 8;
     trawl.person.ExactPersonMessageCountResponse count_person_messages = 9;
     trawl.conversation.ConversationListResponse conversations = 10;
-    trawl.message.MessageListResponse messages = 11;
     trawl.person.TrawlerPeopleSnapshot people_snapshot = 12;
   }
 

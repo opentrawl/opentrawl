@@ -18,7 +18,6 @@ import (
 	conversation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/conversation"
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
-	message "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/message"
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	plugincontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/plugin"
@@ -685,62 +684,6 @@ func (p *ExternalPluginTrawler) personConversationFilterForThisPlugin(
 	return filterForThisPlugin
 }
 
-func (p *ExternalPluginTrawler) ExecuteExternalPluginMessages(
-	ctx context.Context,
-	opts trawlkit.TrawlerExecutorOptions,
-	query trawlkit.TrawlerMessageListQuery,
-) (*message.MessageListResponse, error) {
-	paths, _, err := p.archivePaths(opts.StateRoot)
-	if err != nil {
-		return nil, err
-	}
-	localConvRef := strings.TrimSpace(query.OptionalLocalConversationShortReferenceForRestrictingMessagesToOneConversation)
-	var preResolved []*plugincontract.ResolvedLocalShortReferenceMapping
-	if localConvRef != "" && trawlkit.ValidShortRef(localConvRef) {
-		canonicalRefs, resolveErr := trawlkit.ResolveLocalShortReferenceForExternalPlugin(
-			ctx,
-			opts.StateRoot,
-			p.pluginIdentifier,
-			paths.TrawlerArchivePath,
-			trawlkit.NewLocalTrawlerShortReference(localConvRef),
-			p.updateIndexFromArchiveFunc(opts.StateRoot),
-		)
-		if resolveErr != nil {
-			return nil, resolveErr
-		}
-		if len(canonicalRefs) == 1 {
-			preResolved = append(preResolved, &plugincontract.ResolvedLocalShortReferenceMapping{
-				LocalShortReference:      trawlkit.NewLocalTrawlerShortReference(localConvRef),
-				CanonicalRecordReference: canonicalRefs[0],
-			})
-		}
-	}
-	msgReq := &plugincontract.PluginMessagesOperationRequest{
-		LocalConversationShortReference: trawlkit.NewLocalTrawlerShortReference(localConvRef),
-		ResultLimit:                     uint32(max(query.MaximumReturnedMessageCount, 0)),
-	}
-	if !query.After.IsZero() {
-		msgReq.AfterTime = timestamppb.New(query.After)
-		msgReq.AfterTimeIsSet = true
-	}
-	if !query.Before.IsZero() {
-		msgReq.BeforeTime = timestamppb.New(query.Before)
-		msgReq.BeforeTimeIsSet = true
-	}
-	outcome, err := p.invokeReadOnlyOperation(ctx, opts, &plugincontract.PluginInvocationRequest{
-		Operation:                       &plugincontract.PluginInvocationRequest_Messages{Messages: msgReq},
-		PreResolvedLocalShortReferences: preResolved,
-	})
-	if err != nil {
-		return nil, err
-	}
-	response := outcome.Result.GetMessages()
-	if response == nil {
-		return nil, errors.New("external plugin returned no message list response")
-	}
-	return response, nil
-}
-
 func (p *ExternalPluginTrawler) ExecuteExternalPluginPeopleSnapshot(
 	ctx context.Context,
 	opts trawlkit.TrawlerExecutorOptions,
@@ -777,7 +720,6 @@ func (p *ExternalPluginTrawler) invokeReadOnlyOperation(
 	req.ArchiveDatabasePath = paths.TrawlerArchivePath
 	req.ConfigurationFilePath = string(paths.TrawlerConfigurationPath)
 	req.VerbosityLevel = int32(opts.Verbosity)
-	req.IsInternalAppRequest = trawlkit.IsInternalAppRequest(ctx)
 
 	hardDeadline, idleWatchdog := opts.Timeout, time.Duration(0)
 	if hardDeadline <= 0 {
@@ -829,9 +771,7 @@ func (p *ExternalPluginTrawler) invokeMutatingOperationWithExtraReadPaths(
 	req.ArchiveDirectoryPath = paths.TrawlerArchiveDirectoryPath
 	req.ArchiveDatabasePath = paths.TrawlerArchivePath
 	req.ConfigurationFilePath = string(paths.TrawlerConfigurationPath)
-	req.ApprovedReadPaths = append(append([]string(nil), readOnlyDirs...), readOnlyFiles...)
 	req.VerbosityLevel = int32(opts.Verbosity)
-	req.IsInternalAppRequest = trawlkit.IsInternalAppRequest(ctx)
 
 	var deniedWriteFiles []string
 	if !p.discoveryOrigin.TrustsDeclaredCapabilities() || len(p.manifest.GetDeclaredCapabilities().GetDeclaredConfigReadPathFields()) > 0 {

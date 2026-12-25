@@ -60,10 +60,6 @@ func ServePluginStreams(
 		return writeTerminalPluginError(writer, fmt.Errorf("read plugin invocation request: %w", err))
 	}
 
-	if request.GetIsInternalAppRequest() {
-		ctx = trawlkit.WithInternalAppRequest(ctx)
-	}
-
 	result, err := dispatchPluginInvocationRequest(ctx, trawler, &request, writer)
 	if err != nil {
 		return writeTerminalPluginError(writer, err)
@@ -146,8 +142,6 @@ func dispatchPluginInvocationRequest(
 		return runSDKCountPersonMessages(ctx, trawler, execReq, op.CountPersonMessages)
 	case *plugincontract.PluginInvocationRequest_Conversations:
 		return runSDKConversations(ctx, trawler, execReq, op.Conversations)
-	case *plugincontract.PluginInvocationRequest_Messages:
-		return runSDKMessages(ctx, trawler, execReq, op.Messages)
 	case *plugincontract.PluginInvocationRequest_PeopleSnapshot:
 		return runSDKPeopleSnapshot(ctx, trawler, execReq)
 	default:
@@ -313,7 +307,7 @@ func runSDKUpdate(
 	if err != nil {
 		return nil, err
 	}
-	if _, err := streamArchiveIndexChangesIfSupported(ctx, trawler, execReq, op.GetSinceOpaqueIndexCursor(), writer); err != nil {
+	if err := streamArchiveIndexChangesIfSupported(ctx, trawler, execReq, op.GetSinceOpaqueIndexCursor(), writer); err != nil {
 		return nil, err
 	}
 	return &plugincontract.PluginInvocationResult{
@@ -422,15 +416,12 @@ func runSDKExportArchiveIndexChanges(
 		defer func() { _ = opened.Close() }()
 		execReq.OpenedTrawlerArchiveStore = opened
 	}
-	exportedAny, err := streamArchiveIndexChangesIfSupported(ctx, trawler, execReq, op.GetSinceOpaqueIndexCursor(), writer)
-	if err != nil {
+	if err := streamArchiveIndexChangesIfSupported(ctx, trawler, execReq, op.GetSinceOpaqueIndexCursor(), writer); err != nil {
 		return nil, err
 	}
 	return &plugincontract.PluginInvocationResult{
 		Success: &plugincontract.PluginInvocationResult_ArchiveIndexExportCompleted{
-			ArchiveIndexExportCompleted: &plugincontract.PluginArchiveIndexExportCompleted{
-				ExportedAnyBatches: exportedAny,
-			},
+			ArchiveIndexExportCompleted: &plugincontract.PluginArchiveIndexExportCompleted{},
 		},
 	}, nil
 }
@@ -454,7 +445,7 @@ func runSDKBespokeCommand(
 		if opened != nil {
 			defer func() { _ = opened.Close() }()
 			execReq.OpenedTrawlerArchiveStore = opened
-			if _, err := streamArchiveIndexChangesIfSupported(ctx, trawler, execReq, op.GetSinceOpaqueIndexCursor(), writer); err != nil {
+			if err := streamArchiveIndexChangesIfSupported(ctx, trawler, execReq, op.GetSinceOpaqueIndexCursor(), writer); err != nil {
 				return nil, err
 			}
 		}
@@ -546,39 +537,6 @@ func runSDKConversations(
 	}, nil
 }
 
-func runSDKMessages(
-	ctx context.Context,
-	trawler trawlkit.Trawler,
-	execReq *trawlkit.TrawlerCommandExecutionRequest,
-	op *plugincontract.PluginMessagesOperationRequest,
-) (*plugincontract.PluginInvocationResult, error) {
-	opened, err := trawlkit.OpenExternalPluginArchiveStore(ctx, execReq.TrawlerArchivePaths.TrawlerArchivePath, trawlkit.ArchiveStoreAccessReadOnlyRequired)
-	if err != nil {
-		return nil, err
-	}
-	if opened != nil {
-		defer func() { _ = opened.Close() }()
-		execReq.OpenedTrawlerArchiveStore = opened
-	}
-	query := trawlkit.TrawlerMessageListQuery{
-		OptionalLocalConversationShortReferenceForRestrictingMessagesToOneConversation: trawlkit.LocalTrawlerShortReferenceText(op.GetLocalConversationShortReference()),
-		MaximumReturnedMessageCount: int(op.GetResultLimit()),
-	}
-	if op.GetAfterTimeIsSet() && op.GetAfterTime() != nil {
-		query.After = op.GetAfterTime().AsTime()
-	}
-	if op.GetBeforeTimeIsSet() && op.GetBeforeTime() != nil {
-		query.Before = op.GetBeforeTime().AsTime()
-	}
-	resp, err := trawlkit.ExecuteMessagesForExternalPluginSDK(ctx, trawler, execReq, query)
-	if err != nil {
-		return nil, err
-	}
-	return &plugincontract.PluginInvocationResult{
-		Success: &plugincontract.PluginInvocationResult_Messages{Messages: resp},
-	}, nil
-}
-
 func runSDKPeopleSnapshot(
 	ctx context.Context,
 	trawler trawlkit.Trawler,
@@ -611,22 +569,19 @@ func streamArchiveIndexChangesIfSupported(
 	execReq *trawlkit.TrawlerCommandExecutionRequest,
 	sinceCursor string,
 	writer *serializedPluginFrameWriter,
-) (bool, error) {
+) error {
 	exporter, ok := trawler.(trawlkit.ArchiveIndexChangeExporter)
 	if !ok || execReq.OpenedTrawlerArchiveStore == nil {
-		return false, nil
+		return nil
 	}
-	exportedAny := false
-	err := exporter.ExportArchiveIndexChanges(ctx, execReq, sinceCursor, func(batch *indexcontract.ArchiveIndexChangeBatch) error {
+	return exporter.ExportArchiveIndexChanges(ctx, execReq, sinceCursor, func(batch *indexcontract.ArchiveIndexChangeBatch) error {
 		if batch == nil {
 			return nil
 		}
-		exportedAny = true
 		return writer.WriteFrame(&plugincontract.PluginStreamFrame{
 			Kind: &plugincontract.PluginStreamFrame_ArchiveIndexChangeBatch{
 				ArchiveIndexChangeBatch: batch,
 			},
 		})
 	})
-	return exportedAny, err
 }

@@ -12,29 +12,6 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit/render"
 )
 
-type executeTrawlerMessageListOperation struct {
-	query    TrawlerMessageListQuery
-	response *message.MessageListResponse
-}
-
-func (operation *executeTrawlerMessageListOperation) execute(
-	ctx context.Context,
-	trawler Trawler,
-	request *TrawlerCommandExecutionRequest,
-) error {
-	response, err := executeTrawlerMessageList(
-		ctx,
-		trawler.(TrawlerMessageLister),
-		request,
-		operation.query,
-	)
-	if err != nil {
-		return err
-	}
-	operation.response = response
-	return nil
-}
-
 func executeTrawlerMessageList(
 	ctx context.Context,
 	messageLister TrawlerMessageLister,

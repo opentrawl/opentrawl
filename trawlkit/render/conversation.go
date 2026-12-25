@@ -17,30 +17,6 @@ const (
 	maximumConversationParticipantDisplayNamesInCompactHumanPreview = 4
 )
 
-func writeConversationListResponse(
-	writer io.Writer,
-	response *conversation.ConversationListResponse,
-	globallyRoutableTrawlLinksByCanonicalRecordReference GloballyRoutableTrawlLinksByCanonicalArchiveRecordReference,
-) error {
-	if response == nil {
-		return fmt.Errorf("conversation list response is missing")
-	}
-	conversations := make([]conversationForHumanOutput, 0, len(response.GetConversationRecordsNewestFirst()))
-	for _, conversationRecord := range response.GetConversationRecordsNewestFirst() {
-		if conversationRecord == nil {
-			continue
-		}
-		conversations = append(conversations, conversationForHumanOutput{
-			record: conversationRecord,
-			globallyRoutableTrawlLink: globallyRoutableTrawlLinksByCanonicalRecordReference.
-				globallyRoutableTrawlLinkForCanonicalArchiveRecordReference(
-					conversationRecord.GetCanonicalRecordReference(),
-				),
-		})
-	}
-	return writeConversations(writer, conversations)
-}
-
 // WriteConversationList writes conversations newest first, then the command
 // that shows more.
 func (output TrawlCommandOutput) WriteConversationList(

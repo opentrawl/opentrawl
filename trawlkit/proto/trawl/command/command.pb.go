@@ -9,7 +9,6 @@ package command
 import (
 	calendar "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/calendar"
 	calendar_event "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/calendar_event"
-	conversation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/conversation"
 	message "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/message"
 	note "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/note"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
@@ -260,7 +259,6 @@ type TrawlerCommandResponse struct {
 	// Types that are valid to be assigned to TypedTrawlerCommandResponse:
 	//
 	//	*TrawlerCommandResponse_MessageListResponse
-	//	*TrawlerCommandResponse_ConversationListResponse
 	//	*TrawlerCommandResponse_PersonListResponse
 	//	*TrawlerCommandResponse_PersonRecord
 	//	*TrawlerCommandResponse_CalendarEventListResponse
@@ -320,15 +318,6 @@ func (x *TrawlerCommandResponse) GetMessageListResponse() *message.MessageListRe
 	if x != nil {
 		if x, ok := x.TypedTrawlerCommandResponse.(*TrawlerCommandResponse_MessageListResponse); ok {
 			return x.MessageListResponse
-		}
-	}
-	return nil
-}
-
-func (x *TrawlerCommandResponse) GetConversationListResponse() *conversation.ConversationListResponse {
-	if x != nil {
-		if x, ok := x.TypedTrawlerCommandResponse.(*TrawlerCommandResponse_ConversationListResponse); ok {
-			return x.ConversationListResponse
 		}
 	}
 	return nil
@@ -459,10 +448,6 @@ type TrawlerCommandResponse_MessageListResponse struct {
 	MessageListResponse *message.MessageListResponse `protobuf:"bytes,1,opt,name=message_list_response,json=messageListResponse,proto3,oneof"`
 }
 
-type TrawlerCommandResponse_ConversationListResponse struct {
-	ConversationListResponse *conversation.ConversationListResponse `protobuf:"bytes,2,opt,name=conversation_list_response,json=conversationListResponse,proto3,oneof"`
-}
-
 type TrawlerCommandResponse_PersonListResponse struct {
 	PersonListResponse *person.PersonListResponse `protobuf:"bytes,3,opt,name=person_list_response,json=personListResponse,proto3,oneof"`
 }
@@ -518,9 +503,6 @@ type TrawlerCommandResponse_AccountConnectionChangeResponse struct {
 func (*TrawlerCommandResponse_MessageListResponse) isTrawlerCommandResponse_TypedTrawlerCommandResponse() {
 }
 
-func (*TrawlerCommandResponse_ConversationListResponse) isTrawlerCommandResponse_TypedTrawlerCommandResponse() {
-}
-
 func (*TrawlerCommandResponse_PersonListResponse) isTrawlerCommandResponse_TypedTrawlerCommandResponse() {
 }
 
@@ -563,7 +545,7 @@ var File_trawl_command_command_proto protoreflect.FileDescriptor
 
 const file_trawl_command_command_proto_rawDesc = "" +
 	"\n" +
-	"\x1btrawl/command/command.proto\x12\rtrawl.command\x1a)trawl/calendar_event/calendar_event.proto\x1a\x1dtrawl/calendar/calendar.proto\x1a%trawl/conversation/conversation.proto\x1a\x1btrawl/message/message.proto\x1a\x15trawl/note/note.proto\x1a\x19trawl/person/person.proto\x1a#trawl/photos/step/photos_step.proto\x1a\x17trawl/photo/photo.proto\x1a%trawl/presentation/presentation.proto\"\x85\x03\n" +
+	"\x1btrawl/command/command.proto\x12\rtrawl.command\x1a)trawl/calendar_event/calendar_event.proto\x1a\x1dtrawl/calendar/calendar.proto\x1a\x1btrawl/message/message.proto\x1a\x15trawl/note/note.proto\x1a\x19trawl/person/person.proto\x1a#trawl/photos/step/photos_step.proto\x1a\x17trawl/photo/photo.proto\x1a%trawl/presentation/presentation.proto\"\x85\x03\n" +
 	"\x1eTrawlerSpecificCommandResponse\x12\x98\x01\n" +
 	"*trawler_specific_command_list_presentation\x18\x01 \x01(\v2:.trawl.presentation.TrawlerSpecificCommandListPresentationH\x00R&trawlerSpecificCommandListPresentation\x12\x9e\x01\n" +
 	",trawler_specific_command_detail_presentation\x18\x02 \x01(\v2<.trawl.presentation.TrawlerSpecificCommandDetailPresentationH\x00R(trawlerSpecificCommandDetailPresentationB'\n" +
@@ -575,10 +557,9 @@ const file_trawl_command_command_proto_rawDesc = "" +
 	"\x1daccount_provider_display_name\x18\x04 \x01(\tR\x1aaccountProviderDisplayName\x12@\n" +
 	"\x1cconnected_account_identifier\x18\x05 \x01(\tR\x1aconnectedAccountIdentifier\x128\n" +
 	"\x19local_archive_kept_on_mac\x18\x06 \x01(\bR\x15localArchiveKeptOnMac\x12K\n" +
-	"\"connect_command_requires_arguments\x18\a \x01(\bR\x1fconnectCommandRequiresArguments\"\x9e\f\n" +
+	"\"connect_command_requires_arguments\x18\a \x01(\bR\x1fconnectCommandRequiresArguments\"\xb0\v\n" +
 	"\x16TrawlerCommandResponse\x12X\n" +
-	"\x15message_list_response\x18\x01 \x01(\v2\".trawl.message.MessageListResponseH\x00R\x13messageListResponse\x12l\n" +
-	"\x1aconversation_list_response\x18\x02 \x01(\v2,.trawl.conversation.ConversationListResponseH\x00R\x18conversationListResponse\x12T\n" +
+	"\x15message_list_response\x18\x01 \x01(\v2\".trawl.message.MessageListResponseH\x00R\x13messageListResponse\x12T\n" +
 	"\x14person_list_response\x18\x03 \x01(\v2 .trawl.person.PersonListResponseH\x00R\x12personListResponse\x12A\n" +
 	"\rperson_record\x18\x04 \x01(\v2\x1a.trawl.person.PersonRecordH\x00R\fpersonRecord\x12r\n" +
 	"\x1ccalendar_event_list_response\x18\x05 \x01(\v2/.trawl.calendar_event.CalendarEventListResponseH\x00R\x19calendarEventListResponse\x12z\n" +
@@ -621,43 +602,41 @@ var file_trawl_command_command_proto_goTypes = []any{
 	(*presentation.TrawlerSpecificCommandListPresentation)(nil),   // 4: trawl.presentation.TrawlerSpecificCommandListPresentation
 	(*presentation.TrawlerSpecificCommandDetailPresentation)(nil), // 5: trawl.presentation.TrawlerSpecificCommandDetailPresentation
 	(*message.MessageListResponse)(nil),                           // 6: trawl.message.MessageListResponse
-	(*conversation.ConversationListResponse)(nil),                 // 7: trawl.conversation.ConversationListResponse
-	(*person.PersonListResponse)(nil),                             // 8: trawl.person.PersonListResponse
-	(*person.PersonRecord)(nil),                                   // 9: trawl.person.PersonRecord
-	(*calendar_event.CalendarEventListResponse)(nil),              // 10: trawl.calendar_event.CalendarEventListResponse
-	(*note.NoteListResponse)(nil),                                 // 11: trawl.note.NoteListResponse
-	(*note.NoteFolderListResponse)(nil),                           // 12: trawl.note.NoteFolderListResponse
-	(*note.RecoveredNoteVersionListResponse)(nil),                 // 13: trawl.note.RecoveredNoteVersionListResponse
-	(*calendar.CalendarListResponse)(nil),                         // 14: trawl.calendar.CalendarListResponse
-	(*step.PhotosStepRunResponse)(nil),                            // 15: trawl.photos.step.PhotosStepRunResponse
-	(*photo.PhotoListResponse)(nil),                               // 16: trawl.photo.PhotoListResponse
-	(*photo.PhotoLocalDayListResponse)(nil),                       // 17: trawl.photo.PhotoLocalDayListResponse
-	(*photo.PhotoInspectionResponse)(nil),                         // 18: trawl.photo.PhotoInspectionResponse
+	(*person.PersonListResponse)(nil),                             // 7: trawl.person.PersonListResponse
+	(*person.PersonRecord)(nil),                                   // 8: trawl.person.PersonRecord
+	(*calendar_event.CalendarEventListResponse)(nil),              // 9: trawl.calendar_event.CalendarEventListResponse
+	(*note.NoteListResponse)(nil),                                 // 10: trawl.note.NoteListResponse
+	(*note.NoteFolderListResponse)(nil),                           // 11: trawl.note.NoteFolderListResponse
+	(*note.RecoveredNoteVersionListResponse)(nil),                 // 12: trawl.note.RecoveredNoteVersionListResponse
+	(*calendar.CalendarListResponse)(nil),                         // 13: trawl.calendar.CalendarListResponse
+	(*step.PhotosStepRunResponse)(nil),                            // 14: trawl.photos.step.PhotosStepRunResponse
+	(*photo.PhotoListResponse)(nil),                               // 15: trawl.photo.PhotoListResponse
+	(*photo.PhotoLocalDayListResponse)(nil),                       // 16: trawl.photo.PhotoLocalDayListResponse
+	(*photo.PhotoInspectionResponse)(nil),                         // 17: trawl.photo.PhotoInspectionResponse
 }
 var file_trawl_command_command_proto_depIdxs = []int32{
 	4,  // 0: trawl.command.TrawlerSpecificCommandResponse.trawler_specific_command_list_presentation:type_name -> trawl.presentation.TrawlerSpecificCommandListPresentation
 	5,  // 1: trawl.command.TrawlerSpecificCommandResponse.trawler_specific_command_detail_presentation:type_name -> trawl.presentation.TrawlerSpecificCommandDetailPresentation
 	0,  // 2: trawl.command.AccountConnectionChangeResponse.account_connection_change_kind:type_name -> trawl.command.AccountConnectionChangeKind
 	6,  // 3: trawl.command.TrawlerCommandResponse.message_list_response:type_name -> trawl.message.MessageListResponse
-	7,  // 4: trawl.command.TrawlerCommandResponse.conversation_list_response:type_name -> trawl.conversation.ConversationListResponse
-	8,  // 5: trawl.command.TrawlerCommandResponse.person_list_response:type_name -> trawl.person.PersonListResponse
-	9,  // 6: trawl.command.TrawlerCommandResponse.person_record:type_name -> trawl.person.PersonRecord
-	10, // 7: trawl.command.TrawlerCommandResponse.calendar_event_list_response:type_name -> trawl.calendar_event.CalendarEventListResponse
-	1,  // 8: trawl.command.TrawlerCommandResponse.trawler_specific_command_response:type_name -> trawl.command.TrawlerSpecificCommandResponse
-	11, // 9: trawl.command.TrawlerCommandResponse.note_list_response:type_name -> trawl.note.NoteListResponse
-	12, // 10: trawl.command.TrawlerCommandResponse.note_folder_list_response:type_name -> trawl.note.NoteFolderListResponse
-	13, // 11: trawl.command.TrawlerCommandResponse.recovered_note_version_list_response:type_name -> trawl.note.RecoveredNoteVersionListResponse
-	14, // 12: trawl.command.TrawlerCommandResponse.calendar_list_response:type_name -> trawl.calendar.CalendarListResponse
-	15, // 13: trawl.command.TrawlerCommandResponse.photos_step_run_response:type_name -> trawl.photos.step.PhotosStepRunResponse
-	16, // 14: trawl.command.TrawlerCommandResponse.photo_list_response:type_name -> trawl.photo.PhotoListResponse
-	17, // 15: trawl.command.TrawlerCommandResponse.photo_local_day_list_response:type_name -> trawl.photo.PhotoLocalDayListResponse
-	18, // 16: trawl.command.TrawlerCommandResponse.photo_inspection_response:type_name -> trawl.photo.PhotoInspectionResponse
-	2,  // 17: trawl.command.TrawlerCommandResponse.account_connection_change_response:type_name -> trawl.command.AccountConnectionChangeResponse
-	18, // [18:18] is the sub-list for method output_type
-	18, // [18:18] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	7,  // 4: trawl.command.TrawlerCommandResponse.person_list_response:type_name -> trawl.person.PersonListResponse
+	8,  // 5: trawl.command.TrawlerCommandResponse.person_record:type_name -> trawl.person.PersonRecord
+	9,  // 6: trawl.command.TrawlerCommandResponse.calendar_event_list_response:type_name -> trawl.calendar_event.CalendarEventListResponse
+	1,  // 7: trawl.command.TrawlerCommandResponse.trawler_specific_command_response:type_name -> trawl.command.TrawlerSpecificCommandResponse
+	10, // 8: trawl.command.TrawlerCommandResponse.note_list_response:type_name -> trawl.note.NoteListResponse
+	11, // 9: trawl.command.TrawlerCommandResponse.note_folder_list_response:type_name -> trawl.note.NoteFolderListResponse
+	12, // 10: trawl.command.TrawlerCommandResponse.recovered_note_version_list_response:type_name -> trawl.note.RecoveredNoteVersionListResponse
+	13, // 11: trawl.command.TrawlerCommandResponse.calendar_list_response:type_name -> trawl.calendar.CalendarListResponse
+	14, // 12: trawl.command.TrawlerCommandResponse.photos_step_run_response:type_name -> trawl.photos.step.PhotosStepRunResponse
+	15, // 13: trawl.command.TrawlerCommandResponse.photo_list_response:type_name -> trawl.photo.PhotoListResponse
+	16, // 14: trawl.command.TrawlerCommandResponse.photo_local_day_list_response:type_name -> trawl.photo.PhotoLocalDayListResponse
+	17, // 15: trawl.command.TrawlerCommandResponse.photo_inspection_response:type_name -> trawl.photo.PhotoInspectionResponse
+	2,  // 16: trawl.command.TrawlerCommandResponse.account_connection_change_response:type_name -> trawl.command.AccountConnectionChangeResponse
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_trawl_command_command_proto_init() }
@@ -671,7 +650,6 @@ func file_trawl_command_command_proto_init() {
 	}
 	file_trawl_command_command_proto_msgTypes[2].OneofWrappers = []any{
 		(*TrawlerCommandResponse_MessageListResponse)(nil),
-		(*TrawlerCommandResponse_ConversationListResponse)(nil),
 		(*TrawlerCommandResponse_PersonListResponse)(nil),
 		(*TrawlerCommandResponse_PersonRecord)(nil),
 		(*TrawlerCommandResponse_CalendarEventListResponse)(nil),

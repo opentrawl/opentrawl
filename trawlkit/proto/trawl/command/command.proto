@@ -4,7 +4,6 @@ package trawl.command;
 
 import "trawl/calendar_event/calendar_event.proto";
 import "trawl/calendar/calendar.proto";
-import "trawl/conversation/conversation.proto";
 import "trawl/message/message.proto";
 import "trawl/note/note.proto";
 import "trawl/person/person.proto";
@@ -40,7 +39,6 @@ message AccountConnectionChangeResponse {
 message TrawlerCommandResponse {
   oneof typed_trawler_command_response {
     trawl.message.MessageListResponse message_list_response = 1;
-    trawl.conversation.ConversationListResponse conversation_list_response = 2;
     trawl.person.PersonListResponse person_list_response = 3;
     trawl.person.PersonRecord person_record = 4;
     trawl.calendar_event.CalendarEventListResponse calendar_event_list_response = 5;

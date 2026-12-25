@@ -68,12 +68,6 @@ func trawlerCommandResponseRowCounts(
 			typedResponse.MessageListResponse.GetTotalMatchingMessageCount(),
 			typedResponse.MessageListResponse.GetTotalMatchingMessageCountIsLowerBound(),
 			typedResponse.MessageListResponse.GetMoreMatchingMessagesExist()
-	case *command.TrawlerCommandResponse_ConversationListResponse:
-		returnedConversationCount := uint64(len(typedResponse.ConversationListResponse.GetConversationRecordsNewestFirst()))
-		return returnedConversationCount,
-			returnedConversationCount,
-			typedResponse.ConversationListResponse.GetMoreConversationRecordsExist(),
-			typedResponse.ConversationListResponse.GetMoreConversationRecordsExist()
 	case *command.TrawlerCommandResponse_PersonListResponse:
 		return uint64(len(typedResponse.PersonListResponse.GetPersonRecordsInDisplayOrder())),
 			typedResponse.PersonListResponse.GetTotalMatchingPersonCount(),

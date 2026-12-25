@@ -11,7 +11,6 @@ import (
 	command "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/command"
 	conversation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/conversation"
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
-	message "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/message"
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	search "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/search"
@@ -514,28 +513,6 @@ func (e TrawlerExecutor) Conversations(
 	return operation.response,
 		operation.localShortReferencesByCanonicalConversationRecordReference,
 		nil
-}
-
-func (e TrawlerExecutor) Messages(
-	ctx context.Context,
-	trawler Trawler,
-	query TrawlerMessageListQuery,
-) (*message.MessageListResponse, error) {
-	if external, ok := trawler.(ExternalPluginExecutor); ok {
-		return external.ExecuteExternalPluginMessages(ctx, e.opts, query)
-	}
-	command, err := sharedTrawlerOperationTargetCommand(
-		trawler,
-		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_MESSAGES,
-	)
-	if err != nil {
-		return nil, err
-	}
-	operation := &executeTrawlerMessageListOperation{query: query}
-	if err := e.runSharedTrawlerOperation(ctx, trawler, command, operation); err != nil {
-		return nil, err
-	}
-	return operation.response, nil
 }
 
 type executeTrawlerPeopleSnapshotOperation struct {

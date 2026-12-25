@@ -55,8 +55,6 @@ func (output TrawlCommandOutput) WriteTrawlerCommandResponse(
 		err = writePhotoInspectionResponse(writer, typedResponse.PhotoInspectionResponse, globallyRoutableTrawlLinksByCanonicalRecordReference)
 	case *command.TrawlerCommandResponse_MessageListResponse:
 		err = writeTrawlerMessageListResponse(writer, typedResponse.MessageListResponse, globallyRoutableTrawlLinksByCanonicalRecordReference)
-	case *command.TrawlerCommandResponse_ConversationListResponse:
-		err = writeConversationListResponse(writer, typedResponse.ConversationListResponse, globallyRoutableTrawlLinksByCanonicalRecordReference)
 	case *command.TrawlerCommandResponse_PersonListResponse:
 		err = writePersonListResponse(writer, typedResponse.PersonListResponse, globallyRoutableTrawlLinksByCanonicalRecordReference)
 	case *command.TrawlerCommandResponse_PersonRecord:
@@ -137,11 +135,6 @@ func nextCommandForFirstRowOfTrawlerCommandResponse(
 			messageRecord := messageRecords[0]
 			return nextCommandOpeningRecord(linkForRecord(messageRecord.GetCanonicalRecordReference()))
 		}
-	case *command.TrawlerCommandResponse_ConversationListResponse:
-		if conversationRecords := typedResponse.ConversationListResponse.GetConversationRecordsNewestFirst(); len(conversationRecords) > 0 {
-			conversationRecord := conversationRecords[0]
-			return nextCommandListingConversationMessages(linkForRecord(conversationRecord.GetCanonicalRecordReference()))
-		}
 	case *command.TrawlerCommandResponse_PersonListResponse:
 		if personRecords := typedResponse.PersonListResponse.GetPersonRecordsInDisplayOrder(); len(personRecords) > 0 {
 			personRecord := personRecords[0]
@@ -182,8 +175,6 @@ func trawlerCommandResponseHasMore(response *command.TrawlerCommandResponse) boo
 		return typedResponse.PhotoLocalDayListResponse.GetMoreMatchingLocalDaysExist()
 	case *command.TrawlerCommandResponse_MessageListResponse:
 		return typedResponse.MessageListResponse.GetMoreMatchingMessagesExist()
-	case *command.TrawlerCommandResponse_ConversationListResponse:
-		return typedResponse.ConversationListResponse.GetMoreConversationRecordsExist()
 	case *command.TrawlerCommandResponse_PersonListResponse:
 		return typedResponse.PersonListResponse.GetMoreMatchingPeopleExist()
 	case *command.TrawlerCommandResponse_CalendarEventListResponse:

@@ -17,7 +17,6 @@ func (r *Runtime) appStatusResponse(
 	ctx context.Context,
 	registeredTrawlerManifestSnapshot registeredTrawlerManifestSnapshot,
 ) *federationcontract.FederatedTrawlerStatusOperation {
-	ctx = trawlkit.WithInternalAppRequest(ctx)
 	ctx, cancel := context.WithTimeout(ctx, appStatusTimeout)
 	defer cancel()
 	response := federation.Status(

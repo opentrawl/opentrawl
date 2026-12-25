@@ -15,7 +15,6 @@ import (
 	conversation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/conversation"
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
-	message "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/message"
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	plugincontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/plugin"
@@ -84,7 +83,6 @@ type ExternalPluginExecutor interface {
 	ExecuteExternalPluginWho(ctx context.Context, opts TrawlerExecutorOptions, query string) (*person.TrawlerPersonMatchResponse, error)
 	ExecuteExternalPluginCountPersonMessages(ctx context.Context, opts TrawlerExecutorOptions, personFilter *person.ExactPersonMessageCountRequest) (*person.ExactPersonMessageCountResponse, error)
 	ExecuteExternalPluginConversations(ctx context.Context, opts TrawlerExecutorOptions, query ConversationQuery) (*conversation.ConversationListResponse, []CanonicalArchiveRecordReferenceWithLocalTrawlerShortReference, error)
-	ExecuteExternalPluginMessages(ctx context.Context, opts TrawlerExecutorOptions, query TrawlerMessageListQuery) (*message.MessageListResponse, error)
 	ExecuteExternalPluginPeopleSnapshot(ctx context.Context, opts TrawlerExecutorOptions) (*person.TrawlerPeopleSnapshot, error)
 }
 
@@ -116,17 +114,8 @@ func BuildTrawlerPluginManifest(trawler Trawler) (*plugincontract.PluginManifest
 	if _, ok := trawler.(ArchiveIndexChangeExporter); ok {
 		capabilities.SupportsArchiveIndexChangeExport = true
 	}
-	if _, ok := trawler.(WhoMatcher); ok {
-		capabilities.SupportsWhoPersonMatching = true
-	}
 	if _, ok := trawler.(PersonMessageCounter); ok {
 		capabilities.SupportsPersonMessageCounting = true
-	}
-	if _, ok := trawler.(ConversationLister); ok {
-		capabilities.SupportsConversationListing = true
-	}
-	if _, ok := trawler.(TrawlerMessageLister); ok {
-		capabilities.SupportsMessageListing = true
 	}
 	if _, ok := trawler.(PeopleSnapshotProvider); ok {
 		capabilities.SupportsPeopleSnapshotExport = true
@@ -325,21 +314,6 @@ func ExecuteConversationsForExternalPluginSDK(
 		return nil, errors.New("trawler does not support conversations")
 	}
 	return executeConversations(ctx, lister, req, query, trawler.RegisteredTrawlerDeclaration().RegisteredTrawler)
-}
-
-// ExecuteMessagesForExternalPluginSDK runs TrawlerMessageLister with the
-// shared normalization and filtering rules.
-func ExecuteMessagesForExternalPluginSDK(
-	ctx context.Context,
-	trawler Trawler,
-	req *TrawlerCommandExecutionRequest,
-	query TrawlerMessageListQuery,
-) (*message.MessageListResponse, error) {
-	lister, ok := trawler.(TrawlerMessageLister)
-	if !ok {
-		return nil, errors.New("trawler does not support messages")
-	}
-	return executeTrawlerMessageList(ctx, lister, req, query)
 }
 
 // ExternalPluginRenderContextForCommandResponse builds the shared render
