@@ -36,7 +36,7 @@ public struct TrawlRuntimeConfiguration: Sendable, Equatable {
 }
 
 public struct ProcessTrawlClient: TrawlClient {
-  private static let logger = Logger(subsystem: "app.opentrawl.trawl", category: "helper")
+  private static let logger = Logger(subsystem: "org.opentrawl.trawl", category: "helper")
   private static let searchDeadline: Duration = .seconds(10)
   private static let operationDeadline: Duration = .seconds(30)
 

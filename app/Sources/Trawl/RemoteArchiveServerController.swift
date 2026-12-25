@@ -98,7 +98,7 @@ final class RemoteArchiveServerController {
   nonisolated static let defaultListenAddress = "127.0.0.1:7391"
   nonisolated static let defaultPortDisplay = "7391"
 
-  private static let logger = Logger(subsystem: "app.opentrawl.trawl", category: "remote-server")
+  private static let logger = Logger(subsystem: "org.opentrawl.trawl", category: "remote-server")
   private static let cleanUptimeResetThresholdSeconds: TimeInterval = 30
   private static let portConflictRetryDelaySeconds: Duration = .seconds(60)
   private static let standardBackoffDelays: [Duration] = [
