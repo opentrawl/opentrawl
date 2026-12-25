@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/opentrawl/opentrawl/trawlkit"
+	cklog "github.com/opentrawl/opentrawl/trawlkit/log"
 	"github.com/opentrawl/opentrawl/trawlkit/output"
 	"github.com/opentrawl/opentrawl/trawlkit/pluginproxy"
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
@@ -118,7 +120,7 @@ func dispatchPluginInvocationRequest(
 		}, nil
 	}
 
-	execReq, err := buildPluginSDKExecutionRequest(request, writer)
+	execReq, err := buildPluginSDKExecutionRequest(trawler, request, writer)
 	if err != nil {
 		return nil, err
 	}
@@ -155,6 +157,7 @@ func dispatchPluginInvocationRequest(
 }
 
 func buildPluginSDKExecutionRequest(
+	trawler trawlkit.Trawler,
 	request *plugincontract.PluginInvocationRequest,
 	writer *serializedPluginFrameWriter,
 ) (*trawlkit.TrawlerCommandExecutionRequest, error) {
@@ -196,6 +199,14 @@ func buildPluginSDKExecutionRequest(
 		},
 	}
 
+	if runLog := request.GetRunLog(); runLog != nil {
+		attachedRunLog, err := attachPluginRunLog(trawler, runLog, int(request.GetVerbosityLevel()), writer)
+		if err != nil {
+			return nil, fmt.Errorf("attach plugin run log: %w", err)
+		}
+		execReq.TrawlerCommandLog = attachedRunLog
+	}
+
 	if mappings := request.GetPreResolvedLocalShortReferences(); len(mappings) > 0 {
 		byAlias := make(map[string]string, len(mappings))
 		for _, mapping := range mappings {
@@ -227,6 +238,39 @@ func buildPluginSDKExecutionRequest(
 		execReq.PluginHTTPClient = httpClient
 	}
 	return execReq, nil
+}
+
+func attachPluginRunLog(
+	trawler trawlkit.Trawler,
+	runLog *plugincontract.PluginRunLog,
+	verbosity int,
+	writer *serializedPluginFrameWriter,
+) (*cklog.Run, error) {
+	logOwner, err := cklog.NewRegisteredTrawlerLogOwner(trawler.RegisteredTrawlerDeclaration().RegisteredTrawler)
+	if err != nil {
+		return nil, err
+	}
+	return cklog.AttachRun(cklog.Options{
+		StateRoot: runLog.GetStateRootPath(),
+		LogOwner:  logOwner,
+		RunID:     runLog.GetRunIdentifier(),
+		Command:   runLog.GetCommandName(),
+		Version:   trawlkit.BuildVersion(),
+		Stderr:    pluginLogFrameWriter{frames: writer},
+		// The host decides which of the lines it receives to show.
+		Verbosity: max(verbosity, 1),
+	})
+}
+
+// pluginLogFrameWriter sends each line of the run log to the host as one frame.
+type pluginLogFrameWriter struct {
+	frames *serializedPluginFrameWriter
+}
+
+func (writer pluginLogFrameWriter) Write(line []byte) (int, error) {
+	return len(line), writer.frames.WriteFrame(&plugincontract.PluginStreamFrame{
+		Kind: &plugincontract.PluginStreamFrame_Log{Log: &worker.Log{Text: strings.TrimRight(string(line), "\n")}},
+	})
 }
 
 func runSDKStatus(

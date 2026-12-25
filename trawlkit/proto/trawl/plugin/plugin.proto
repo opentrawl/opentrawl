@@ -176,6 +176,16 @@ message PluginMessagesOperationRequest {
 
 message PluginPeopleSnapshotOperationRequest {}
 
+// PluginRunLog names the run whose log the plugin adds its own lines to:
+// <state_root_path>/<plugin_identifier>/logs/current.log, which the sandbox lets
+// it write. The host writes the first and the last line of the run. The plugin
+// also sends each line it stores as a log frame, for `trawl -v` to show.
+message PluginRunLog {
+  string state_root_path = 1;
+  string run_identifier = 2;
+  string command_name = 3;
+}
+
 // PluginInvocationRequest is the single length-delimited protobuf message
 // written to a standalone plugin executable's stdin.
 message PluginInvocationRequest {
@@ -203,6 +213,8 @@ message PluginInvocationRequest {
   PluginProxyConnectionGrant network_proxy_grant = 26;
   int32 verbosity_level = 27;
   bool is_internal_app_request = 28;
+  // Set for an operation that may change the archive.
+  PluginRunLog run_log = 29;
 }
 
 // PluginOpenBrowserURLNotice asks the host to open an HTTPS URL whose origin

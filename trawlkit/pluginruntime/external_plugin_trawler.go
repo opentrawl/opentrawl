@@ -297,7 +297,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginUpdate(
 	}
 	defer func() { _ = runLock.Close() }()
 
-	runLog, err := p.openHostRunLog(opts, "update")
+	runLog, runLogForPlugin, err := p.openHostRunLog(opts, "update")
 	if err != nil {
 		return nil, err
 	}
@@ -317,6 +317,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginUpdate(
 			},
 		},
 		PreResolvedLocalShortReferences: preResolvedRefs,
+		RunLog:                          runLogForPlugin,
 	}, extraReadFiles, extraReadDirs)
 	if invokeErr != nil {
 		_ = runLog.Finish(invokeErr)
@@ -422,10 +423,11 @@ func (p *ExternalPluginTrawler) executeMutatingBespokeCommand(
 	if len(args) > 0 {
 		commandName = args[0]
 	}
-	runLog, err := p.openHostRunLog(opts, commandName)
+	runLog, runLogForPlugin, err := p.openHostRunLog(opts, commandName)
 	if err != nil {
 		return pluginInvocationOutcome{}, err
 	}
+	req.RunLog = runLogForPlugin
 	req.GetBespokeCommand().SinceOpaqueIndexCursor = trawlkit.ReadExternalPluginIndexCursor(ctx, opts.StateRoot, p.pluginIdentifier)
 	extraReadFiles, extraReadDirs := collectExplicitCommandInputPaths(args)
 	outcome, invokeErr := p.invokeMutatingOperationWithExtraReadPaths(ctx, opts, paths, runLog, req, extraReadFiles, extraReadDirs)
@@ -840,7 +842,7 @@ func (p *ExternalPluginTrawler) invokeMutatingOperationWithExtraReadPaths(
 		ExecutablePath: p.executablePath,
 		ExecutableArgs: p.executableArgs,
 		SandboxPolicy: pluginsandbox.PluginSandboxPolicy{
-			WritableDirectoryPaths: []string{paths.TrawlerArchiveDirectoryPath},
+			WritableDirectoryPaths: []string{paths.TrawlerArchiveDirectoryPath, filepath.Dir(runLog.Path())},
 			ReadOnlyDirectoryPaths: readOnlyDirs,
 			ReadOnlyFilePaths:      readOnlyFiles,
 			DeniedWriteFilePaths:   deniedWriteFiles,
@@ -957,16 +959,16 @@ func (p *ExternalPluginTrawler) updateIndexFromArchiveFunc(stateRoot string) fun
 	}
 }
 
-func (p *ExternalPluginTrawler) openHostRunLog(opts trawlkit.TrawlerExecutorOptions, commandName string) (*cklog.Run, error) {
+func (p *ExternalPluginTrawler) openHostRunLog(opts trawlkit.TrawlerExecutorOptions, commandName string) (*cklog.Run, *plugincontract.PluginRunLog, error) {
 	resolvedStateRoot, err := trawlkit.ResolveStateRoot(opts.StateRoot)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	logOwner, err := cklog.NewRegisteredTrawlerLogOwner(p.manifest.GetRegisteredTrawlerManifest().GetRegisteredTrawler())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return cklog.NewRun(cklog.Options{
+	runLog, err := cklog.NewRun(cklog.Options{
 		StateRoot: resolvedStateRoot,
 		LogOwner:  logOwner,
 		Command:   commandName,
@@ -974,6 +976,14 @@ func (p *ExternalPluginTrawler) openHostRunLog(opts trawlkit.TrawlerExecutorOpti
 		Stderr:    opts.Stderr,
 		Verbosity: opts.Verbosity,
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return runLog, &plugincontract.PluginRunLog{
+		StateRootPath: resolvedStateRoot,
+		RunIdentifier: runLog.RunID(),
+		CommandName:   commandName,
+	}, nil
 }
 
 func (p *ExternalPluginTrawler) preResolveCommandArgumentTrawlLinks(

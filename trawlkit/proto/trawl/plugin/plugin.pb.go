@@ -1325,6 +1325,70 @@ func (*PluginPeopleSnapshotOperationRequest) Descriptor() ([]byte, []int) {
 	return file_trawl_plugin_plugin_proto_rawDescGZIP(), []int{19}
 }
 
+// PluginRunLog names the run whose log the plugin adds its own lines to:
+// <state_root_path>/<plugin_identifier>/logs/current.log, which the sandbox lets
+// it write. The host writes the first and the last line of the run. The plugin
+// also sends each line it stores as a log frame, for `trawl -v` to show.
+type PluginRunLog struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StateRootPath string                 `protobuf:"bytes,1,opt,name=state_root_path,json=stateRootPath,proto3" json:"state_root_path,omitempty"`
+	RunIdentifier string                 `protobuf:"bytes,2,opt,name=run_identifier,json=runIdentifier,proto3" json:"run_identifier,omitempty"`
+	CommandName   string                 `protobuf:"bytes,3,opt,name=command_name,json=commandName,proto3" json:"command_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PluginRunLog) Reset() {
+	*x = PluginRunLog{}
+	mi := &file_trawl_plugin_plugin_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PluginRunLog) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PluginRunLog) ProtoMessage() {}
+
+func (x *PluginRunLog) ProtoReflect() protoreflect.Message {
+	mi := &file_trawl_plugin_plugin_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PluginRunLog.ProtoReflect.Descriptor instead.
+func (*PluginRunLog) Descriptor() ([]byte, []int) {
+	return file_trawl_plugin_plugin_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *PluginRunLog) GetStateRootPath() string {
+	if x != nil {
+		return x.StateRootPath
+	}
+	return ""
+}
+
+func (x *PluginRunLog) GetRunIdentifier() string {
+	if x != nil {
+		return x.RunIdentifier
+	}
+	return ""
+}
+
+func (x *PluginRunLog) GetCommandName() string {
+	if x != nil {
+		return x.CommandName
+	}
+	return ""
+}
+
 // PluginInvocationRequest is the single length-delimited protobuf message
 // written to a standalone plugin executable's stdin.
 type PluginInvocationRequest struct {
@@ -1353,13 +1417,15 @@ type PluginInvocationRequest struct {
 	NetworkProxyGrant               *PluginProxyConnectionGrant           `protobuf:"bytes,26,opt,name=network_proxy_grant,json=networkProxyGrant,proto3" json:"network_proxy_grant,omitempty"`
 	VerbosityLevel                  int32                                 `protobuf:"varint,27,opt,name=verbosity_level,json=verbosityLevel,proto3" json:"verbosity_level,omitempty"`
 	IsInternalAppRequest            bool                                  `protobuf:"varint,28,opt,name=is_internal_app_request,json=isInternalAppRequest,proto3" json:"is_internal_app_request,omitempty"`
-	unknownFields                   protoimpl.UnknownFields
-	sizeCache                       protoimpl.SizeCache
+	// Set for an operation that may change the archive.
+	RunLog        *PluginRunLog `protobuf:"bytes,29,opt,name=run_log,json=runLog,proto3" json:"run_log,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PluginInvocationRequest) Reset() {
 	*x = PluginInvocationRequest{}
-	mi := &file_trawl_plugin_plugin_proto_msgTypes[20]
+	mi := &file_trawl_plugin_plugin_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1371,7 +1437,7 @@ func (x *PluginInvocationRequest) String() string {
 func (*PluginInvocationRequest) ProtoMessage() {}
 
 func (x *PluginInvocationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_plugin_plugin_proto_msgTypes[20]
+	mi := &file_trawl_plugin_plugin_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1384,7 +1450,7 @@ func (x *PluginInvocationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginInvocationRequest.ProtoReflect.Descriptor instead.
 func (*PluginInvocationRequest) Descriptor() ([]byte, []int) {
-	return file_trawl_plugin_plugin_proto_rawDescGZIP(), []int{20}
+	return file_trawl_plugin_plugin_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PluginInvocationRequest) GetOperation() isPluginInvocationRequest_Operation {
@@ -1565,6 +1631,13 @@ func (x *PluginInvocationRequest) GetIsInternalAppRequest() bool {
 	return false
 }
 
+func (x *PluginInvocationRequest) GetRunLog() *PluginRunLog {
+	if x != nil {
+		return x.RunLog
+	}
+	return nil
+}
+
 type isPluginInvocationRequest_Operation interface {
 	isPluginInvocationRequest_Operation()
 }
@@ -1652,7 +1725,7 @@ type PluginOpenBrowserURLNotice struct {
 
 func (x *PluginOpenBrowserURLNotice) Reset() {
 	*x = PluginOpenBrowserURLNotice{}
-	mi := &file_trawl_plugin_plugin_proto_msgTypes[21]
+	mi := &file_trawl_plugin_plugin_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1664,7 +1737,7 @@ func (x *PluginOpenBrowserURLNotice) String() string {
 func (*PluginOpenBrowserURLNotice) ProtoMessage() {}
 
 func (x *PluginOpenBrowserURLNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_plugin_plugin_proto_msgTypes[21]
+	mi := &file_trawl_plugin_plugin_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1677,7 +1750,7 @@ func (x *PluginOpenBrowserURLNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginOpenBrowserURLNotice.ProtoReflect.Descriptor instead.
 func (*PluginOpenBrowserURLNotice) Descriptor() ([]byte, []int) {
-	return file_trawl_plugin_plugin_proto_rawDescGZIP(), []int{21}
+	return file_trawl_plugin_plugin_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *PluginOpenBrowserURLNotice) GetUrl() string {
@@ -1698,7 +1771,7 @@ type PluginArchiveIndexExportCompleted struct {
 
 func (x *PluginArchiveIndexExportCompleted) Reset() {
 	*x = PluginArchiveIndexExportCompleted{}
-	mi := &file_trawl_plugin_plugin_proto_msgTypes[22]
+	mi := &file_trawl_plugin_plugin_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1710,7 +1783,7 @@ func (x *PluginArchiveIndexExportCompleted) String() string {
 func (*PluginArchiveIndexExportCompleted) ProtoMessage() {}
 
 func (x *PluginArchiveIndexExportCompleted) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_plugin_plugin_proto_msgTypes[22]
+	mi := &file_trawl_plugin_plugin_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1723,7 +1796,7 @@ func (x *PluginArchiveIndexExportCompleted) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use PluginArchiveIndexExportCompleted.ProtoReflect.Descriptor instead.
 func (*PluginArchiveIndexExportCompleted) Descriptor() ([]byte, []int) {
-	return file_trawl_plugin_plugin_proto_rawDescGZIP(), []int{22}
+	return file_trawl_plugin_plugin_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *PluginArchiveIndexExportCompleted) GetExportedAnyBatches() bool {
@@ -1758,7 +1831,7 @@ type PluginInvocationResult struct {
 
 func (x *PluginInvocationResult) Reset() {
 	*x = PluginInvocationResult{}
-	mi := &file_trawl_plugin_plugin_proto_msgTypes[23]
+	mi := &file_trawl_plugin_plugin_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1770,7 +1843,7 @@ func (x *PluginInvocationResult) String() string {
 func (*PluginInvocationResult) ProtoMessage() {}
 
 func (x *PluginInvocationResult) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_plugin_plugin_proto_msgTypes[23]
+	mi := &file_trawl_plugin_plugin_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1783,7 +1856,7 @@ func (x *PluginInvocationResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginInvocationResult.ProtoReflect.Descriptor instead.
 func (*PluginInvocationResult) Descriptor() ([]byte, []int) {
-	return file_trawl_plugin_plugin_proto_rawDescGZIP(), []int{23}
+	return file_trawl_plugin_plugin_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *PluginInvocationResult) GetSuccess() isPluginInvocationResult_Success {
@@ -2003,7 +2076,7 @@ type PluginStreamFrame struct {
 
 func (x *PluginStreamFrame) Reset() {
 	*x = PluginStreamFrame{}
-	mi := &file_trawl_plugin_plugin_proto_msgTypes[24]
+	mi := &file_trawl_plugin_plugin_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2015,7 +2088,7 @@ func (x *PluginStreamFrame) String() string {
 func (*PluginStreamFrame) ProtoMessage() {}
 
 func (x *PluginStreamFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_plugin_plugin_proto_msgTypes[24]
+	mi := &file_trawl_plugin_plugin_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2028,7 +2101,7 @@ func (x *PluginStreamFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginStreamFrame.ProtoReflect.Descriptor instead.
 func (*PluginStreamFrame) Descriptor() ([]byte, []int) {
-	return file_trawl_plugin_plugin_proto_rawDescGZIP(), []int{24}
+	return file_trawl_plugin_plugin_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *PluginStreamFrame) GetKind() isPluginStreamFrame_Kind {
@@ -2233,7 +2306,11 @@ const file_trawl_plugin_plugin_proto_rawDesc = "" +
 	"beforeTime\x12)\n" +
 	"\x11after_time_is_set\x18\x05 \x01(\bR\x0eafterTimeIsSet\x12+\n" +
 	"\x12before_time_is_set\x18\x06 \x01(\bR\x0fbeforeTimeIsSet\"&\n" +
-	"$PluginPeopleSnapshotOperationRequest\"\xf8\f\n" +
+	"$PluginPeopleSnapshotOperationRequest\"\x80\x01\n" +
+	"\fPluginRunLog\x12&\n" +
+	"\x0fstate_root_path\x18\x01 \x01(\tR\rstateRootPath\x12%\n" +
+	"\x0erun_identifier\x18\x02 \x01(\tR\rrunIdentifier\x12!\n" +
+	"\fcommand_name\x18\x03 \x01(\tR\vcommandName\"\xad\r\n" +
 	"\x17PluginInvocationRequest\x12J\n" +
 	"\bmanifest\x18\x01 \x01(\v2,.trawl.plugin.PluginManifestOperationRequestH\x00R\bmanifest\x12D\n" +
 	"\x06status\x18\x02 \x01(\v2*.trawl.plugin.PluginStatusOperationRequestH\x00R\x06status\x12D\n" +
@@ -2257,7 +2334,8 @@ const file_trawl_plugin_plugin_proto_rawDesc = "" +
 	"\x10brokered_secrets\x18\x19 \x03(\v2\x1f.trawl.plugin.PluginSecretEntryR\x0fbrokeredSecrets\x12X\n" +
 	"\x13network_proxy_grant\x18\x1a \x01(\v2(.trawl.plugin.PluginProxyConnectionGrantR\x11networkProxyGrant\x12'\n" +
 	"\x0fverbosity_level\x18\x1b \x01(\x05R\x0everbosityLevel\x125\n" +
-	"\x17is_internal_app_request\x18\x1c \x01(\bR\x14isInternalAppRequestB\v\n" +
+	"\x17is_internal_app_request\x18\x1c \x01(\bR\x14isInternalAppRequest\x123\n" +
+	"\arun_log\x18\x1d \x01(\v2\x1a.trawl.plugin.PluginRunLogR\x06runLogB\v\n" +
 	"\toperation\".\n" +
 	"\x1aPluginOpenBrowserURLNotice\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\"U\n" +
@@ -2301,7 +2379,7 @@ func file_trawl_plugin_plugin_proto_rawDescGZIP() []byte {
 	return file_trawl_plugin_plugin_proto_rawDescData
 }
 
-var file_trawl_plugin_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_trawl_plugin_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_trawl_plugin_plugin_proto_goTypes = []any{
 	(*SelfHostedNetworkHostApproval)(nil),                                // 0: trawl.plugin.SelfHostedNetworkHostApproval
 	(*PluginDeclaredCapabilities)(nil),                                   // 1: trawl.plugin.PluginDeclaredCapabilities
@@ -2323,51 +2401,52 @@ var file_trawl_plugin_plugin_proto_goTypes = []any{
 	(*PluginConversationsOperationRequest)(nil),                          // 17: trawl.plugin.PluginConversationsOperationRequest
 	(*PluginMessagesOperationRequest)(nil),                               // 18: trawl.plugin.PluginMessagesOperationRequest
 	(*PluginPeopleSnapshotOperationRequest)(nil),                         // 19: trawl.plugin.PluginPeopleSnapshotOperationRequest
-	(*PluginInvocationRequest)(nil),                                      // 20: trawl.plugin.PluginInvocationRequest
-	(*PluginOpenBrowserURLNotice)(nil),                                   // 21: trawl.plugin.PluginOpenBrowserURLNotice
-	(*PluginArchiveIndexExportCompleted)(nil),                            // 22: trawl.plugin.PluginArchiveIndexExportCompleted
-	(*PluginInvocationResult)(nil),                                       // 23: trawl.plugin.PluginInvocationResult
-	(*PluginStreamFrame)(nil),                                            // 24: trawl.plugin.PluginStreamFrame
-	(*federation.RegisteredTrawlerManifest)(nil),                         // 25: trawl.federation.RegisteredTrawlerManifest
-	(*identity.LocalTrawlerShortReference)(nil),                          // 26: trawl.identity.LocalTrawlerShortReference
-	(*identity.CanonicalArchiveRecordReference)(nil),                     // 27: trawl.identity.CanonicalArchiveRecordReference
-	(*timestamppb.Timestamp)(nil),                                        // 28: google.protobuf.Timestamp
-	(*person.ExactPersonFilterIdentifier)(nil),                           // 29: trawl.person.ExactPersonFilterIdentifier
-	(*identity.RecordAnchorIdentifier)(nil),                              // 30: trawl.identity.RecordAnchorIdentifier
-	(*person.PersonConversationFilterResolvedAcrossTrawlerArchives)(nil), // 31: trawl.person.PersonConversationFilterResolvedAcrossTrawlerArchives
-	(*person.ExactPersonMessageCountRequest)(nil),                        // 32: trawl.person.ExactPersonMessageCountRequest
-	(*status.TrawlerStatusResponse)(nil),                                 // 33: trawl.status.TrawlerStatusResponse
-	(*update.TrawlerArchiveUpdateReport)(nil),                            // 34: trawl.update.TrawlerArchiveUpdateReport
-	(*search.TrawlerSearchResponse)(nil),                                 // 35: trawl.search.TrawlerSearchResponse
-	(*open.OpenRecord)(nil),                                              // 36: trawl.open.OpenRecord
-	(*command.TrawlerCommandResponse)(nil),                               // 37: trawl.command.TrawlerCommandResponse
-	(*person.TrawlerPersonMatchResponse)(nil),                            // 38: trawl.person.TrawlerPersonMatchResponse
-	(*person.ExactPersonMessageCountResponse)(nil),                       // 39: trawl.person.ExactPersonMessageCountResponse
-	(*conversation.ConversationListResponse)(nil),                        // 40: trawl.conversation.ConversationListResponse
-	(*message.MessageListResponse)(nil),                                  // 41: trawl.message.MessageListResponse
-	(*person.TrawlerPeopleSnapshot)(nil),                                 // 42: trawl.person.TrawlerPeopleSnapshot
-	(*worker.Error)(nil),                                                 // 43: trawl.worker.Error
-	(*worker.Progress)(nil),                                              // 44: trawl.worker.Progress
-	(*worker.Log)(nil),                                                   // 45: trawl.worker.Log
-	(*index.ArchiveIndexChangeBatch)(nil),                                // 46: trawl.index.ArchiveIndexChangeBatch
+	(*PluginRunLog)(nil),                                                 // 20: trawl.plugin.PluginRunLog
+	(*PluginInvocationRequest)(nil),                                      // 21: trawl.plugin.PluginInvocationRequest
+	(*PluginOpenBrowserURLNotice)(nil),                                   // 22: trawl.plugin.PluginOpenBrowserURLNotice
+	(*PluginArchiveIndexExportCompleted)(nil),                            // 23: trawl.plugin.PluginArchiveIndexExportCompleted
+	(*PluginInvocationResult)(nil),                                       // 24: trawl.plugin.PluginInvocationResult
+	(*PluginStreamFrame)(nil),                                            // 25: trawl.plugin.PluginStreamFrame
+	(*federation.RegisteredTrawlerManifest)(nil),                         // 26: trawl.federation.RegisteredTrawlerManifest
+	(*identity.LocalTrawlerShortReference)(nil),                          // 27: trawl.identity.LocalTrawlerShortReference
+	(*identity.CanonicalArchiveRecordReference)(nil),                     // 28: trawl.identity.CanonicalArchiveRecordReference
+	(*timestamppb.Timestamp)(nil),                                        // 29: google.protobuf.Timestamp
+	(*person.ExactPersonFilterIdentifier)(nil),                           // 30: trawl.person.ExactPersonFilterIdentifier
+	(*identity.RecordAnchorIdentifier)(nil),                              // 31: trawl.identity.RecordAnchorIdentifier
+	(*person.PersonConversationFilterResolvedAcrossTrawlerArchives)(nil), // 32: trawl.person.PersonConversationFilterResolvedAcrossTrawlerArchives
+	(*person.ExactPersonMessageCountRequest)(nil),                        // 33: trawl.person.ExactPersonMessageCountRequest
+	(*status.TrawlerStatusResponse)(nil),                                 // 34: trawl.status.TrawlerStatusResponse
+	(*update.TrawlerArchiveUpdateReport)(nil),                            // 35: trawl.update.TrawlerArchiveUpdateReport
+	(*search.TrawlerSearchResponse)(nil),                                 // 36: trawl.search.TrawlerSearchResponse
+	(*open.OpenRecord)(nil),                                              // 37: trawl.open.OpenRecord
+	(*command.TrawlerCommandResponse)(nil),                               // 38: trawl.command.TrawlerCommandResponse
+	(*person.TrawlerPersonMatchResponse)(nil),                            // 39: trawl.person.TrawlerPersonMatchResponse
+	(*person.ExactPersonMessageCountResponse)(nil),                       // 40: trawl.person.ExactPersonMessageCountResponse
+	(*conversation.ConversationListResponse)(nil),                        // 41: trawl.conversation.ConversationListResponse
+	(*message.MessageListResponse)(nil),                                  // 42: trawl.message.MessageListResponse
+	(*person.TrawlerPeopleSnapshot)(nil),                                 // 43: trawl.person.TrawlerPeopleSnapshot
+	(*worker.Error)(nil),                                                 // 44: trawl.worker.Error
+	(*worker.Progress)(nil),                                              // 45: trawl.worker.Progress
+	(*worker.Log)(nil),                                                   // 46: trawl.worker.Log
+	(*index.ArchiveIndexChangeBatch)(nil),                                // 47: trawl.index.ArchiveIndexChangeBatch
 }
 var file_trawl_plugin_plugin_proto_depIdxs = []int32{
-	25, // 0: trawl.plugin.PluginManifestResponse.registered_trawler_manifest:type_name -> trawl.federation.RegisteredTrawlerManifest
+	26, // 0: trawl.plugin.PluginManifestResponse.registered_trawler_manifest:type_name -> trawl.federation.RegisteredTrawlerManifest
 	1,  // 1: trawl.plugin.PluginManifestResponse.declared_capabilities:type_name -> trawl.plugin.PluginDeclaredCapabilities
 	0,  // 2: trawl.plugin.PluginTrustRecord.approved_self_hosted_network_hosts:type_name -> trawl.plugin.SelfHostedNetworkHostApproval
 	2,  // 3: trawl.plugin.CachedPluginManifestRecord.plugin_manifest:type_name -> trawl.plugin.PluginManifestResponse
-	26, // 4: trawl.plugin.ResolvedLocalShortReferenceMapping.local_short_reference:type_name -> trawl.identity.LocalTrawlerShortReference
-	27, // 5: trawl.plugin.ResolvedLocalShortReferenceMapping.canonical_record_reference:type_name -> trawl.identity.CanonicalArchiveRecordReference
-	28, // 6: trawl.plugin.PluginSearchOperationRequest.after_time:type_name -> google.protobuf.Timestamp
-	28, // 7: trawl.plugin.PluginSearchOperationRequest.before_time:type_name -> google.protobuf.Timestamp
-	29, // 8: trawl.plugin.PluginSearchOperationRequest.exact_person_filter_identifiers:type_name -> trawl.person.ExactPersonFilterIdentifier
-	27, // 9: trawl.plugin.PluginOpenRecordOperationRequest.canonical_record_reference:type_name -> trawl.identity.CanonicalArchiveRecordReference
-	30, // 10: trawl.plugin.PluginOpenRecordOperationRequest.requested_record_anchor:type_name -> trawl.identity.RecordAnchorIdentifier
-	29, // 11: trawl.plugin.PluginConversationsOperationRequest.exact_person_filter_identifiers:type_name -> trawl.person.ExactPersonFilterIdentifier
-	31, // 12: trawl.plugin.PluginConversationsOperationRequest.resolved_person_conversation_filter:type_name -> trawl.person.PersonConversationFilterResolvedAcrossTrawlerArchives
-	26, // 13: trawl.plugin.PluginMessagesOperationRequest.local_conversation_short_reference:type_name -> trawl.identity.LocalTrawlerShortReference
-	28, // 14: trawl.plugin.PluginMessagesOperationRequest.after_time:type_name -> google.protobuf.Timestamp
-	28, // 15: trawl.plugin.PluginMessagesOperationRequest.before_time:type_name -> google.protobuf.Timestamp
+	27, // 4: trawl.plugin.ResolvedLocalShortReferenceMapping.local_short_reference:type_name -> trawl.identity.LocalTrawlerShortReference
+	28, // 5: trawl.plugin.ResolvedLocalShortReferenceMapping.canonical_record_reference:type_name -> trawl.identity.CanonicalArchiveRecordReference
+	29, // 6: trawl.plugin.PluginSearchOperationRequest.after_time:type_name -> google.protobuf.Timestamp
+	29, // 7: trawl.plugin.PluginSearchOperationRequest.before_time:type_name -> google.protobuf.Timestamp
+	30, // 8: trawl.plugin.PluginSearchOperationRequest.exact_person_filter_identifiers:type_name -> trawl.person.ExactPersonFilterIdentifier
+	28, // 9: trawl.plugin.PluginOpenRecordOperationRequest.canonical_record_reference:type_name -> trawl.identity.CanonicalArchiveRecordReference
+	31, // 10: trawl.plugin.PluginOpenRecordOperationRequest.requested_record_anchor:type_name -> trawl.identity.RecordAnchorIdentifier
+	30, // 11: trawl.plugin.PluginConversationsOperationRequest.exact_person_filter_identifiers:type_name -> trawl.person.ExactPersonFilterIdentifier
+	32, // 12: trawl.plugin.PluginConversationsOperationRequest.resolved_person_conversation_filter:type_name -> trawl.person.PersonConversationFilterResolvedAcrossTrawlerArchives
+	27, // 13: trawl.plugin.PluginMessagesOperationRequest.local_conversation_short_reference:type_name -> trawl.identity.LocalTrawlerShortReference
+	29, // 14: trawl.plugin.PluginMessagesOperationRequest.after_time:type_name -> google.protobuf.Timestamp
+	29, // 15: trawl.plugin.PluginMessagesOperationRequest.before_time:type_name -> google.protobuf.Timestamp
 	9,  // 16: trawl.plugin.PluginInvocationRequest.manifest:type_name -> trawl.plugin.PluginManifestOperationRequest
 	10, // 17: trawl.plugin.PluginInvocationRequest.status:type_name -> trawl.plugin.PluginStatusOperationRequest
 	11, // 18: trawl.plugin.PluginInvocationRequest.update:type_name -> trawl.plugin.PluginUpdateOperationRequest
@@ -2376,37 +2455,38 @@ var file_trawl_plugin_plugin_proto_depIdxs = []int32{
 	14, // 21: trawl.plugin.PluginInvocationRequest.export_archive_index_changes:type_name -> trawl.plugin.PluginExportArchiveIndexChangesOperationRequest
 	15, // 22: trawl.plugin.PluginInvocationRequest.bespoke_command:type_name -> trawl.plugin.PluginBespokeCommandOperationRequest
 	16, // 23: trawl.plugin.PluginInvocationRequest.who:type_name -> trawl.plugin.PluginWhoOperationRequest
-	32, // 24: trawl.plugin.PluginInvocationRequest.count_person_messages:type_name -> trawl.person.ExactPersonMessageCountRequest
+	33, // 24: trawl.plugin.PluginInvocationRequest.count_person_messages:type_name -> trawl.person.ExactPersonMessageCountRequest
 	17, // 25: trawl.plugin.PluginInvocationRequest.conversations:type_name -> trawl.plugin.PluginConversationsOperationRequest
 	18, // 26: trawl.plugin.PluginInvocationRequest.messages:type_name -> trawl.plugin.PluginMessagesOperationRequest
 	19, // 27: trawl.plugin.PluginInvocationRequest.people_snapshot:type_name -> trawl.plugin.PluginPeopleSnapshotOperationRequest
 	8,  // 28: trawl.plugin.PluginInvocationRequest.pre_resolved_local_short_references:type_name -> trawl.plugin.ResolvedLocalShortReferenceMapping
 	6,  // 29: trawl.plugin.PluginInvocationRequest.brokered_secrets:type_name -> trawl.plugin.PluginSecretEntry
 	5,  // 30: trawl.plugin.PluginInvocationRequest.network_proxy_grant:type_name -> trawl.plugin.PluginProxyConnectionGrant
-	2,  // 31: trawl.plugin.PluginInvocationResult.manifest:type_name -> trawl.plugin.PluginManifestResponse
-	33, // 32: trawl.plugin.PluginInvocationResult.status:type_name -> trawl.status.TrawlerStatusResponse
-	34, // 33: trawl.plugin.PluginInvocationResult.update:type_name -> trawl.update.TrawlerArchiveUpdateReport
-	35, // 34: trawl.plugin.PluginInvocationResult.search:type_name -> trawl.search.TrawlerSearchResponse
-	36, // 35: trawl.plugin.PluginInvocationResult.open_record:type_name -> trawl.open.OpenRecord
-	22, // 36: trawl.plugin.PluginInvocationResult.archive_index_export_completed:type_name -> trawl.plugin.PluginArchiveIndexExportCompleted
-	37, // 37: trawl.plugin.PluginInvocationResult.trawler_command_response:type_name -> trawl.command.TrawlerCommandResponse
-	38, // 38: trawl.plugin.PluginInvocationResult.who:type_name -> trawl.person.TrawlerPersonMatchResponse
-	39, // 39: trawl.plugin.PluginInvocationResult.count_person_messages:type_name -> trawl.person.ExactPersonMessageCountResponse
-	40, // 40: trawl.plugin.PluginInvocationResult.conversations:type_name -> trawl.conversation.ConversationListResponse
-	41, // 41: trawl.plugin.PluginInvocationResult.messages:type_name -> trawl.message.MessageListResponse
-	42, // 42: trawl.plugin.PluginInvocationResult.people_snapshot:type_name -> trawl.person.TrawlerPeopleSnapshot
-	43, // 43: trawl.plugin.PluginInvocationResult.error:type_name -> trawl.worker.Error
-	44, // 44: trawl.plugin.PluginStreamFrame.progress:type_name -> trawl.worker.Progress
-	45, // 45: trawl.plugin.PluginStreamFrame.log:type_name -> trawl.worker.Log
-	46, // 46: trawl.plugin.PluginStreamFrame.archive_index_change_batch:type_name -> trawl.index.ArchiveIndexChangeBatch
-	7,  // 47: trawl.plugin.PluginStreamFrame.secret_mutation:type_name -> trawl.plugin.PluginSecretMutation
-	21, // 48: trawl.plugin.PluginStreamFrame.open_browser_url:type_name -> trawl.plugin.PluginOpenBrowserURLNotice
-	23, // 49: trawl.plugin.PluginStreamFrame.result:type_name -> trawl.plugin.PluginInvocationResult
-	50, // [50:50] is the sub-list for method output_type
-	50, // [50:50] is the sub-list for method input_type
-	50, // [50:50] is the sub-list for extension type_name
-	50, // [50:50] is the sub-list for extension extendee
-	0,  // [0:50] is the sub-list for field type_name
+	20, // 31: trawl.plugin.PluginInvocationRequest.run_log:type_name -> trawl.plugin.PluginRunLog
+	2,  // 32: trawl.plugin.PluginInvocationResult.manifest:type_name -> trawl.plugin.PluginManifestResponse
+	34, // 33: trawl.plugin.PluginInvocationResult.status:type_name -> trawl.status.TrawlerStatusResponse
+	35, // 34: trawl.plugin.PluginInvocationResult.update:type_name -> trawl.update.TrawlerArchiveUpdateReport
+	36, // 35: trawl.plugin.PluginInvocationResult.search:type_name -> trawl.search.TrawlerSearchResponse
+	37, // 36: trawl.plugin.PluginInvocationResult.open_record:type_name -> trawl.open.OpenRecord
+	23, // 37: trawl.plugin.PluginInvocationResult.archive_index_export_completed:type_name -> trawl.plugin.PluginArchiveIndexExportCompleted
+	38, // 38: trawl.plugin.PluginInvocationResult.trawler_command_response:type_name -> trawl.command.TrawlerCommandResponse
+	39, // 39: trawl.plugin.PluginInvocationResult.who:type_name -> trawl.person.TrawlerPersonMatchResponse
+	40, // 40: trawl.plugin.PluginInvocationResult.count_person_messages:type_name -> trawl.person.ExactPersonMessageCountResponse
+	41, // 41: trawl.plugin.PluginInvocationResult.conversations:type_name -> trawl.conversation.ConversationListResponse
+	42, // 42: trawl.plugin.PluginInvocationResult.messages:type_name -> trawl.message.MessageListResponse
+	43, // 43: trawl.plugin.PluginInvocationResult.people_snapshot:type_name -> trawl.person.TrawlerPeopleSnapshot
+	44, // 44: trawl.plugin.PluginInvocationResult.error:type_name -> trawl.worker.Error
+	45, // 45: trawl.plugin.PluginStreamFrame.progress:type_name -> trawl.worker.Progress
+	46, // 46: trawl.plugin.PluginStreamFrame.log:type_name -> trawl.worker.Log
+	47, // 47: trawl.plugin.PluginStreamFrame.archive_index_change_batch:type_name -> trawl.index.ArchiveIndexChangeBatch
+	7,  // 48: trawl.plugin.PluginStreamFrame.secret_mutation:type_name -> trawl.plugin.PluginSecretMutation
+	22, // 49: trawl.plugin.PluginStreamFrame.open_browser_url:type_name -> trawl.plugin.PluginOpenBrowserURLNotice
+	24, // 50: trawl.plugin.PluginStreamFrame.result:type_name -> trawl.plugin.PluginInvocationResult
+	51, // [51:51] is the sub-list for method output_type
+	51, // [51:51] is the sub-list for method input_type
+	51, // [51:51] is the sub-list for extension type_name
+	51, // [51:51] is the sub-list for extension extendee
+	0,  // [0:51] is the sub-list for field type_name
 }
 
 func init() { file_trawl_plugin_plugin_proto_init() }
@@ -2414,7 +2494,7 @@ func file_trawl_plugin_plugin_proto_init() {
 	if File_trawl_plugin_plugin_proto != nil {
 		return
 	}
-	file_trawl_plugin_plugin_proto_msgTypes[20].OneofWrappers = []any{
+	file_trawl_plugin_plugin_proto_msgTypes[21].OneofWrappers = []any{
 		(*PluginInvocationRequest_Manifest)(nil),
 		(*PluginInvocationRequest_Status)(nil),
 		(*PluginInvocationRequest_Update)(nil),
@@ -2428,7 +2508,7 @@ func file_trawl_plugin_plugin_proto_init() {
 		(*PluginInvocationRequest_Messages)(nil),
 		(*PluginInvocationRequest_PeopleSnapshot)(nil),
 	}
-	file_trawl_plugin_plugin_proto_msgTypes[23].OneofWrappers = []any{
+	file_trawl_plugin_plugin_proto_msgTypes[24].OneofWrappers = []any{
 		(*PluginInvocationResult_Manifest)(nil),
 		(*PluginInvocationResult_Status)(nil),
 		(*PluginInvocationResult_Update)(nil),
@@ -2442,7 +2522,7 @@ func file_trawl_plugin_plugin_proto_init() {
 		(*PluginInvocationResult_Messages)(nil),
 		(*PluginInvocationResult_PeopleSnapshot)(nil),
 	}
-	file_trawl_plugin_plugin_proto_msgTypes[24].OneofWrappers = []any{
+	file_trawl_plugin_plugin_proto_msgTypes[25].OneofWrappers = []any{
 		(*PluginStreamFrame_Progress)(nil),
 		(*PluginStreamFrame_Log)(nil),
 		(*PluginStreamFrame_ArchiveIndexChangeBatch)(nil),
@@ -2456,7 +2536,7 @@ func file_trawl_plugin_plugin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_trawl_plugin_plugin_proto_rawDesc), len(file_trawl_plugin_plugin_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   25,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
