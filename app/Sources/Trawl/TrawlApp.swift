@@ -16,6 +16,7 @@ final class AppShellState {
 
   var selectedSettingsPane: SettingsPane = .general
   var isShowingXSignInFromSettings = false
+  var accountFailureInSettings: String?
   var keepRunningInMenuBar: Bool = {
     if UserDefaults.standard.object(forKey: keepRunningInMenuBarKey) == nil {
       return true
@@ -161,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  func signInGmail() {
+  func signInGmail(reportFailure: @escaping @MainActor (String) -> Void) {
     Task {
       do {
         try await TrawlerAccountConnector.connectGmail(configuration: runtimeConfiguration)
@@ -170,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           registeredTrawlers: [RegisteredTrawlerIdentity(registeredTrawlerIdentity: "gmail")]
         )
       } catch {
-        // Error surfaced in status / next refresh
+        reportFailure(error.localizedDescription)
       }
     }
   }
@@ -181,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try await TrawlerAccountConnector.disconnectGmail(configuration: runtimeConfiguration)
         await model.refresh()
       } catch {
-        // Error surfaced on next refresh
+        shellState.accountFailureInSettings = error.localizedDescription
       }
     }
   }
@@ -192,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try await TrawlerAccountConnector.disconnectTwitter(configuration: runtimeConfiguration)
         await model.refresh()
       } catch {
-        // Error surfaced on next refresh
+        shellState.accountFailureInSettings = error.localizedDescription
       }
     }
   }
@@ -247,6 +248,8 @@ struct TrawlApp: App {
         aiInstruction: AgentPrompts.connectAI,
         personalWikiPrompt: AgentPrompts.personalWiki,
         openFullDiskAccess: delegate.requestFullDiskAccess,
+        signInGmail: delegate.signInGmail(reportFailure:),
+        openSourceApp: delegate.openSourceApp(bundleIdentifier:),
         onOpenSettingsPane: { pane in
           delegate.shellState.selectedSettingsPane = pane
         }
@@ -303,7 +306,9 @@ struct TrawlApp: App {
           delegate.model.setFullDiskAccessChoice(.included)
           delegate.requestFullDiskAccess()
         },
-        onSignInGmail: delegate.signInGmail,
+        onSignInGmail: {
+          delegate.signInGmail { delegate.shellState.accountFailureInSettings = $0 }
+        },
         onSignOutGmail: delegate.signOutGmail,
         onSignInX: { delegate.shellState.isShowingXSignInFromSettings = true },
         onSignOutX: delegate.signOutX,
@@ -332,6 +337,12 @@ struct TrawlApp: App {
         )
         .environment(delegate.trawlerIconStore)
       }
+      .accountFailureAlert(
+        Binding(
+          get: { delegate.shellState.accountFailureInSettings },
+          set: { delegate.shellState.accountFailureInSettings = $0 }
+        )
+      )
     }
 
     MenuBarExtra {

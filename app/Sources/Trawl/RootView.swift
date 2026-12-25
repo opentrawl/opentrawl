@@ -16,6 +16,8 @@ struct RootView: View {
   let aiInstruction: String
   let personalWikiPrompt: String
   let openFullDiskAccess: @MainActor () -> Void
+  let signInGmail: @MainActor (@escaping @MainActor (String) -> Void) -> Void
+  let openSourceApp: @MainActor (String) -> Void
   let onOpenSettingsPane: @MainActor (SettingsPane) -> Void
 
   @State private var onboarding: OnboardingModel
@@ -24,7 +26,7 @@ struct RootView: View {
   @State private var destination: WorkspaceDestination = .overview
   @State private var isShowingConnectionPopover = false
   @State private var isShowingXSignInSheet = false
-  @State private var accountConnectionError: String?
+  @State private var accountFailure: String?
   @State private var hasCopiedAIInstructions = false
   @State private var aiPromptCopyResetTask: Task<Void, Never>?
   @State private var hasCopiedPersonalWikiPrompt = false
@@ -46,6 +48,8 @@ struct RootView: View {
     personalWikiPrompt: String = AgentPrompts.personalWiki,
     openFullDiskAccess: @escaping @MainActor () -> Void =
       PermissionGuideController.openSystemSettings,
+    signInGmail: @escaping @MainActor (@escaping @MainActor (String) -> Void) -> Void,
+    openSourceApp: @escaping @MainActor (String) -> Void,
     onOpenSettingsPane: @escaping @MainActor (SettingsPane) -> Void = { _ in }
   ) {
     self.model = model
@@ -56,6 +60,8 @@ struct RootView: View {
     self.aiInstruction = aiInstruction
     self.personalWikiPrompt = personalWikiPrompt
     self.openFullDiskAccess = openFullDiskAccess
+    self.signInGmail = signInGmail
+    self.openSourceApp = openSourceApp
     self.onOpenSettingsPane = onOpenSettingsPane
     _onboarding = State(initialValue: onboarding)
     _appInstallations = State(initialValue: appInstallations)
@@ -86,9 +92,9 @@ struct RootView: View {
             onConnectedToRemoteArchive: {
               handleArchiveConnectionChanged()
             },
-            onSignInGmail: signInGmail,
+            onSignInGmail: { signInGmail { accountFailure = $0 } },
             onSignInX: { isShowingXSignInSheet = true },
-            onOpenSourceApp: openSourceApp(bundleIdentifier:),
+            onOpenSourceApp: openSourceApp,
             onFinish: finishOnboarding
           )
         }
@@ -121,17 +127,7 @@ struct RootView: View {
       )
       .environment(trawlerIconStore)
     }
-    .alert(
-      "Could not connect account",
-      isPresented: Binding(
-        get: { accountConnectionError != nil },
-        set: { if !$0 { accountConnectionError = nil } }
-      )
-    ) {
-      Button("OK", role: .cancel) { accountConnectionError = nil }
-    } message: {
-      Text(accountConnectionError ?? "")
-    }
+    .accountFailureAlert($accountFailure)
     .toolbar {
       if showsWorkspace {
         ToolbarItemGroup(placement: .primaryAction) {
@@ -393,9 +389,9 @@ struct RootView: View {
         NSWorkspace.shared.open(url)
       }
     case .openSourceApp(let bundleIdentifier, _):
-      openSourceApp(bundleIdentifier: bundleIdentifier)
+      openSourceApp(bundleIdentifier)
     case .signInGmail:
-      signInGmail()
+      signInGmail { accountFailure = $0 }
     case .signInX:
       isShowingXSignInSheet = true
     case .retryUpdate:
@@ -403,29 +399,6 @@ struct RootView: View {
         await model.updateNow(registeredTrawlers: [trawlerID])
       }
     }
-  }
-
-  private func signInGmail() {
-    Task {
-      do {
-        try await TrawlerAccountConnector.connectGmail(configuration: runtimeConfiguration)
-        await model.refresh()
-        await model.updateNow(
-          registeredTrawlers: [RegisteredTrawlerIdentity(registeredTrawlerIdentity: "gmail")]
-        )
-      } catch {
-        accountConnectionError = error.localizedDescription
-      }
-    }
-  }
-
-  private func openSourceApp(bundleIdentifier: String) {
-    guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
-      return
-    }
-    let config = NSWorkspace.OpenConfiguration()
-    config.activates = true
-    NSWorkspace.shared.openApplication(at: appURL, configuration: config)
   }
 
   private func finishOnboarding() {
@@ -501,6 +474,22 @@ struct RootView: View {
       try? await Task.sleep(for: .seconds(5))
       guard !Task.isCancelled else { return }
       hasCopiedPersonalWikiPrompt = false
+    }
+  }
+}
+
+extension View {
+  func accountFailureAlert(_ failure: Binding<String?>) -> some View {
+    alert(
+      "Account not changed",
+      isPresented: Binding(
+        get: { failure.wrappedValue != nil },
+        set: { if !$0 { failure.wrappedValue = nil } }
+      )
+    ) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(failure.wrappedValue ?? "")
     }
   }
 }

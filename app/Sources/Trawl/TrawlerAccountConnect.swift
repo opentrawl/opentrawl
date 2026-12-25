@@ -8,8 +8,8 @@ import TrawlClient
 /// Runs real local account connection commands through the bundled `trawl` helper
 /// (`trawl gmail connect/disconnect`, `trawl twitter connect --from-env`,
 /// `trawl twitter disconnect`). Passes X credentials only via child process
-/// environment (never writing plaintext cookies to disk), drains output pipes
-/// concurrently, enforces a timeout, and supports immediate cancellation.
+/// environment (never writing plaintext cookies to disk), and supports a timeout
+/// and immediate cancellation.
 enum TrawlerAccountConnector {
   enum ConnectionError: LocalizedError {
     case helperMissing
@@ -17,6 +17,8 @@ enum TrawlerAccountConnector {
     case timedOut
     case rejectedByProvider
     case wrongAccount
+    /// The helper's own sentence about the failure.
+    case helperReported(String)
     case failed
 
     var errorDescription: String? {
@@ -26,23 +28,26 @@ enum TrawlerAccountConnector {
       case .cancelled:
         "Sign-in was cancelled."
       case .timedOut:
-        "Connecting took too long. Check your internet connection and try again."
+        "That took too long. Check your internet connection and try again."
       case .rejectedByProvider:
         "X did not accept that sign-in. Sign in to x.com again and retry."
       case .wrongAccount:
         "This archive already belongs to a different X account."
+      case .helperReported(let sentence):
+        sentence
       case .failed:
-        "OpenTrawl could not finish connecting this account. Try again."
+        "OpenTrawl could not finish this. Check your internet connection and try again."
       }
     }
   }
 
   static func connectGmail(configuration: TrawlRuntimeConfiguration) async throws {
+    // The helper itself stops waiting for the sign-in in the browser.
     try await runHelper(
       configuration: configuration,
       arguments: ["gmail", "connect"],
       extraEnvironment: [:],
-      timeoutSeconds: 180
+      timeoutSeconds: nil
     )
   }
 
@@ -60,15 +65,26 @@ enum TrawlerAccountConnector {
     ct0: String,
     configuration: TrawlRuntimeConfiguration
   ) async throws {
-    try await runHelper(
-      configuration: configuration,
-      arguments: ["twitter", "connect", "--from-env"],
-      extraEnvironment: [
-        "AUTH_TOKEN": authToken,
-        "CT0": ct0,
-      ],
-      timeoutSeconds: 30
-    )
+    do {
+      try await runHelper(
+        configuration: configuration,
+        arguments: ["twitter", "connect", "--from-env"],
+        extraEnvironment: [
+          "AUTH_TOKEN": authToken,
+          "CT0": ct0,
+        ],
+        timeoutSeconds: 30
+      )
+    } catch ConnectionError.helperReported(let sentence) {
+      // The helper words these for an X account that was connected before.
+      if sentence.contains("belongs to") {
+        throw ConnectionError.wrongAccount
+      }
+      if sentence.contains("no longer accepts") {
+        throw ConnectionError.rejectedByProvider
+      }
+      throw ConnectionError.failed
+    }
   }
 
   static func disconnectTwitter(configuration: TrawlRuntimeConfiguration) async throws {
@@ -84,7 +100,7 @@ enum TrawlerAccountConnector {
     configuration: TrawlRuntimeConfiguration,
     arguments: [String],
     extraEnvironment: [String: String],
-    timeoutSeconds: TimeInterval
+    timeoutSeconds: TimeInterval?
   ) async throws {
     guard FileManager.default.isExecutableFile(atPath: configuration.helperURL.path) else {
       throw ConnectionError.helperMissing
@@ -101,27 +117,19 @@ enum TrawlerAccountConnector {
     }
     process.environment = environment
 
-    let stdoutPipe = Pipe()
     let stderrPipe = Pipe()
-    process.standardOutput = stdoutPipe
+    process.standardOutput = FileHandle.nullDevice
     process.standardError = stderrPipe
 
     final class HelperRunState: @unchecked Sendable {
       private let lock = NSLock()
       private var didResume = false
       private var cancelled = false
-      private var stdoutData = Data()
       private var stderrData = Data()
       private let continuation: CheckedContinuation<Void, Error>
 
       init(continuation: CheckedContinuation<Void, Error>) {
         self.continuation = continuation
-      }
-
-      func setStdout(_ data: Data) {
-        lock.lock()
-        stdoutData = data
-        lock.unlock()
       }
 
       func setStderr(_ data: Data) {
@@ -136,10 +144,10 @@ enum TrawlerAccountConnector {
         lock.unlock()
       }
 
-      func snapshot() -> (cancelled: Bool, stdout: Data, stderr: Data) {
+      func snapshot() -> (cancelled: Bool, stderr: Data) {
         lock.lock()
         defer { lock.unlock() }
-        return (cancelled, stdoutData, stderrData)
+        return (cancelled, stderrData)
       }
 
       func finish(_ result: Result<Void, Error>) {
@@ -194,16 +202,12 @@ enum TrawlerAccountConnector {
 
         outputGroup.enter()
         DispatchQueue.global(qos: .userInitiated).async {
-          state.setStdout(stdoutPipe.fileHandleForReading.readDataToEndOfFile())
-          outputGroup.leave()
-        }
-        outputGroup.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
           state.setStderr(stderrPipe.fileHandleForReading.readDataToEndOfFile())
           outputGroup.leave()
         }
 
         let timeoutTask = Task.detached(priority: .utility) {
+          guard let timeoutSeconds else { return }
           try? await Task.sleep(for: .seconds(timeoutSeconds))
           guard !Task.isCancelled else { return }
           if process.isRunning {
@@ -221,20 +225,17 @@ enum TrawlerAccountConnector {
             } else if finishedProcess.terminationStatus == 0 {
               state.finish(.success(()))
             } else {
-              let stderrText = String(data: output.stderr, encoding: .utf8) ?? ""
-              let stdoutText = String(data: output.stdout, encoding: .utf8) ?? ""
-              let combined = (stderrText + "\n" + stdoutText).lowercased()
-              if combined.contains("another account") || combined.contains("belongs to") {
-                state.finish(.failure(ConnectionError.wrongAccount))
-              } else if combined.contains("no longer accepts")
-                || combined.contains("401")
-                || combined.contains("403")
-                || combined.contains("invalid")
-              {
-                state.finish(.failure(ConnectionError.rejectedByProvider))
-              } else {
-                state.finish(.failure(ConnectionError.failed))
-              }
+              // The sentence comes first; help and next commands follow a blank line.
+              let sentence = String(decoding: output.stderr, as: UTF8.self)
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .prefix { !$0.isEmpty }
+                .joined(separator: " ")
+              // This is all the helper says about a failure it has no words for.
+              let failureHasNoReason =
+                sentence.isEmpty || sentence.hasPrefix("The command did not complete")
+              state.finish(
+                .failure(
+                  failureHasNoReason ? ConnectionError.failed : .helperReported(sentence)))
             }
           }
         }
@@ -252,13 +253,10 @@ enum TrawlerAccountConnector {
   }
 }
 
-/// Native macOS sheet to connect X.
-/// 1. Lists installed browsers on this Mac (without reading any cookies until clicked)
-///    so users can reuse their existing signed-in browser session with password managers
-///    and passkeys intact.
-/// 2. Leads with the embedded non-persistent `WKWebView` fallback when no browser store
-///    is readable (for example when Full Disk Access is off), and keeps `Cancel` always
-///    working at bottom-right.
+/// Native macOS sheet to connect X. It lists the browsers on this Mac, without
+/// reading any cookies until one is clicked, so a person can reuse a session with
+/// its password manager and passkeys. Without a browser it opens an embedded
+/// non-persistent `WKWebView`.
 struct XWebSignInSheet: View {
   @Environment(\.scenePhase) private var scenePhase
 
@@ -270,11 +268,14 @@ struct XWebSignInSheet: View {
   @State private var showingManualWebLogin = false
   @State private var activeTask: Task<Void, Never>?
   @State private var webAttemptID = UUID()
-  @State private var isConnecting = false
-  @State private var statusMessage = "OpenTrawl reads your posts, likes, bookmarks, mentions and older messages."
+  @State private var progressMessage: String?
   @State private var errorMessage: String?
 
   private static let twitterTrawlerID = RegisteredTrawlerIdentity(registeredTrawlerIdentity: "twitter")
+  private static let whatOpenTrawlReads =
+    "OpenTrawl reads your posts, likes, bookmarks, mentions and older messages."
+
+  private var isConnecting: Bool { progressMessage != nil }
 
   private var readableBrowsers: [DetectedXBrowser] {
     installedBrowsers.filter(\.isReadableNow)
@@ -315,7 +316,7 @@ struct XWebSignInSheet: View {
         VStack(alignment: .leading, spacing: 3) {
           Text("Connect X")
             .font(TrawlDesign.Typography.sectionHeader)
-          Text(statusMessage)
+          Text(Self.whatOpenTrawlReads)
             .font(TrawlDesign.Typography.smallLabel)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -397,10 +398,10 @@ struct XWebSignInSheet: View {
 
       if isConnecting || errorMessage != nil {
         HStack(spacing: 8) {
-          if isConnecting {
+          if let progressMessage {
             ProgressView()
               .controlSize(.small)
-            Text(statusMessage)
+            Text(progressMessage)
               .font(TrawlDesign.Typography.meta)
               .foregroundStyle(.secondary)
           } else if let errorMessage {
@@ -436,7 +437,7 @@ struct XWebSignInSheet: View {
         VStack(alignment: .leading, spacing: 2) {
           Text("Sign in to X")
             .font(TrawlDesign.Typography.sectionHeader)
-          Text(statusMessage)
+          Text(Self.whatOpenTrawlReads)
             .font(TrawlDesign.Typography.smallLabel)
             .foregroundStyle(.secondary)
             .lineLimit(1)
@@ -483,9 +484,12 @@ struct XWebSignInSheet: View {
             showingManualWebLogin = false
           }
         }
-        if isConnecting {
+        if let progressMessage {
           ProgressView()
             .controlSize(.small)
+          Text(progressMessage)
+            .font(TrawlDesign.Typography.meta)
+            .foregroundStyle(.secondary)
         }
         Spacer()
         Button("Cancel") {
@@ -513,14 +517,13 @@ struct XWebSignInSheet: View {
   private func cancelActiveAttempt() {
     activeTask?.cancel()
     activeTask = nil
-    isConnecting = false
+    progressMessage = nil
   }
 
   private func importFromBrowser(_ browser: DetectedXBrowser) {
     cancelActiveAttempt()
     errorMessage = nil
-    isConnecting = true
-    statusMessage = "Reading X sign-in from \(browser.displayName)…"
+    progressMessage = "Reading X sign-in from \(browser.displayName)…"
     activeTask = Task {
       do {
         let session = try await Task.detached(priority: .userInitiated) {
@@ -533,10 +536,9 @@ struct XWebSignInSheet: View {
           sourceName: session.browserName
         )
       } catch is CancellationError {
-        isConnecting = false
+        // cancelActiveAttempt has cleared the progress; a new attempt may be running.
       } catch {
-        isConnecting = false
-        statusMessage = "OpenTrawl only reads your posts, likes, bookmarks, and older messages."
+        progressMessage = nil
         errorMessage = error.localizedDescription
       }
     }
@@ -546,7 +548,6 @@ struct XWebSignInSheet: View {
     guard !isConnecting else { return }
     cancelActiveAttempt()
     errorMessage = nil
-    isConnecting = true
     activeTask = Task {
       await verifyAndFinish(authToken: authToken, ct0: ct0, sourceName: sourceName)
     }
@@ -554,21 +555,20 @@ struct XWebSignInSheet: View {
 
   @MainActor
   private func verifyAndFinish(authToken: String, ct0: String, sourceName: String) async {
-    statusMessage = "Verifying your X account from \(sourceName)…"
+    progressMessage = "Verifying your X account from \(sourceName)…"
     do {
       try await TrawlerAccountConnector.connectTwitter(
         authToken: authToken,
         ct0: ct0,
         configuration: runtimeConfiguration
       )
-      isConnecting = false
+      progressMessage = nil
       onConnected()
       onDismiss()
     } catch TrawlerAccountConnector.ConnectionError.cancelled {
-      isConnecting = false
+      // As above.
     } catch {
-      isConnecting = false
-      statusMessage = "OpenTrawl only reads your posts, likes, bookmarks, and older messages."
+      progressMessage = nil
       errorMessage = error.localizedDescription
       if showingManualWebLogin {
         webAttemptID = UUID()
