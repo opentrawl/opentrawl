@@ -36,20 +36,12 @@ type ExternalPluginInstalledPresentation struct {
 // ExternalPluginCommandUsageFailed formats a command-line usage error for
 // `trawl plugin` subcommands.
 func ExternalPluginCommandUsageFailed(reason string) CommandFailure {
-	trimmed := strings.TrimSpace(reason)
-	if trimmed == "" {
-		return commandIsWrong("The plugin command arguments are not valid.")
-	}
-	return commandIsWrong(ensureTrailingPeriod(trimmed))
+	return commandIsWrong(completeFailureSentence(reason))
 }
 
 // ExternalPluginOperationFailed formats an operational failure for `trawl plugin`.
 func ExternalPluginOperationFailed(reason string) CommandFailure {
-	trimmed := strings.TrimSpace(reason)
-	if trimmed == "" {
-		return archiveOrOperationFailed("The plugin operation failed.")
-	}
-	return archiveOrOperationFailed(ensureTrailingPeriod(trimmed))
+	return archiveOrOperationFailed(completeFailureSentence(reason))
 }
 
 // WriteExternalPluginList renders discovered standalone plugins as compact rows.
@@ -137,11 +129,4 @@ func fallbackText(value string, fallback string) string {
 		return trimmed
 	}
 	return fallback
-}
-
-func ensureTrailingPeriod(sentence string) string {
-	if strings.HasSuffix(sentence, ".") || strings.HasSuffix(sentence, "!") || strings.HasSuffix(sentence, "?") {
-		return sentence
-	}
-	return sentence + "."
 }

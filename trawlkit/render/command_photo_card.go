@@ -30,9 +30,6 @@ func writePhotoCardModelInputInspection(writer io.Writer, response *photo.PhotoI
 	if err := writeLines(writer, strings.Split(text, "\n")); err != nil {
 		return err
 	}
-	if err := writeLine(writer, ""); err != nil {
-		return err
-	}
 	return writeNextCommands(writer, nextCommands)
 }
 

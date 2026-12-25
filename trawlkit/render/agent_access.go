@@ -54,12 +54,12 @@ type AgentMCPServerListeningPresentation struct {
 
 // AgentAccessOperationFailed words a token, mcp or connect operation failure.
 func AgentAccessOperationFailed(reason string) CommandFailure {
-	return archiveOrOperationFailed(ensureTrailingPeriod(strings.TrimSpace(reason)))
+	return archiveOrOperationFailed(completeFailureSentence(reason))
 }
 
 // AgentAccessCommandIsWrong words a bad token, mcp or connect command line.
 func AgentAccessCommandIsWrong(reason string) CommandFailure {
-	return commandIsWrong(ensureTrailingPeriod(strings.TrimSpace(reason)))
+	return commandIsWrong(completeFailureSentence(reason))
 }
 
 // AgentAccessSourceNotAllowed words a scoped agent request for a source its

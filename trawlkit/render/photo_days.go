@@ -55,7 +55,7 @@ func photoDayStayTimeRangeForHumanOutput(stay *photo.PhotoDayStay, localDate *pr
 func writePhotoLocalDayListResponse(writer io.Writer, response *photo.PhotoLocalDayListResponse) error {
 	records := response.GetPhotoLocalDayRecordsNewestFirst()
 	if count := response.GetPhotosWithoutKnownCaptureLocalDayCount(); count > 0 {
-		if err := writeLines(writer, Wrap(FormatInteger(int64(count))+" photos have no known capture zone and cannot be assigned to a local day.", OutputWidth(writer))); err != nil {
+		if err := writeLines(writer, Wrap("Photos with no known capture zone, not assigned to a local day: "+FormatInteger(int64(count))+".", OutputWidth(writer))); err != nil {
 			return err
 		}
 	}
@@ -105,7 +105,11 @@ func writePhotoLocalDayListResponse(writer io.Writer, response *photo.PhotoLocal
 			}
 		}
 		if additionalStays := len(stays) - displayedStayCount; additionalStays > 0 {
-			timedStays = append(timedStays, "and "+FormatInteger(int64(additionalStays))+" more stays")
+			stayNoun := "stays"
+			if additionalStays == 1 {
+				stayNoun = "stay"
+			}
+			timedStays = append(timedStays, "and "+FormatInteger(int64(additionalStays))+" more "+stayNoun)
 			date := formatCalendarDate(day.GetPhotoLocalDate())
 			allStaysNextCommands = append(allStaysNextCommands, nextCommandWithLabel(nextCommandLabelAllStays, "photos", "days", "--after", date, "--before", date, "--all-stays"))
 		}

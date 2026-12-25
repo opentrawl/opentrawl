@@ -281,7 +281,7 @@ func writePhotoListResponse(writer io.Writer, response *photo.PhotoListResponse,
 		return err
 	}
 	if photosWithoutKnownCaptureZone > 0 {
-		return writeLines(writer, Wrap(FormatInteger(int64(photosWithoutKnownCaptureZone))+" displayed photos have no known capture zone; their times are shown in UTC.", OutputWidth(writer)))
+		return writeLines(writer, Wrap("Displayed photos with no known capture zone: "+FormatInteger(int64(photosWithoutKnownCaptureZone))+". Their times are shown in UTC.", OutputWidth(writer)))
 	}
 	return nil
 }

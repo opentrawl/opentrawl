@@ -270,7 +270,7 @@ func LinkIsNotValid() CommandFailure {
 // CommandLineRejectedByParser keeps a command-line parser's own explanation
 // for a mistake the library has no sentence for.
 func CommandLineRejectedByParser(parserExplanation string) CommandFailure {
-	return commandIsWrong(sentenceFromParserExplanation(parserExplanation))
+	return commandIsWrong(completeFailureSentence(parserExplanation))
 }
 
 // Nothing matched, or several things did.
@@ -356,7 +356,7 @@ func NoArchiveIsIndexedYet() CommandFailure {
 // CommandFailureFromTrawler keeps the sentence a trawler wrote for its own
 // failure, under the kind its error code names.
 func CommandFailureFromTrawler(kind CommandFailureKind, trawlerSentence string) CommandFailure {
-	return CommandFailure{commandFailureKind: kind, commandFailureSentence: sentenceFromParserExplanation(trawlerSentence)}
+	return CommandFailure{commandFailureKind: kind, commandFailureSentence: completeFailureSentence(trawlerSentence)}
 }
 
 // TrawlerOperationDidNotComplete words why one trawler failed. A message the
@@ -369,7 +369,7 @@ func TrawlerOperationDidNotComplete(failure *federation.TrawlerOperationFailure)
 	}
 	switch {
 	case failureMessage != "" && libraryWordsMessagesWithFailureCode(failure.GetFailureCode()):
-		return archiveOrOperationFailed(sentenceFromParserExplanation(failureMessage))
+		return archiveOrOperationFailed(completeFailureSentence(failureMessage))
 	case trawlerDisplayName == "":
 		return CommandDidNotComplete()
 	case trawlerOperationFailureMeansArchiveIsUnavailable(failure.GetFailureCode()):
@@ -436,16 +436,18 @@ func quotedForSentence(value string) string {
 	return strconv.Quote(strings.Join(strings.Fields(value), " "))
 }
 
-func sentenceFromParserExplanation(explanation string) string {
-	explanation = strings.TrimSpace(explanation)
-	if explanation == "" {
+// completeFailureSentence makes a sentence of a reason that a command, a trawler
+// or the command-line parser wrote.
+func completeFailureSentence(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
 		return "The command is not valid."
 	}
-	if first := explanation[0]; first >= 'a' && first <= 'z' {
-		explanation = string(first-('a'-'A')) + explanation[1:]
+	if first := reason[0]; first >= 'a' && first <= 'z' {
+		reason = string(first-('a'-'A')) + reason[1:]
 	}
-	if !strings.HasSuffix(explanation, ".") {
-		explanation += "."
+	if !strings.HasSuffix(reason, ".") {
+		reason += "."
 	}
-	return explanation
+	return reason
 }
