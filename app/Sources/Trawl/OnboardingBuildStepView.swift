@@ -162,12 +162,8 @@ private struct ArchiveTrawlerSummary: View {
     )
   }
 
-  private var availableTrawlers: [RestingTrawler] {
-    appModel.homeTrawlers.filter { $0.state != .comingSoon }
-  }
-
   private var searchableCount: Int {
-    availableTrawlers.count { trawler in
+    appModel.restingTrawlers.count { trawler in
       let op = operability(for: trawler)
       return op.archivedItemCount > 0 && !op.needsAttention
     }
@@ -183,7 +179,7 @@ private struct ArchiveTrawlerSummary: View {
           String(
             format: HumanCopy.ArchiveBuild.progressFormat,
             searchableCount,
-            availableTrawlers.count
+            appModel.restingTrawlers.count
           )
         )
         .trawlText(.meta)
@@ -192,7 +188,7 @@ private struct ArchiveTrawlerSummary: View {
 
       ScrollView {
         VStack(spacing: 0) {
-          ForEach(Array(availableTrawlers.enumerated()), id: \.element.id) { index, trawler in
+          ForEach(Array(appModel.restingTrawlers.enumerated()), id: \.element.id) { index, trawler in
             let state = operability(for: trawler)
             ArchiveBuildRow(
               trawler: trawler,
@@ -202,7 +198,7 @@ private struct ArchiveTrawlerSummary: View {
                 perform(action, for: trawler.id)
               }
             )
-            if index < availableTrawlers.count - 1 {
+            if index < appModel.restingTrawlers.count - 1 {
               Divider()
             }
           }

@@ -67,23 +67,6 @@ public final class AppModel {
     return displayedTrawlers.compactMap { byID[$0] }
   }
 
-  public var homeTrawlers: [RestingTrawler] {
-    let runtimeByID = Dictionary(
-      restingTrawlers.map { ($0.id, $0) },
-      uniquingKeysWith: { _, latest in latest }
-    )
-    return displayedTrawlers.compactMap { registeredTrawler in
-      if let runtime = runtimeByID[registeredTrawler] { return runtime }
-      guard
-        let entry = catalogEntry(for: registeredTrawler),
-        entry.registeredTrawlerReleaseState == .comingSoon
-      else {
-        return nil
-      }
-      return RestingTrawler(comingSoon: entry)
-    }
-  }
-
   public var displayedTrawlers: [RegisteredTrawlerIdentity] {
     registeredTrawlerCatalog.map(\.id)
   }

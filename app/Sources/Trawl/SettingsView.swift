@@ -208,7 +208,7 @@ struct OpenTrawlSettingsView: View {
       }
 
       Section("Built-in apps") {
-        ForEach(model.homeTrawlers) { trawler in
+        ForEach(model.restingTrawlers) { trawler in
           let state = AppOperabilityState.resolve(
             trawler: trawler,
             status: statusesByID[trawler.id],

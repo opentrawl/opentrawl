@@ -367,24 +367,8 @@ struct WelcomeStep: View {
 private struct WelcomeAppIconRow: View {
   let registeredTrawlerCatalog: [RegisteredTrawlerCatalogEntry]
 
-  private var searchableEntries: [RegisteredTrawlerCatalogEntry] {
-    registeredTrawlerCatalog.filter {
-      $0.registeredTrawlerReleaseState != .comingSoon
-    }
-  }
-
-  private var comingSoonEntries: [RegisteredTrawlerCatalogEntry] {
-    registeredTrawlerCatalog.filter {
-      $0.registeredTrawlerReleaseState == .comingSoon
-    }
-  }
-
-  private var allEntriesInDisplayOrder: [RegisteredTrawlerCatalogEntry] {
-    searchableEntries + comingSoonEntries
-  }
-
   private var iconRows: [[RegisteredTrawlerCatalogEntry]] {
-    let entries = allEntriesInDisplayOrder
+    let entries = registeredTrawlerCatalog
     guard entries.count > 8 else { return entries.isEmpty ? [] : [entries] }
     let firstRowCount = (entries.count + 1) / 2
     return [Array(entries.prefix(firstRowCount)), Array(entries.dropFirst(firstRowCount))]
@@ -410,33 +394,14 @@ private struct WelcomeAppIconRow: View {
 private struct WelcomeAppIcon: View {
   let entry: RegisteredTrawlerCatalogEntry
 
-  private var isComingSoon: Bool {
-    entry.registeredTrawlerReleaseState == .comingSoon
-  }
-
   private var appName: String {
     entry.registeredTrawlerManifest.registeredTrawlerDisplayName
   }
 
   var body: some View {
     TrawlerIconView(registeredTrawler: entry.id, size: 48)
-      .overlay(alignment: .bottomTrailing) {
-        if isComingSoon {
-          Image(systemName: "clock.fill")
-            .font(TrawlDesign.Typography.smallLabel.weight(.semibold))
-            .imageScale(.small)
-            .foregroundStyle(.white)
-            .frame(width: 18, height: 18)
-            .background(.secondary, in: Circle())
-            .overlay(Circle().stroke(TrawlDesign.Colors.paper, lineWidth: 2))
-            .offset(x: 3, y: 3)
-            .accessibilityHidden(true)
-        }
-      }
-      .opacity(isComingSoon ? 0.72 : 1)
-      .help(isComingSoon ? "\(appName) · \(HumanCopy.AppStatus.comingSoon)" : appName)
+      .help(appName)
       .accessibilityLabel(appName)
-      .accessibilityValue(isComingSoon ? HumanCopy.AppStatus.comingSoon : "")
   }
 }
 

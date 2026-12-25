@@ -45,8 +45,7 @@ extension Trawl_Federation_TrawlerSkippedFromOperation {
   fileprivate func decodedTrawlerSkippedFromOperation() -> TrawlerSkippedFromOperation {
     TrawlerSkippedFromOperation(
       skippedTrawler: skippedTrawler.decodedRegisteredTrawlerIdentity,
-      registeredTrawlerDisplayName: registeredTrawlerDisplayName,
-      skipReason: skipReason)
+      registeredTrawlerDisplayName: registeredTrawlerDisplayName)
   }
 }
 
@@ -182,8 +181,6 @@ extension Trawl_Federation_FederatedTrawlerStatusOperation {
         archiveContentCountsAfterLastSuccessfullyCompletedUpdate:
           trawlerArchiveStatus.archiveContentCountsAfterLastSuccessfullyCompletedUpdate.map {
             ArchiveContentCountAfterLastSuccessfullyCompletedUpdate(
-              archiveContentKindName: $0.archiveContentKindName,
-              archiveContentKindDisplayName: $0.archiveContentKindDisplayName,
               archiveContentCount: $0.archiveContentCount)
           },
         lastSuccessfullyCompletedArchiveUpdateTime:

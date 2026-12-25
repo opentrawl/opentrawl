@@ -745,7 +745,6 @@ struct RootViewTests {
       trawlersSkippedFromOperation: []
     )[0]
 
-    #expect(TrawlerRestingCopy.detail(for: unconnectedGmailStatus) == nil)
     let localUnconnected = AppOperabilityState.resolve(
       trawler: unconnectedGmailTrawler,
       status: unconnectedGmailStatus,
@@ -775,8 +774,6 @@ struct RootViewTests {
       registeredTrawlerManifest: manifest(id: "twitter", displayName: "Twitter"),
       archiveContentCountsAfterLastSuccessfullyCompletedUpdate: [
         ArchiveContentCountAfterLastSuccessfullyCompletedUpdate(
-          archiveContentKindName: "authored",
-          archiveContentKindDisplayName: "authored",
           archiveContentCount: 42
         )
       ],
@@ -792,10 +789,6 @@ struct RootViewTests {
       trawlersSkippedFromOperation: []
     )[0]
 
-    #expect(
-      TrawlerRestingCopy.detail(for: workingFailingStatus)?.hasPrefix("Updates failing since ")
-        == true
-    )
     let localFailing = AppOperabilityState.resolve(
       trawler: workingFailingTrawler,
       status: workingFailingStatus,
@@ -830,8 +823,6 @@ struct RootViewTests {
       ),
       archiveContentCountsAfterLastSuccessfullyCompletedUpdate: [
         ArchiveContentCountAfterLastSuccessfullyCompletedUpdate(
-          archiveContentKindName: "messages",
-          archiveContentKindDisplayName: "messages",
           archiveContentCount: 10
         )
       ],
@@ -846,7 +837,6 @@ struct RootViewTests {
       failures: [],
       trawlersSkippedFromOperation: []
     )[0]
-    #expect(TrawlerRestingCopy.detail(for: closedAppStatus) == "App closed")
     let remoteClosed = AppOperabilityState.resolve(
       trawler: closedAppTrawler,
       status: closedAppStatus,

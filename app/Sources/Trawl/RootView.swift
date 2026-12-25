@@ -256,7 +256,7 @@ struct RootView: View {
       uniquingKeysWith: { _, latest in latest }
     )
     return Dictionary(
-      model.homeTrawlers.map { trawler in
+      model.restingTrawlers.map { trawler in
         (
           trawler.id,
           AppOperabilityState.resolve(
@@ -346,7 +346,7 @@ struct RootView: View {
     } else {
       ArchiveWorkspaceView(
         client: client,
-        trawlers: model.homeTrawlers,
+        trawlers: model.restingTrawlers,
         trawlerStatuses: model.trawlerStatuses,
         operabilityByID: operabilityByID,
         hostDisplayName: connectionStore.activeHostShortDisplayName,

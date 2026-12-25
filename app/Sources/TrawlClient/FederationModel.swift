@@ -34,7 +34,6 @@ public struct TrawlerOperationFailure: Sendable, Equatable, Identifiable {
 public struct TrawlerSkippedFromOperation: Sendable, Equatable, Identifiable {
   public let skippedTrawler: RegisteredTrawlerIdentity
   public let registeredTrawlerDisplayName: String
-  public let skipReason: String
 
   public var id: RegisteredTrawlerIdentity { skippedTrawler }
 }
@@ -74,14 +73,8 @@ public struct RegisteredTrawlerCatalogEntry: Sendable, Equatable, Identifiable {
   }
 }
 
-public struct ArchiveContentCountAfterLastSuccessfullyCompletedUpdate:
-  Sendable, Equatable, Identifiable
-{
-  public let archiveContentKindName: String
-  public let archiveContentKindDisplayName: String
+public struct ArchiveContentCountAfterLastSuccessfullyCompletedUpdate: Sendable, Equatable {
   public let archiveContentCount: UInt64
-
-  public var id: String { archiveContentKindName }
 }
 
 public enum SourceAppSyncLiveness: Sendable, Equatable {
