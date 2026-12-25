@@ -6,7 +6,7 @@ Standalone MIT external OpenTrawl plugin that archives full message history from
 
 - Connected Beeper accounts and network names (for example Instagram, LinkedIn, WeChat, Slack, Discord, Messenger)
 - Conversations, participants, and full paginated message history (`GET /v1/chats` and `GET /v1/chats/{chatID}/messages`)
-- Incremental high-water-mark sync per chat on subsequent updates, with resumable historical backfill on first sync
+- After the first update, only new messages; an update that was cut short is finished by the next one
 - Unified `index.db` export so Beeper messages join cross-source `trawl search`, `trawl around`, `trawl open`, `trawl who`, and semantic search
 
 By default, networks that OpenTrawl already crawls natively (`WhatsApp`, `Telegram`, `iMessage`, `SMS`) are skipped so messages are not duplicated. Configure `include_networks` or `exclude_networks` in `<stateRoot>/beeper/config.toml` to change which networks are archived.

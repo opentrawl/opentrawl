@@ -34,7 +34,7 @@ func (t *BeeperTrawler) bindUpdateFlags(fs *flag.FlagSet) {
 	fs.StringVar(&t.updateFlags.tokenFile, "file", "", "Read the Beeper Desktop read-only Bearer token from a local file")
 	fs.StringVar(&t.updateFlags.includeNetworks, "include-network", "", "Comma-separated Beeper networks to archive for this update")
 	fs.StringVar(&t.updateFlags.excludeNetworks, "exclude-network", "", "Comma-separated Beeper networks to skip for this update")
-	fs.BoolVar(&t.updateFlags.fullBackfill, "full", false, "Re-walk older message pages even for chats with completed backfill")
+	fs.BoolVar(&t.updateFlags.fullBackfill, "full", false, "Read every conversation again, down to its oldest message")
 	fs.IntVar(&t.updateFlags.maxPagesPerChat, "max-pages-per-chat", 0, "Maximum message pages to fetch per conversation during this update")
 }
 
@@ -224,6 +224,10 @@ func fetchAllBeeperChats(ctx context.Context, client *beeperapi.BeeperDesktopCli
 	return all, nil
 }
 
+// syncBeeperChatMessages walks a conversation back from its newest message and
+// stops where everything older is archived. Every page is saved together with
+// the place to continue from, so that the next update finishes a walk that was
+// cut short.
 func syncBeeperChatMessages(
 	ctx context.Context,
 	client *beeperapi.BeeperDesktopClient,
@@ -234,163 +238,63 @@ func syncBeeperChatMessages(
 	fullBackfill bool,
 	maxPages int,
 ) (inserted int, updated int, skipped bool, err error) {
-	syncState, hasState, err := archiveStore.ReadChatSyncState(ctx, archivedChat.ChatID)
+	previousSync, syncedBefore, err := archiveStore.ReadChatSyncState(ctx, archivedChat.ChatID)
 	if err != nil {
 		return 0, 0, false, err
 	}
-	if !hasState {
-		syncState = beeperstore.BeeperChatSyncState{ChatID: archivedChat.ChatID}
-	}
-
-	if !fullBackfill && canSkipUnchangedBeeperChat(ctx, archiveStore, apiChat, archivedChat, syncState) {
+	if syncedBefore && !fullBackfill && canSkipUnchangedBeeperChat(ctx, archiveStore, apiChat, archivedChat, previousSync) {
 		return 0, 0, true, nil
 	}
 
-	pagesFetched := 0
-	seenCursors := make(map[string]struct{})
-	newestSortKey := syncState.NewestSortKey
-	newestMessageID := syncState.NewestMessageID
-	oldestCursor := syncState.OldestCursor
-	backfillComplete := syncState.BackfillComplete
-	if fullBackfill {
-		oldestCursor = ""
-		backfillComplete = false
-	}
-
-	// Phase 1: Pull from the newest page backwards until we reach messages we
-	// already archived (incremental high-water mark), or until the chat ends.
+	lookForArchivedMessages := syncedBefore && !fullBackfill
 	cursor := ""
-	reachedKnownHistory := false
-	for pagesFetched < maxPages {
-		page, fetchErr := client.ListChatMessagesPage(ctx, archivedChat.ChatID, cursor, "before")
-		if fetchErr != nil {
-			return inserted, updated, false, fetchErr
+	for range maxPages {
+		page, err := client.ListChatMessagesPage(ctx, archivedChat.ChatID, cursor, "before")
+		if err != nil {
+			return inserted, updated, false, err
 		}
-		pagesFetched++
 
-		converted := make([]beeperstore.BeeperArchivedMessage, 0, len(page.Items))
-		sawKnownAtOrBelowHWM := false
+		reachedArchivedMessages := false
+		messages := make([]beeperstore.BeeperArchivedMessage, 0, len(page.Items))
 		for _, apiMsg := range page.Items {
 			msg := convertBeeperMessage(apiMsg, archivedChat, participantNames)
 			if msg.MessageID == "" {
 				continue
 			}
-			if newestSortKey == "" || msg.SortKey > newestSortKey {
-				if msg.SortKey != "" {
-					newestSortKey = msg.SortKey
-				}
-				newestMessageID = msg.MessageID
-			}
-			if hasState && !fullBackfill && (syncState.NewestSortKey == "" || msg.SortKey == "" || msg.SortKey <= syncState.NewestSortKey) {
-				exists, existsErr := archiveStore.MessageExists(ctx, msg.MessageID)
-				if existsErr != nil {
-					return inserted, updated, false, existsErr
-				}
-				if exists {
-					sawKnownAtOrBelowHWM = true
+			messages = append(messages, msg)
+			if lookForArchivedMessages && !reachedArchivedMessages {
+				if reachedArchivedMessages, err = archiveStore.MessageExists(ctx, msg.MessageID); err != nil {
+					return inserted, updated, false, err
 				}
 			}
-			converted = append(converted, msg)
 		}
 
 		nextCursor := strings.TrimSpace(page.OldestCursor)
-		if !hasState || fullBackfill {
-			oldestCursor = nextCursor
+		if !page.HasMore || len(page.Items) == 0 {
+			nextCursor = ""
+		}
+		if reachedArchivedMessages && nextCursor != "" {
+			// From here down everything is archived as far as the previous walk came.
+			nextCursor = previousSync.OldestCursor
+			lookForArchivedMessages = false
 		}
 
-		reachedEnd := !page.HasMore || len(page.Items) == 0 || nextCursor == ""
-		if reachedEnd && (!hasState || fullBackfill || backfillComplete) {
-			backfillComplete = true
-			oldestCursor = ""
-		}
-
-		nextState := beeperstore.BeeperChatSyncState{
+		ins, upd, err := archiveStore.UpsertMessagesAndSyncState(ctx, messages, archivedChat.Title, beeperstore.BeeperChatSyncState{
 			ChatID:             archivedChat.ChatID,
-			NewestSortKey:      newestSortKey,
-			NewestMessageID:    newestMessageID,
-			OldestCursor:       oldestCursor,
-			BackfillComplete:   backfillComplete,
+			OldestCursor:       nextCursor,
 			LastSyncedActivity: archivedChat.LastActivity,
-			LastSyncedAt:       time.Now().UTC(),
-		}
-		ins, upd, writeErr := archiveStore.UpsertMessagesAndSyncState(ctx, converted, archivedChat.Title, &nextState)
-		if writeErr != nil {
-			return inserted, updated, false, writeErr
+		})
+		if err != nil {
+			return inserted, updated, false, err
 		}
 		inserted += ins
 		updated += upd
 
-		if reachedEnd {
+		if nextCursor == "" || nextCursor == cursor {
 			break
 		}
-		if hasState && !fullBackfill && sawKnownAtOrBelowHWM {
-			reachedKnownHistory = true
-			break
-		}
-		if _, loop := seenCursors[nextCursor]; loop {
-			break
-		}
-		seenCursors[nextCursor] = struct{}{}
 		cursor = nextCursor
 	}
-
-	// Phase 2: If historical backfill was incomplete from an earlier interrupted
-	// run and Phase 1 stopped at known messages, continue backfilling older pages
-	// from the saved oldest_cursor.
-	if reachedKnownHistory && !backfillComplete && oldestCursor != "" && pagesFetched < maxPages {
-		resumeCursor := oldestCursor
-		for pagesFetched < maxPages && resumeCursor != "" {
-			if _, loop := seenCursors[resumeCursor]; loop {
-				break
-			}
-			seenCursors[resumeCursor] = struct{}{}
-
-			page, fetchErr := client.ListChatMessagesPage(ctx, archivedChat.ChatID, resumeCursor, "before")
-			if fetchErr != nil {
-				return inserted, updated, false, fetchErr
-			}
-			pagesFetched++
-
-			converted := make([]beeperstore.BeeperArchivedMessage, 0, len(page.Items))
-			for _, apiMsg := range page.Items {
-				msg := convertBeeperMessage(apiMsg, archivedChat, participantNames)
-				if msg.MessageID != "" {
-					converted = append(converted, msg)
-				}
-			}
-
-			nextCursor := strings.TrimSpace(page.OldestCursor)
-			reachedEnd := !page.HasMore || len(page.Items) == 0 || nextCursor == ""
-			if reachedEnd {
-				backfillComplete = true
-				oldestCursor = ""
-			} else {
-				oldestCursor = nextCursor
-			}
-
-			nextState := beeperstore.BeeperChatSyncState{
-				ChatID:             archivedChat.ChatID,
-				NewestSortKey:      newestSortKey,
-				NewestMessageID:    newestMessageID,
-				OldestCursor:       oldestCursor,
-				BackfillComplete:   backfillComplete,
-				LastSyncedActivity: archivedChat.LastActivity,
-				LastSyncedAt:       time.Now().UTC(),
-			}
-			ins, upd, writeErr := archiveStore.UpsertMessagesAndSyncState(ctx, converted, archivedChat.Title, &nextState)
-			if writeErr != nil {
-				return inserted, updated, false, writeErr
-			}
-			inserted += ins
-			updated += upd
-
-			if reachedEnd {
-				break
-			}
-			resumeCursor = nextCursor
-		}
-	}
-
 	return inserted, updated, false, nil
 }
 
@@ -401,7 +305,7 @@ func canSkipUnchangedBeeperChat(
 	archivedChat beeperstore.BeeperArchivedChat,
 	syncState beeperstore.BeeperChatSyncState,
 ) bool {
-	if !syncState.BackfillComplete {
+	if syncState.OldestCursor != "" {
 		return false
 	}
 	if apiChat.Preview != nil && strings.TrimSpace(apiChat.Preview.ID) != "" {

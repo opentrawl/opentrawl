@@ -122,16 +122,13 @@ type BeeperMessageSearchMatch struct {
 	Runs  []ckstore.FTS5TextRun
 }
 
-// BeeperChatSyncState tracks incremental high-water marks and resumable backfill
-// cursors for one Beeper conversation.
+// BeeperChatSyncState says how far the messages of one conversation are archived.
 type BeeperChatSyncState struct {
-	ChatID             string
-	NewestSortKey      string
-	NewestMessageID    string
+	ChatID string
+	// OldestCursor is where the next update continues towards older messages. It
+	// is empty once every message is archived.
 	OldestCursor       string
-	BackfillComplete   bool
 	LastSyncedActivity time.Time
-	LastSyncedAt       time.Time
 }
 
 // BeeperArchiveStatus summarizes the local Beeper archive state.
@@ -469,7 +466,7 @@ func (s *BeeperArchiveStore) UpsertMessagesAndSyncState(
 	ctx context.Context,
 	messages []BeeperArchivedMessage,
 	chatTitle string,
-	syncState *BeeperChatSyncState,
+	syncState BeeperChatSyncState,
 ) (insertedCount int, updatedCount int, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -609,30 +606,18 @@ where rowid = ?
 		}
 	}
 
-	if syncState != nil && strings.TrimSpace(syncState.ChatID) != "" {
-		if _, err := tx.ExecContext(ctx, `
-insert into beeper_chat_sync_state (
-	chat_id, newest_sort_key, newest_message_id, oldest_cursor,
-	backfill_complete, last_synced_activity_unix, last_synced_at_unix
-) values (?, ?, ?, ?, ?, ?, ?)
+	if _, err := tx.ExecContext(ctx, `
+insert into beeper_chat_sync_state (chat_id, oldest_cursor, last_synced_activity_unix)
+values (?, ?, ?)
 on conflict(chat_id) do update set
-	newest_sort_key = excluded.newest_sort_key,
-	newest_message_id = excluded.newest_message_id,
 	oldest_cursor = excluded.oldest_cursor,
-	backfill_complete = excluded.backfill_complete,
-	last_synced_activity_unix = excluded.last_synced_activity_unix,
-	last_synced_at_unix = excluded.last_synced_at_unix
+	last_synced_activity_unix = excluded.last_synced_activity_unix
 `,
-			syncState.ChatID,
-			syncState.NewestSortKey,
-			syncState.NewestMessageID,
-			syncState.OldestCursor,
-			boolToSQLiteInt(syncState.BackfillComplete),
-			unixOrZero(syncState.LastSyncedActivity),
-			unixOrZero(syncState.LastSyncedAt),
-		); err != nil {
-			return 0, 0, fmt.Errorf("save sync state for chat %q: %w", syncState.ChatID, err)
-		}
+		syncState.ChatID,
+		syncState.OldestCursor,
+		unixOrZero(syncState.LastSyncedActivity),
+	); err != nil {
+		return 0, 0, fmt.Errorf("save sync state for chat %q: %w", syncState.ChatID, err)
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -641,35 +626,22 @@ on conflict(chat_id) do update set
 	return insertedCount, updatedCount, nil
 }
 
-// ReadChatSyncState returns the persisted incremental sync state for one chat.
+// ReadChatSyncState returns the sync state of one chat, and false before its
+// first page is archived.
 func (s *BeeperArchiveStore) ReadChatSyncState(ctx context.Context, chatID string) (BeeperChatSyncState, bool, error) {
-	var stateRow BeeperChatSyncState
-	var backfillComplete int
-	var lastActivityUnix, lastSyncedUnix int64
+	syncState := BeeperChatSyncState{ChatID: chatID}
+	var lastActivityUnix int64
 	err := s.db.QueryRowContext(ctx, `
-select chat_id, newest_sort_key, newest_message_id, oldest_cursor,
-       backfill_complete, last_synced_activity_unix, last_synced_at_unix
-from beeper_chat_sync_state
-where chat_id = ?
-`, chatID).Scan(
-		&stateRow.ChatID,
-		&stateRow.NewestSortKey,
-		&stateRow.NewestMessageID,
-		&stateRow.OldestCursor,
-		&backfillComplete,
-		&lastActivityUnix,
-		&lastSyncedUnix,
-	)
+select oldest_cursor, last_synced_activity_unix from beeper_chat_sync_state where chat_id = ?
+`, chatID).Scan(&syncState.OldestCursor, &lastActivityUnix)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BeeperChatSyncState{}, false, nil
 	}
 	if err != nil {
 		return BeeperChatSyncState{}, false, err
 	}
-	stateRow.BackfillComplete = backfillComplete != 0
-	stateRow.LastSyncedActivity = timeFromUnix(lastActivityUnix)
-	stateRow.LastSyncedAt = timeFromUnix(lastSyncedUnix)
-	return stateRow, true, nil
+	syncState.LastSyncedActivity = timeFromUnix(lastActivityUnix)
+	return syncState, true, nil
 }
 
 // MessageExists reports whether messageID is already archived in beeper_messages.

@@ -84,12 +84,8 @@ create index if not exists idx_beeper_messages_network on beeper_messages(networ
 
 create table if not exists beeper_chat_sync_state (
 	chat_id text primary key,
-	newest_sort_key text not null default '',
-	newest_message_id text not null default '',
 	oldest_cursor text not null default '',
-	backfill_complete integer not null default 0,
-	last_synced_activity_unix integer not null default 0,
-	last_synced_at_unix integer not null default 0
+	last_synced_activity_unix integer not null default 0
 );
 
 create virtual table if not exists beeper_messages_fts using fts5(
