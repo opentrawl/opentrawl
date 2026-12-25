@@ -5,17 +5,15 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/plugins/trawl-beeper/internal/beeperapi"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	"github.com/opentrawl/opentrawl/trawlkit/config"
 	command "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/command"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
 )
-
-const maxTokenFileBytes = 16 * 1024
 
 type beeperConnectFlagValues struct {
 	token    string
@@ -103,11 +101,13 @@ func resolveTokenFromConnectFlags(flags beeperConnectFlagValues) (string, error)
 		return "", render.OptionsCannotBeUsedTogether("token", "file")
 	}
 	if filePath != "" {
-		loaded, err := readTokenFile(filePath)
+		fileContents, err := os.ReadFile(filePath)
 		if err != nil {
-			return "", err
+			return "", render.OptionFileCouldNotBeRead("file")
 		}
-		token = loaded
+		if token = strings.TrimSpace(string(fileContents)); token == "" {
+			return "", render.OptionFileMustNotBeEmpty("file")
+		}
 	}
 	if token == "" {
 		return "", errors.New("provide a Beeper Desktop read-only Bearer token with --token or --file PATH")
@@ -119,29 +119,18 @@ func (t *BeeperTrawler) resolveBeeperAccessToken(req *trawlkit.TrawlerCommandExe
 	if brokered := strings.TrimSpace(string(req.BrokeredSecrets[beeperAccessTokenSecretKey])); brokered != "" {
 		return brokered, nil
 	}
-	if configuredFile := strings.TrimSpace(t.cfg.TokenFile); configuredFile != "" {
-		return readTokenFile(configuredFile)
+	if t.cfg.TokenFile != "" {
+		fileContents, err := os.ReadFile(config.ExpandHome(t.cfg.TokenFile))
+		token := strings.TrimSpace(string(fileContents))
+		if err != nil || token == "" {
+			return "", render.CommandFailureFromTrawler(
+				render.CommandFailureKindArchiveOrOperationFailed,
+				"The token_file in Beeper's config.toml could not be read or is empty",
+			)
+		}
+		return token, nil
 	}
 	return "", render.TrawlerIsNotConnected(beeperTrawlerDisplayName)
-}
-
-func readTokenFile(rawPath string) (string, error) {
-	expanded := expandHomeRelativePath(rawPath)
-	file, err := os.Open(expanded)
-	if err != nil {
-		return "", fmt.Errorf("read Beeper token file: %w", err)
-	}
-	defer func() { _ = file.Close() }()
-
-	rawBytes, err := io.ReadAll(io.LimitReader(file, maxTokenFileBytes))
-	if err != nil {
-		return "", fmt.Errorf("read Beeper token file: %w", err)
-	}
-	token := strings.TrimSpace(string(rawBytes))
-	if token == "" {
-		return "", errors.New("beeper token file is empty")
-	}
-	return token, nil
 }
 
 func summarizeConnectedBeeperAccounts(accounts []beeperapi.BeeperAccount) string {

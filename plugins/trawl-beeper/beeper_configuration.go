@@ -3,8 +3,6 @@ package beeper
 import (
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -164,22 +162,4 @@ func normalizeBeeperNetworkKey(raw string) string {
 		}
 	}
 	return b.String()
-}
-
-func expandHomeRelativePath(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil || strings.TrimSpace(home) == "" {
-			return trimmed
-		}
-		if trimmed == "~" {
-			return filepath.Clean(home)
-		}
-		return filepath.Join(home, strings.TrimPrefix(trimmed, "~/"))
-	}
-	return filepath.Clean(trimmed)
 }
