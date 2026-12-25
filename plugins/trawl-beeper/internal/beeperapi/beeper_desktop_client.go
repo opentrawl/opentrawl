@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/opentrawl/opentrawl/trawlkit/pluginproxy"
@@ -24,9 +23,25 @@ const (
 	// App-Napped or unreachable Beeper Desktop process fails promptly without
 	// hanging OpenTrawl.
 	DefaultBeeperRequestTimeout = 15 * time.Second
-	maxBeeperAPIResponseBytes   = 32 << 20
-	maxBeeperChatsPageLimit     = 200
+	beeperChatsPageSize         = 50
 )
+
+// ErrBeeperRejectedToken reports that Beeper Desktop refused the Bearer token.
+var ErrBeeperRejectedToken = errors.New("token rejected by Beeper Desktop")
+
+// BeeperUnreachableError reports that no complete answer came from Beeper
+// Desktop: the app is closed, asleep in macOS App Nap, or was not approved.
+type BeeperUnreachableError struct {
+	Cause error
+}
+
+func (e *BeeperUnreachableError) Error() string {
+	return "no response from Beeper Desktop: " + e.Cause.Error()
+}
+
+func (e *BeeperUnreachableError) Unwrap() error {
+	return e.Cause
+}
 
 // BeeperDesktopClient performs strictly read-only HTTP GET calls against
 // Beeper Desktop's local HTTP API.
@@ -34,40 +49,6 @@ type BeeperDesktopClient struct {
 	baseURL     string
 	bearerToken string
 	httpClient  *http.Client
-}
-
-// BeeperAPIAuthError reports that Beeper Desktop rejected the Bearer token.
-type BeeperAPIAuthError struct {
-	StatusCode int
-}
-
-func (e *BeeperAPIAuthError) Error() string {
-	return fmt.Sprintf("Beeper Desktop API rejected credentials (HTTP %d)", e.StatusCode)
-}
-
-// BeeperAPIUnreachableError reports that Beeper Desktop did not respond (for
-// example, the app is closed, asleep in macOS App Nap, or timed out).
-type BeeperAPIUnreachableError struct {
-	Endpoint string
-	Cause    error
-}
-
-func (e *BeeperAPIUnreachableError) Error() string {
-	return fmt.Sprintf("Beeper Desktop API unreachable at %s: %v", e.Endpoint, e.Cause)
-}
-
-func (e *BeeperAPIUnreachableError) Unwrap() error {
-	return e.Cause
-}
-
-// BeeperAPIStatusError reports an unexpected non-200 HTTP status from Beeper Desktop.
-type BeeperAPIStatusError struct {
-	Endpoint   string
-	StatusCode int
-}
-
-func (e *BeeperAPIStatusError) Error() string {
-	return fmt.Sprintf("Beeper Desktop API %s returned HTTP %d", e.Endpoint, e.StatusCode)
 }
 
 // NewBeeperDesktopClient sends every request through the proxy of the HTTP
@@ -89,127 +70,78 @@ func NewBeeperDesktopClient(baseURL string, bearerToken string, pluginHTTPClient
 
 // ListAccounts fetches GET /v1/accounts.
 func (client *BeeperDesktopClient) ListAccounts(ctx context.Context) ([]BeeperAccount, error) {
-	body, err := client.getJSONBytes(ctx, "/v1/accounts", nil)
-	if err != nil {
-		return nil, err
-	}
 	var accounts []BeeperAccount
-	if err := json.Unmarshal(body, &accounts); err != nil {
-		return nil, fmt.Errorf("decode GET /v1/accounts: %w", err)
+	if err := client.getJSON(ctx, "/v1/accounts", nil, &accounts); err != nil {
+		return nil, fmt.Errorf("list Beeper accounts: %w", err)
 	}
 	return accounts, nil
 }
 
-// ListChatsPage fetches one page from GET /v1/chats.
-func (client *BeeperDesktopClient) ListChatsPage(ctx context.Context, cursor string, limit int) (BeeperChatsPage, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > maxBeeperChatsPageLimit {
-		limit = maxBeeperChatsPageLimit
-	}
-	query := url.Values{}
-	query.Set("limit", strconv.Itoa(limit))
-	if trimmedCursor := strings.TrimSpace(cursor); trimmedCursor != "" {
-		query.Set("cursor", trimmedCursor)
-		query.Set("direction", "before")
-	}
-	body, err := client.getJSONBytes(ctx, "/v1/chats", query)
-	if err != nil {
-		return BeeperChatsPage{}, err
-	}
+// ListChatsPage fetches one page from GET /v1/chats. An empty cursor starts at
+// the most recent chat.
+func (client *BeeperDesktopClient) ListChatsPage(ctx context.Context, cursor string) (BeeperChatsPage, error) {
+	query := olderThanCursor(cursor)
+	query.Set("limit", strconv.Itoa(beeperChatsPageSize))
 	var page BeeperChatsPage
-	if err := json.Unmarshal(body, &page); err != nil {
-		return BeeperChatsPage{}, fmt.Errorf("decode GET /v1/chats: %w", err)
+	if err := client.getJSON(ctx, "/v1/chats", query, &page); err != nil {
+		return BeeperChatsPage{}, fmt.Errorf("list Beeper chats: %w", err)
 	}
 	return page, nil
 }
 
 // ListChatMessagesPage fetches one page from GET /v1/chats/{chatID}/messages.
-func (client *BeeperDesktopClient) ListChatMessagesPage(ctx context.Context, chatID string, cursor string, direction string) (BeeperMessagesPage, error) {
-	trimmedChatID := strings.TrimSpace(chatID)
-	if trimmedChatID == "" {
-		return BeeperMessagesPage{}, errors.New("chatID is required")
-	}
-	query := url.Values{}
-	if trimmedCursor := strings.TrimSpace(cursor); trimmedCursor != "" {
-		query.Set("cursor", trimmedCursor)
-		dir := strings.TrimSpace(direction)
-		if dir == "" {
-			dir = "before"
-		}
-		query.Set("direction", dir)
-	}
-	endpoint := "/v1/chats/" + url.PathEscape(trimmedChatID) + "/messages"
-	body, err := client.getJSONBytes(ctx, endpoint, query)
-	if err != nil {
-		return BeeperMessagesPage{}, err
-	}
+// An empty cursor starts at the newest message.
+func (client *BeeperDesktopClient) ListChatMessagesPage(ctx context.Context, chatID string, cursor string) (BeeperMessagesPage, error) {
 	var page BeeperMessagesPage
-	if err := json.Unmarshal(body, &page); err != nil {
-		return BeeperMessagesPage{}, fmt.Errorf("decode GET %s: %w", endpoint, err)
+	if err := client.getJSON(ctx, "/v1/chats/"+url.PathEscape(chatID)+"/messages", olderThanCursor(cursor), &page); err != nil {
+		return BeeperMessagesPage{}, fmt.Errorf("list Beeper messages: %w", err)
 	}
 	return page, nil
 }
 
-func (client *BeeperDesktopClient) getJSONBytes(ctx context.Context, endpoint string, query url.Values) ([]byte, error) {
-	fullURL := client.baseURL + endpoint
-	if len(query) > 0 {
-		fullURL += "?" + query.Encode()
+func olderThanCursor(cursor string) url.Values {
+	query := url.Values{}
+	if cursor != "" {
+		query.Set("cursor", cursor)
+		query.Set("direction", "before")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("build GET %s request: %w", endpoint, err)
-	}
-	req.Header.Set("Authorization", "Bearer "+client.bearerToken)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := client.httpClient.Do(req)
-	if err != nil {
-		if isLikelyUnreachableError(err) {
-			return nil, &BeeperAPIUnreachableError{Endpoint: endpoint, Cause: err}
-		}
-		return nil, fmt.Errorf("GET %s: %w", endpoint, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, &BeeperAPIAuthError{StatusCode: resp.StatusCode}
-	}
-	if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout {
-		return nil, &BeeperAPIUnreachableError{
-			Endpoint: endpoint,
-			Cause:    fmt.Errorf("HTTP %d", resp.StatusCode),
-		}
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, &BeeperAPIStatusError{Endpoint: endpoint, StatusCode: resp.StatusCode}
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBeeperAPIResponseBytes))
-	if err != nil {
-		if isLikelyUnreachableError(err) {
-			return nil, &BeeperAPIUnreachableError{Endpoint: endpoint, Cause: err}
-		}
-		return nil, fmt.Errorf("read GET %s response: %w", endpoint, err)
-	}
-	return body, nil
+	return query
 }
 
-func isLikelyUnreachableError(err error) bool {
-	if err == nil {
-		return false
+// getJSON leaves the path out of its errors, because a chat ID can contain a
+// phone number and errors reach the log.
+func (client *BeeperDesktopClient) getJSON(ctx context.Context, path string, query url.Values, response any) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, client.baseURL+path, nil)
+	if err != nil {
+		return err
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
+	request.URL.RawQuery = query.Encode()
+	request.Header.Set("Authorization", "Bearer "+client.bearerToken)
+	request.Header.Set("Accept", "application/json")
+
+	httpResponse, err := client.httpClient.Do(request)
+	if err != nil {
+		var urlError *url.Error
+		if errors.As(err, &urlError) {
+			err = urlError.Err
+		}
+		return &BeeperUnreachableError{Cause: err}
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return true
+	defer func() { _ = httpResponse.Body.Close() }()
+
+	switch httpResponse.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Errorf("%w (HTTP %d)", ErrBeeperRejectedToken, httpResponse.StatusCode)
+	default:
+		return fmt.Errorf("HTTP %d from Beeper Desktop", httpResponse.StatusCode)
 	}
-	text := strings.ToLower(err.Error())
-	return strings.Contains(text, "connection refused") ||
-		strings.Contains(text, "upstream dial failed") ||
-		strings.Contains(text, "context deadline exceeded") ||
-		strings.Contains(text, "client.timeout") ||
-		strings.Contains(text, "eof")
+	body, err := io.ReadAll(httpResponse.Body)
+	if err != nil {
+		return &BeeperUnreachableError{Cause: err}
+	}
+	if err := json.Unmarshal(body, response); err != nil {
+		return fmt.Errorf("decode Beeper Desktop response: %w", err)
+	}
+	return nil
 }

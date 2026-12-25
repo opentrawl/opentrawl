@@ -41,7 +41,7 @@ func (t *BeeperTrawler) runConnect(ctx context.Context, req *trawlkit.TrawlerCom
 	}
 	accounts, err := client.ListAccounts(ctx)
 	if err != nil {
-		return nil, classifyBeeperAPIError(err)
+		return nil, t.beeperRequestFailure(req, err)
 	}
 
 	if err := req.RecordSecretMutation(beeperAccessTokenSecretKey, []byte(token), false); err != nil {
@@ -136,6 +136,26 @@ func (t *BeeperTrawler) newBeeperDesktopClient(req *trawlkit.TrawlerCommandExecu
 		)
 	}
 	return beeperapi.NewBeeperDesktopClient(t.cfg.EffectiveAPIBaseURL(), token, req.PluginHTTPClient, t.cfg.EffectiveRequestTimeout()), nil
+}
+
+// beeperRequestFailure words a failed connection for the person and puts its
+// cause in the run log. Any other error reaches the log as it is.
+func (t *BeeperTrawler) beeperRequestFailure(req *trawlkit.TrawlerCommandExecutionRequest, err error) error {
+	var unreachable *beeperapi.BeeperUnreachableError
+	var failure render.CommandFailure
+	switch {
+	case errors.Is(err, beeperapi.ErrBeeperRejectedToken):
+		failure = render.AccountProviderNoLongerAcceptsConnection(beeperProviderDisplayName, beeperTrawlerDisplayName)
+	case errors.As(err, &unreachable):
+		failure = render.CommandFailureFromTrawler(
+			render.CommandFailureKindArchiveOrOperationFailed,
+			"Beeper Desktop did not respond at "+t.cfg.EffectiveAPIBaseURL(),
+		)
+	default:
+		return err
+	}
+	_ = req.TrawlerCommandLog.Warn("beeper_request_failed", err.Error())
+	return failure
 }
 
 func summarizeConnectedBeeperAccounts(accounts []beeperapi.BeeperAccount) string {

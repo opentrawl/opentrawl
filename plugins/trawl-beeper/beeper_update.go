@@ -2,7 +2,6 @@ package beeper
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"strings"
@@ -18,7 +17,6 @@ import (
 const (
 	defaultMaxChatsPages        = 200
 	defaultMaxMessagePagesGuard = 2000
-	beeperChatsPageSize         = 50
 )
 
 type beeperUpdateFlagValues struct {
@@ -75,7 +73,7 @@ func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommand
 	accounts, err := client.ListAccounts(ctx)
 	if err != nil {
 		_ = archiveStore.RecordSyncAttemptError(ctx, time.Now().UTC(), err.Error())
-		return nil, classifyBeeperAPIError(err)
+		return nil, t.beeperRequestFailure(req, err)
 	}
 
 	accountRecords, accountsByID := convertBeeperAccounts(accounts, startedAt)
@@ -87,7 +85,7 @@ func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommand
 	allChats, err := fetchAllBeeperChats(ctx, client)
 	if err != nil {
 		_ = archiveStore.RecordSyncAttemptError(ctx, time.Now().UTC(), err.Error())
-		return nil, classifyBeeperAPIError(err)
+		return nil, t.beeperRequestFailure(req, err)
 	}
 
 	networkFilter := BuildBeeperNetworkFilter(t.cfg, t.updateFlags.includeNetworks, t.updateFlags.excludeNetworks)
@@ -141,7 +139,7 @@ func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommand
 		)
 		if syncErr != nil {
 			_ = archiveStore.RecordSyncAttemptError(ctx, time.Now().UTC(), syncErr.Error())
-			return nil, classifyBeeperAPIError(syncErr)
+			return nil, t.beeperRequestFailure(req, syncErr)
 		}
 		totalInserted += inserted
 		totalUpdated += updated
@@ -187,7 +185,7 @@ func fetchAllBeeperChats(ctx context.Context, client *beeperapi.BeeperDesktopCli
 	cursor := ""
 
 	for pageNum := 0; pageNum < defaultMaxChatsPages; pageNum++ {
-		page, err := client.ListChatsPage(ctx, cursor, beeperChatsPageSize)
+		page, err := client.ListChatsPage(ctx, cursor)
 		if err != nil {
 			return nil, err
 		}
@@ -242,7 +240,7 @@ func syncBeeperChatMessages(
 	lookForArchivedMessages := syncedBefore && !fullBackfill
 	cursor := ""
 	for range maxPages {
-		page, err := client.ListChatMessagesPage(ctx, archivedChat.ChatID, cursor, "before")
+		page, err := client.ListChatMessagesPage(ctx, archivedChat.ChatID, cursor)
 		if err != nil {
 			return inserted, updated, false, err
 		}
@@ -531,19 +529,4 @@ func summarizeBeeperReactions(reactions []beeperapi.BeeperReaction) string {
 		}
 	}
 	return strings.Join(parts, " ")
-}
-
-func classifyBeeperAPIError(err error) error {
-	var authErr *beeperapi.BeeperAPIAuthError
-	if errors.As(err, &authErr) {
-		return render.AccountProviderNoLongerAcceptsConnection(beeperProviderDisplayName, beeperTrawlerDisplayName)
-	}
-	var unreachableErr *beeperapi.BeeperAPIUnreachableError
-	if errors.As(err, &unreachableErr) {
-		return render.CommandFailureFromTrawler(
-			render.CommandFailureKindArchiveOrOperationFailed,
-			"Beeper Desktop did not respond on 127.0.0.1:23373; open or wake Beeper Desktop and retry, while the existing local archive remains searchable",
-		)
-	}
-	return err
 }
