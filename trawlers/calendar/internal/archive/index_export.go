@@ -9,6 +9,7 @@ import (
 
 	"github.com/opentrawl/opentrawl/trawlkit"
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
+	"github.com/opentrawl/opentrawl/trawlkit/store"
 	"github.com/opentrawl/opentrawl/trawlkit/unifiedindex"
 )
 
@@ -21,19 +22,14 @@ func (s *Store) ExportArchiveIndexChanges(
 	sinceOpaqueCursor string,
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
-	var eventCount int64
-	var maxStart int64
-	if err := s.store.DB().QueryRowContext(
-		ctx,
-		`select count(*), coalesce(max(start_unix), 0) from events`,
-	).Scan(&eventCount, &maxStart); err != nil {
-		return fmt.Errorf("read calendar index cursor state: %w", err)
+	calendarsAndEventsFingerprint, err := store.FingerprintQueryRows(ctx, s.store.DB(),
+		`select calendar_id from calendars order by calendar_id`,
+		`select event_uid, fingerprint from events order by event_uid`,
+	)
+	if err != nil {
+		return fmt.Errorf("fingerprint calendar events for index cursor: %w", err)
 	}
-	var calCount int64
-	if err := s.store.DB().QueryRowContext(ctx, `select count(*) from calendars`).Scan(&calCount); err != nil {
-		return fmt.Errorf("count calendars for index cursor: %w", err)
-	}
-	nextCursor := fmt.Sprintf("cal:%d:%d:%d", calCount, eventCount, maxStart)
+	nextCursor := "calendar:" + calendarsAndEventsFingerprint
 	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
 		return nil
 	}
@@ -55,7 +51,7 @@ func (s *Store) ExportArchiveIndexChanges(
 	}
 	defer func() { _ = rows.Close() }()
 
-	upserts := make([]*indexcontract.IndexedArchiveRecordUpsert, 0, min(int(eventCount), calendarIndexBatchSize))
+	upserts := make([]*indexcontract.IndexedArchiveRecordUpsert, 0, calendarIndexBatchSize)
 	firstBatch := true
 	flush := func(isFinal bool) error {
 		batch := &indexcontract.ArchiveIndexChangeBatch{

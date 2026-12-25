@@ -9,7 +9,22 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/archivetime"
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
+	"github.com/opentrawl/opentrawl/trawlkit/store"
 	"github.com/opentrawl/opentrawl/trawlkit/unifiedindex"
+)
+
+const (
+	exportedNotesQuery = `
+select n.note_id, n.title, n.folder, n.modified_at, coalesce(v.text, '')
+from notes n
+left join note_versions v on v.rowid = (
+	select rowid from note_versions v2
+	where v2.note_id = n.note_id
+	order by v2.source_modified_at desc, v2.rowid desc
+	limit 1
+)
+order by n.note_id`
+	noteVersionLinksQuery = `select note_id, zdata_sha256 from note_versions order by note_id, zdata_sha256`
 )
 
 // ExportArchiveIndexChanges sends every note to search except those in Recently
@@ -19,18 +34,11 @@ func (s *Store) ExportArchiveIndexChanges(
 	sinceOpaqueCursor string,
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
-	var noteCount, versionCount int64
-	var maxMod string
-	if err := s.store.DB().QueryRowContext(
-		ctx,
-		`select count(*), coalesce(max(modified_at), '') from notes`,
-	).Scan(&noteCount, &maxMod); err != nil {
-		return fmt.Errorf("read notes index cursor state: %w", err)
+	notesAndVersionsFingerprint, err := store.FingerprintQueryRows(ctx, s.store.DB(), exportedNotesQuery, noteVersionLinksQuery)
+	if err != nil {
+		return fmt.Errorf("fingerprint notes for index cursor: %w", err)
 	}
-	if err := s.store.DB().QueryRowContext(ctx, `select count(*) from note_versions`).Scan(&versionCount); err != nil {
-		return fmt.Errorf("count note versions for index cursor: %w", err)
-	}
-	nextCursor := fmt.Sprintf("notes:%d:%d:%s", noteCount, versionCount, maxMod)
+	nextCursor := "notes:" + notesAndVersionsFingerprint
 	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
 		return nil
 	}
@@ -40,23 +48,13 @@ func (s *Store) ExportArchiveIndexChanges(
 		return err
 	}
 
-	rows, err := s.store.DB().QueryContext(ctx, `
-		select n.note_id, n.title, n.folder, n.modified_at, coalesce(v.text, '')
-		from notes n
-		left join note_versions v on v.rowid = (
-			select rowid from note_versions v2
-			where v2.note_id = n.note_id
-			order by v2.source_modified_at desc, v2.rowid desc
-			limit 1
-		)
-		order by n.note_id
-	`)
+	rows, err := s.store.DB().QueryContext(ctx, exportedNotesQuery)
 	if err != nil {
 		return fmt.Errorf("read notes for unified index: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	upserts := make([]*indexcontract.IndexedArchiveRecordUpsert, 0, noteCount)
+	upserts := []*indexcontract.IndexedArchiveRecordUpsert{}
 	for rows.Next() {
 		var noteID, title, folder, modifiedAt, body string
 		if err := rows.Scan(&noteID, &title, &folder, &modifiedAt, &body); err != nil {
@@ -102,7 +100,7 @@ func (s *Store) ExportArchiveIndexChanges(
 }
 
 func (s *Store) loadNoteVersionShortRefs(ctx context.Context) ([]*indexcontract.ShortReferenceOnlyRegistrationEntry, error) {
-	rows, err := s.store.DB().QueryContext(ctx, `select note_id, zdata_sha256 from note_versions order by note_id, zdata_sha256`)
+	rows, err := s.store.DB().QueryContext(ctx, noteVersionLinksQuery)
 	if err != nil {
 		return nil, err
 	}

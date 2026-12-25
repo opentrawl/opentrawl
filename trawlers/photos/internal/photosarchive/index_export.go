@@ -10,6 +10,7 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit/openrecord"
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
 	photo "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/photo"
+	"github.com/opentrawl/opentrawl/trawlkit/store"
 	"github.com/opentrawl/opentrawl/trawlkit/unifiedindex"
 )
 
@@ -24,7 +25,7 @@ func (photosArchive *PhotosArchive) ExportArchiveIndexChanges(
 	sinceOpaqueCursor string,
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
-	nextCursor, activePhotoCount, err := photosArchive.readIndexExportCursor(ctx)
+	nextCursor, err := photosArchive.readIndexExportCursor(ctx)
 	if err != nil {
 		return err
 	}
@@ -82,11 +83,7 @@ order by p.capture_time_utc desc, p.apple_photo_uuid`,
 	}
 	defer func() { _ = rows.Close() }()
 
-	batchCapacity := min(int(activePhotoCount), photoIndexExportBatchSize)
-	if batchCapacity < 0 {
-		batchCapacity = 0
-	}
-	upserts := make([]*indexcontract.IndexedArchiveRecordUpsert, 0, batchCapacity)
+	upserts := make([]*indexcontract.IndexedArchiveRecordUpsert, 0, photoIndexExportBatchSize)
 	emittedFirstBatch := false
 
 	for rows.Next() {
@@ -263,42 +260,19 @@ order by p.capture_time_utc desc, p.apple_photo_uuid`,
 	})
 }
 
-func (photosArchive *PhotosArchive) readIndexExportCursor(ctx context.Context) (string, int64, error) {
-	var activeCount int64
-	var maxMod, maxSeen string
-	if err := photosArchive.database.QueryRowContext(ctx, `
-select count(*),
-  coalesce(max(apple_modification_time_utc), ''),
-  coalesce(max(first_seen_time_utc), '')
-from apple_library_photo
-where absent_from_apple_library_since_time_utc is null`,
-	).Scan(&activeCount, &maxMod, &maxSeen); err != nil {
-		return "", 0, fmt.Errorf("read photos index cursor state: %w", err)
+func (photosArchive *PhotosArchive) readIndexExportCursor(ctx context.Context) (string, error) {
+	exportedRowsFingerprint, err := store.FingerprintQueryRows(ctx, photosArchive.database,
+		`select apple_photo_uuid, apple_library_photo_fingerprint from apple_library_photo
+where absent_from_apple_library_since_time_utc is null order by apple_photo_uuid`,
+		`select apple_photo_uuid, written_time_utc from photo_card
+where photo_card_outcome = '`+photo.PhotoCardOutcome_PHOTO_CARD_OUTCOME_WRITTEN.String()+`' order by apple_photo_uuid`,
+		`select apple_trip_uuid, apple_trip_place_title, apple_trip_date_title, apple_trip_start_time_utc, apple_trip_end_time_utc
+from apple_library_trip order by apple_trip_uuid`,
+	)
+	if err != nil {
+		return "", fmt.Errorf("fingerprint photos for index cursor: %w", err)
 	}
-
-	var writtenCardCount int64
-	var maxCardWritten string
-	if err := photosArchive.database.QueryRowContext(ctx, `
-select count(*), coalesce(max(written_time_utc), '')
-from photo_card
-where photo_card_outcome = ?`,
-		photo.PhotoCardOutcome_PHOTO_CARD_OUTCOME_WRITTEN.String(),
-	).Scan(&writtenCardCount, &maxCardWritten); err != nil {
-		return "", 0, fmt.Errorf("read photo cards index cursor state: %w", err)
-	}
-
-	var tripCount int64
-	var maxTripEnd string
-	if err := photosArchive.database.QueryRowContext(ctx, `
-select count(*), coalesce(max(apple_trip_end_time_utc), '')
-from apple_library_trip`,
-	).Scan(&tripCount, &maxTripEnd); err != nil {
-		return "", 0, fmt.Errorf("read photo trips index cursor state: %w", err)
-	}
-
-	cursor := fmt.Sprintf("photos:%d:%s:%s:%d:%s:%d:%s",
-		activeCount, maxMod, maxSeen, writtenCardCount, maxCardWritten, tripCount, maxTripEnd)
-	return cursor, activeCount, nil
+	return "photos:" + exportedRowsFingerprint, nil
 }
 
 func (photosArchive *PhotosArchive) loadAllPhotoNamedPeople(ctx context.Context) (map[string][]string, error) {
