@@ -17,12 +17,17 @@ import (
 // AroundQuery specifies a cross-plugin join anchor: a trawl link, a calendar
 // date (YYYY-MM-DD), or an indexed time window (--trip).
 type AroundQuery struct {
-	Target               string
-	TripQuery            string
-	Window               time.Duration
-	Limit                int
+	Target    string
+	TripQuery string
+	Window    time.Duration
+	Limit     int
+	// The trawlers whose records may join the anchor. The anchor itself, a
+	// record or a trip, may come from any trawler the caller can read.
 	TrawlerFilter        []string
 	EnforceTrawlerFilter bool
+	// The trawlers the caller can read, when it cannot read them all.
+	ReadableTrawlers        []string
+	EnforceReadableTrawlers bool
 }
 
 // AroundMatch describes one record joined to the requested anchor.
@@ -86,6 +91,7 @@ func FindAround(ctx context.Context, db *sql.DB, q AroundQuery) (AroundResult, e
 		q.Limit = 30
 	}
 	q.TrawlerFilter = normalizeAroundTrawlerFilter(q.TrawlerFilter)
+	q.ReadableTrawlers = normalizeAroundTrawlerFilter(q.ReadableTrawlers)
 	if len(q.TrawlerFilter) > 0 {
 		q.EnforceTrawlerFilter = true
 	}
@@ -123,16 +129,16 @@ func normalizeAroundTrawlerFilter(raw []string) []string {
 }
 
 func findAroundTimeWindow(ctx context.Context, db *sql.DB, q AroundQuery, started time.Time) (AroundResult, error) {
-	if q.EnforceTrawlerFilter && len(q.TrawlerFilter) == 0 {
+	if q.EnforceReadableTrawlers && len(q.ReadableTrawlers) == 0 {
 		return AroundResult{}, fmt.Errorf("no indexed trip matched %q", q.TripQuery)
 	}
 	like := "%" + strings.ToLower(strings.TrimSpace(q.TripQuery)) + "%"
 	args := []any{like, like}
-	trawlerFilterSQL := ""
-	if q.EnforceTrawlerFilter {
-		ph := strings.TrimSuffix(strings.Repeat("?,", len(q.TrawlerFilter)), ",")
-		trawlerFilterSQL = ` and trawler in (` + ph + `)`
-		for _, t := range q.TrawlerFilter {
+	readableTrawlersSQL := ""
+	if q.EnforceReadableTrawlers {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(q.ReadableTrawlers)), ",")
+		readableTrawlersSQL = ` and trawler in (` + ph + `)`
+		for _, t := range q.ReadableTrawlers {
 			args = append(args, t)
 		}
 	}
@@ -141,7 +147,7 @@ func findAroundTimeWindow(ctx context.Context, db *sql.DB, q AroundQuery, starte
 	err := db.QueryRowContext(ctx, `
 		select window_id, place_title, date_title, start_unix, end_unix
 		from indexed_time_windows
-		where (lower(place_title) like ? or lower(date_title) like ?)`+trawlerFilterSQL+`
+		where (lower(place_title) like ? or lower(date_title) like ?)`+readableTrawlersSQL+`
 		order by start_unix desc
 		limit 1
 	`, args...).Scan(&winID, &placeTitle, &dateTitle, &startUnix, &endUnix)
@@ -189,7 +195,7 @@ func findAroundDate(ctx context.Context, db *sql.DB, date time.Time, q AroundQue
 }
 
 func findAroundRecordLink(ctx context.Context, db *sql.DB, targetLink string, q AroundQuery, started time.Time) (AroundResult, error) {
-	anchor, err := loadAnchorRecordByLink(ctx, db, targetLink, q.TrawlerFilter, q.EnforceTrawlerFilter)
+	anchor, err := loadAnchorRecordByLink(ctx, db, targetLink, q.ReadableTrawlers, q.EnforceReadableTrawlers)
 	if err != nil {
 		return AroundResult{}, err
 	}
@@ -278,14 +284,14 @@ func findAroundRecordLink(ctx context.Context, db *sql.DB, targetLink string, q 
 	}, nil
 }
 
-func loadAnchorRecordByLink(ctx context.Context, db *sql.DB, rawLink string, trawlerFilter []string, enforceTrawlerFilter bool) (anchorRecordRow, error) {
+func loadAnchorRecordByLink(ctx context.Context, db *sql.DB, rawLink string, readableTrawlers []string, enforceReadableTrawlers bool) (anchorRecordRow, error) {
 	trawler, alias, ok := strings.Cut(strings.TrimSpace(rawLink), ":")
 	if !ok || strings.TrimSpace(trawler) == "" || strings.TrimSpace(alias) == "" {
 		return anchorRecordRow{}, fmt.Errorf("invalid link %q (expected trawler:alias)", rawLink)
 	}
 	trawler = strings.ToLower(strings.TrimSpace(trawler))
 	alias = strings.TrimSpace(alias)
-	if enforceTrawlerFilter && !containsString(trawlerFilter, trawler) {
+	if enforceReadableTrawlers && !containsString(readableTrawlers, trawler) {
 		return anchorRecordRow{}, fmt.Errorf("source %q is not allowed", trawler)
 	}
 

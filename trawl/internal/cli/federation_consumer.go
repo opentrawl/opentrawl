@@ -124,15 +124,21 @@ func (r *Runtime) logOpenFailure(response *open.OpenResponse) {
 
 func searchPresentationsFromResponse(response *federationcontract.FederatedTrawlerSearchOperation) (mergedSearchResult, error) {
 	presentations := make([]render.SearchResultPresentationForRootTrawlHumanOutput, 0, len(response.GetSearchMatchesInDisplayOrder()))
+	var recordsSimilarInMeaning []render.SearchResultPresentationForRootTrawlHumanOutput
 	for searchMatchIndex, searchMatch := range response.GetSearchMatchesInDisplayOrder() {
 		if searchMatch != nil && searchMatch.GetSearchMatchPresentation() != nil {
 			if _, err := trawlkit.ParseGloballyRoutableTrawlLink(searchMatch.GetTrawlLink()); err != nil {
 				return mergedSearchResult{}, fmt.Errorf("search match %d globally routable trawl link: %w", searchMatchIndex, err)
 			}
-			presentations = append(presentations, render.SearchResultPresentationForRootTrawlHumanOutput{
+			presentation := render.SearchResultPresentationForRootTrawlHumanOutput{
 				SearchMatchPresentation:   searchMatch.GetSearchMatchPresentation(),
 				GloballyRoutableTrawlLink: searchMatch.GetTrawlLink(),
-			})
+			}
+			if searchMatch.GetRecordIsSimilarInMeaningWithoutMatchingSearchWords() {
+				recordsSimilarInMeaning = append(recordsSimilarInMeaning, presentation)
+				continue
+			}
+			presentations = append(presentations, presentation)
 		}
 	}
 	total := 0
@@ -147,9 +153,10 @@ func searchPresentationsFromResponse(response *federationcontract.FederatedTrawl
 		}
 	}
 	return mergedSearchResult{
-		Presentations: presentations,
-		TotalMatches:  total,
-		More:          more,
+		Presentations:           presentations,
+		RecordsSimilarInMeaning: recordsSimilarInMeaning,
+		TotalMatches:            total,
+		More:                    more,
 	}, nil
 }
 

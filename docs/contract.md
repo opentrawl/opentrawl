@@ -265,6 +265,14 @@ number shown. `--after` and `--before` accept dates or times. `--who` resolves a
 person to the exact identifiers known by each relevant trawler before search.
 A trawler can explicitly declare that it also matches resolved display names.
 
+Every search word must match. Double quotes hold a phrase together, and `OR` in
+capitals accepts the words on either side. When every match fits in
+`--limit`, each gets its own row. When they do not, the rows of one email thread
+or one day of a chat collapse into its best match. If local semantic search is
+on and every match is shown, up to ten records similar in meaning follow under
+their own heading. They hold none of the evidence asked for, so
+`FederatedSearchMatch` marks them and no count includes them.
+
 Person matches carry the display name, useful alternative names, the value that
 matched the query, contributing trawlers, message count and link. The CLI uses
 message count first when it orders several people.

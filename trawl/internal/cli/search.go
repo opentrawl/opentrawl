@@ -12,7 +12,7 @@ import (
 )
 
 type SearchCmd struct {
-	Query   []string `arg:"" optional:"" name:"words" help:"Words to find; optional with --who, --after or --before"`
+	Query   []string `arg:"" optional:"" name:"words" help:"Words that must all match; optional with --who, --after or --before. Use \"quotes\" for a phrase, and OR between words"`
 	Trawler string   `name:"trawler" aliases:"source" placeholder:"TRAWLERS" help:"Trawler names, separated by commas"`
 	Limit   int      `name:"limit" default:"20" placeholder:"COUNT" help:"Maximum number of results"`
 	After   string   `name:"after" placeholder:"DATE" help:"${on_or_after_date_option_description}"`
@@ -27,9 +27,10 @@ type searchOptions struct {
 }
 
 type mergedSearchResult struct {
-	Presentations []render.SearchResultPresentationForRootTrawlHumanOutput
-	TotalMatches  int
-	More          int
+	Presentations           []render.SearchResultPresentationForRootTrawlHumanOutput
+	RecordsSimilarInMeaning []render.SearchResultPresentationForRootTrawlHumanOutput
+	TotalMatches            int
+	More                    int
 }
 
 type searchCommandExecution struct {
@@ -154,6 +155,7 @@ func (c *SearchCmd) Run(r *Runtime) error {
 			SearchStartDateAsTyped:             c.After,
 			SearchEndDateAsTyped:               c.Before,
 			SearchMatchesInDisplayOrder:        merged.Presentations,
+			RecordsSimilarInMeaning:            merged.RecordsSimilarInMeaning,
 			TotalSearchMatchCount:              merged.TotalMatches,
 			EmptySearchNextCommands:            emptySearchNextCommands,
 		}

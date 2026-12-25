@@ -12,7 +12,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const maxFrameBytes = 16 << 20
+// maxFrameBytes bounds what a damaged length prefix can make a reader
+// allocate. A command returns its whole list in one frame, and a list of
+// every liked post is tens of megabytes.
+const maxFrameBytes = 256 << 20
 
 func WriteDelimited(w io.Writer, message proto.Message) error {
 	payload, err := proto.Marshal(message)

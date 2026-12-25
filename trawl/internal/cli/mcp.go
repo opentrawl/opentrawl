@@ -187,7 +187,7 @@ func mcpToolDefinitions() []mcpToolDefinition {
 			InputSchema: mcpToolInputSchema{
 				Type: "object",
 				Properties: map[string]mcpToolJSONSchemaProperty{
-					"query":   mcpStringProperty("Words to find."),
+					"query":   mcpStringProperty("Words that must all match. Use \"quotes\" for a phrase, and OR between words. Records marked recordIsSimilarInMeaningWithoutMatchingSearchWords do not hold the words."),
 					"trawler": mcpStringProperty("Only these sources, separated by commas, such as gmail,imessage."),
 					"limit":   limitProperty,
 					"after":   mcpStringProperty("Results on or after this date, YYYY-MM-DD."),

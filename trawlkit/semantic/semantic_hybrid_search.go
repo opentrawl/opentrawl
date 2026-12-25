@@ -24,10 +24,8 @@ import (
 )
 
 const (
-	semanticMinimumCosineSimilarity    = 0.42
-	semanticInt8DotScaleDenominator    = 127.0 * 127.0
-	reciprocalRankFusionSmoothingConst = 60.0
-	semanticReciprocalRankWeight       = 0.95
+	semanticMinimumCosineSimilarity = 0.42
+	semanticInt8DotScaleDenominator = 127.0 * 127.0
 )
 
 var semanticMinimumDotProduct = int32(math.Ceil(semanticMinimumCosineSimilarity * semanticInt8DotScaleDenominator))
@@ -40,16 +38,6 @@ type SemanticSearchQuery struct {
 	AfterUnix         *int64
 	BeforeUnix        *int64
 	Limit             int
-}
-
-// SemanticSearchHit is one semantic match with its cosine similarity and canonical
-// FederatedSearchMatch presentation ready for RRF fusion.
-type SemanticSearchHit struct {
-	Trawler          string
-	ConversationKey  string
-	ResolvedRef      string
-	CosineSimilarity float64
-	Match            *federationcontract.FederatedSearchMatch
 }
 
 type scoredSemanticChunk struct {
@@ -79,7 +67,7 @@ func SearchSemanticIndex(
 	stateRoot string,
 	indexDB *sql.DB,
 	q SemanticSearchQuery,
-) ([]SemanticSearchHit, error) {
+) ([]*federationcontract.FederatedSearchMatch, error) {
 	queryText := strings.TrimSpace(q.QueryText)
 	if queryText == "" {
 		return nil, nil
@@ -188,19 +176,11 @@ func SearchSemanticIndex(
 		return nil, err
 	}
 
-	hits := make([]SemanticSearchHit, 0, len(scored))
+	hits := make([]*federationcontract.FederatedSearchMatch, 0, len(scored))
 	for _, s := range scored {
-		link := aliasesByTrawlerRef[s.trawler+"\x00"+s.repResolvedRef]
-		if link == "" {
-			continue
+		if link := aliasesByTrawlerRef[s.trawler+"\x00"+s.repResolvedRef]; link != "" {
+			hits = append(hits, buildSemanticFederatedMatch(s, link))
 		}
-		hits = append(hits, SemanticSearchHit{
-			Trawler:          s.trawler,
-			ConversationKey:  s.conversationKey,
-			ResolvedRef:      s.repResolvedRef,
-			CosineSimilarity: s.cosine,
-			Match:            buildSemanticFederatedMatch(s, link, queryTokens),
-		})
 	}
 	return hits, nil
 }
@@ -446,7 +426,6 @@ func resolveSemanticShortLinks(
 func buildSemanticFederatedMatch(
 	s scoredSemanticChunk,
 	link string,
-	queryTokens []string,
 ) *federationcontract.FederatedSearchMatch {
 	displayName := firstNonEmptySemantic(s.title, s.displayContext, s.peopleText)
 	pres := &searchcontract.SearchMatchPresentation{
@@ -486,13 +465,11 @@ func buildSemanticFederatedMatch(
 		)
 	}
 	if preview := strings.TrimSpace(s.bodyPreview); preview != "" {
-		fragments := unifiedindex.BuildHighlightedMatchFragments(preview, queryTokens, 220)
-		if len(fragments) > 0 {
-			pres.SearchMatchTextFieldsInDisplayOrder = []*searchcontract.SearchMatchTextField{{
-				SearchMatchTextFieldName:               "",
-				SearchMatchTextFragmentsInDisplayOrder: fragments,
-			}}
-		}
+		pres.SearchMatchTextFieldsInDisplayOrder = []*searchcontract.SearchMatchTextField{{
+			SearchMatchTextFragmentsInDisplayOrder: []*searchcontract.SearchMatchTextFragment{{
+				SearchMatchTextFragmentContent: preview,
+			}},
+		}}
 	}
 	return &federationcontract.FederatedSearchMatch{
 		RecordAnchor: &identity.RecordAnchorIdentifier{
@@ -504,6 +481,7 @@ func buildSemanticFederatedMatch(
 		},
 		SearchMatchPresentation: pres,
 		TrawlLink:               &identity.GloballyRoutableTrawlLink{GloballyRoutableTrawlLink: link},
+		RecordIsSimilarInMeaningWithoutMatchingSearchWords: true,
 	}
 }
 
@@ -734,87 +712,4 @@ func displayKindForSemanticRecord(kind string) string {
 	default:
 		return ""
 	}
-}
-
-// FuseLexicalAndSemanticSearchMatches combines lexical BM25 hits and local
-// semantic vector hits using Reciprocal Rank Fusion (RRF), balancing lexical
-// precision with high-confidence cross-lingual / conceptual recall.
-func FuseLexicalAndSemanticSearchMatches(
-	lexicalMatches []*federationcontract.FederatedSearchMatch,
-	semanticHits []SemanticSearchHit,
-	limit int,
-) []*federationcontract.FederatedSearchMatch {
-	if len(semanticHits) == 0 {
-		if len(lexicalMatches) > limit {
-			return lexicalMatches[:limit]
-		}
-		return lexicalMatches
-	}
-	if len(lexicalMatches) == 0 {
-		out := make([]*federationcontract.FederatedSearchMatch, 0, min(len(semanticHits), limit))
-		for i := 0; i < len(semanticHits) && i < limit; i++ {
-			out = append(out, semanticHits[i].Match)
-		}
-		return out
-	}
-
-	type fusedEntry struct {
-		link      string
-		match     *federationcontract.FederatedSearchMatch
-		score     float64
-		semCosine float64
-		inLexical bool
-	}
-
-	byLink := make(map[string]*fusedEntry, len(lexicalMatches)+len(semanticHits))
-	order := make([]*fusedEntry, 0, len(lexicalMatches)+len(semanticHits))
-
-	for rank, m := range lexicalMatches {
-		link := m.GetTrawlLink().GetGloballyRoutableTrawlLink()
-		if link == "" {
-			continue
-		}
-		entry := &fusedEntry{
-			link:      link,
-			match:     m,
-			score:     1.0 / (reciprocalRankFusionSmoothingConst + float64(rank+1)),
-			inLexical: true,
-		}
-		byLink[link] = entry
-		order = append(order, entry)
-	}
-
-	for rank, hit := range semanticHits {
-		link := hit.Match.GetTrawlLink().GetGloballyRoutableTrawlLink()
-		if link == "" {
-			continue
-		}
-		rrfTerm := semanticReciprocalRankWeight / (reciprocalRankFusionSmoothingConst + float64(rank+1))
-		if existing, ok := byLink[link]; ok {
-			existing.score += rrfTerm
-			existing.semCosine = hit.CosineSimilarity
-			continue
-		}
-		entry := &fusedEntry{
-			link:      link,
-			match:     hit.Match,
-			score:     rrfTerm,
-			semCosine: hit.CosineSimilarity,
-		}
-		byLink[link] = entry
-		order = append(order, entry)
-	}
-
-	sort.SliceStable(order, func(i, j int) bool {
-		if order[i].score != order[j].score {
-			return order[i].score > order[j].score
-		}
-		return order[i].semCosine > order[j].semCosine
-	})
-
-	out := make([]*federationcontract.FederatedSearchMatch, 0, min(len(order), limit))
-	for i := 0; i < len(order) && i < limit; i++ {
-		out = append(out, order[i].match)
-	}
-	return out
 }

@@ -52,7 +52,7 @@ func (c *AroundCmd) execute(r *Runtime) (unifiedindex.AroundResult, error) {
 	}
 	defer func() { _ = indexStore.Close() }()
 
-	var trawlerFilter []string
+	var trawlerFilter, readableTrawlers []string
 	serving, isAgentRequest := agentServingContextFrom(r.ctx)
 	restrictPreMergedContactsIndex := isAgentRequest && !serving.agentSourceScope.allSourcesAllowed
 	if isAgentRequest {
@@ -65,14 +65,15 @@ func (c *AroundCmd) execute(r *Runtime) (unifiedindex.AroundResult, error) {
 		if restrictPreMergedContactsIndex && strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Target)), "contacts:") {
 			return unifiedindex.AroundResult{}, render.AgentAccessSourceNotAllowed("contacts", installedTrawlerCommandNames(installed))
 		}
-		if strings.TrimSpace(c.Trawler) == "" {
-			for _, t := range installed {
-				id := installedTrawlerIdentityText(t)
-				if restrictPreMergedContactsIndex && id == "contacts" {
-					continue
-				}
-				trawlerFilter = append(trawlerFilter, id)
+		for _, t := range installed {
+			id := installedTrawlerIdentityText(t)
+			if restrictPreMergedContactsIndex && id == "contacts" {
+				continue
 			}
+			readableTrawlers = append(readableTrawlers, id)
+		}
+		if strings.TrimSpace(c.Trawler) == "" {
+			trawlerFilter = readableTrawlers
 		}
 	}
 	if strings.TrimSpace(c.Trawler) != "" {
@@ -90,12 +91,14 @@ func (c *AroundCmd) execute(r *Runtime) (unifiedindex.AroundResult, error) {
 	}
 
 	res, err := unifiedindex.FindAround(r.ctx, indexStore.DB(), unifiedindex.AroundQuery{
-		Target:               c.Target,
-		TripQuery:            c.Trip,
-		Window:               window,
-		Limit:                limit,
-		TrawlerFilter:        trawlerFilter,
-		EnforceTrawlerFilter: isAgentRequest || len(trawlerFilter) > 0,
+		Target:                  c.Target,
+		TripQuery:               c.Trip,
+		Window:                  window,
+		Limit:                   limit,
+		TrawlerFilter:           trawlerFilter,
+		EnforceTrawlerFilter:    isAgentRequest || len(trawlerFilter) > 0,
+		ReadableTrawlers:        readableTrawlers,
+		EnforceReadableTrawlers: isAgentRequest,
 	})
 	if err != nil {
 		return unifiedindex.AroundResult{}, render.CommandFailureFromTrawler(render.CommandFailureKindNothingOrSeveralThingsMatched, err.Error())

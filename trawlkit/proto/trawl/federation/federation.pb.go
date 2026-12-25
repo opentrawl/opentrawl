@@ -1114,8 +1114,11 @@ type FederatedSearchMatch struct {
 	RecordAnchor            *identity.RecordAnchorIdentifier    `protobuf:"bytes,1,opt,name=record_anchor,json=recordAnchor,proto3" json:"record_anchor,omitempty"`
 	SearchMatchPresentation *search.SearchMatchPresentation     `protobuf:"bytes,2,opt,name=search_match_presentation,json=searchMatchPresentation,proto3" json:"search_match_presentation,omitempty"`
 	TrawlLink               *identity.GloballyRoutableTrawlLink `protobuf:"bytes,3,opt,name=trawl_link,json=trawlLink,proto3" json:"trawl_link,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// The record does not match the search words. A local embedding model
+	// judged its text close in meaning to them.
+	RecordIsSimilarInMeaningWithoutMatchingSearchWords bool `protobuf:"varint,4,opt,name=record_is_similar_in_meaning_without_matching_search_words,json=recordIsSimilarInMeaningWithoutMatchingSearchWords,proto3" json:"record_is_similar_in_meaning_without_matching_search_words,omitempty"`
+	unknownFields                                      protoimpl.UnknownFields
+	sizeCache                                          protoimpl.SizeCache
 }
 
 func (x *FederatedSearchMatch) Reset() {
@@ -1167,6 +1170,13 @@ func (x *FederatedSearchMatch) GetTrawlLink() *identity.GloballyRoutableTrawlLin
 		return x.TrawlLink
 	}
 	return nil
+}
+
+func (x *FederatedSearchMatch) GetRecordIsSimilarInMeaningWithoutMatchingSearchWords() bool {
+	if x != nil {
+		return x.RecordIsSimilarInMeaningWithoutMatchingSearchWords
+	}
+	return false
 }
 
 type TrawlerSearchResult struct {
@@ -2082,12 +2092,13 @@ const file_trawl_federation_federation_proto_rawDesc = "" +
 	"\x17trawler_status_response\x18\x04 \x01(\v2#.trawl.status.TrawlerStatusResponseR\x15trawlerStatusResponse\"\xd0\x01\n" +
 	"\x1cSearchPersonFilterResolution\x12,\n" +
 	"\x12person_filter_text\x18\x01 \x01(\tR\x10personFilterText\x12\x81\x01\n" +
-	"(resolved_exact_person_filter_identifiers\x18\x02 \x03(\v2).trawl.person.ExactPersonFilterIdentifierR$resolvedExactPersonFilterIdentifiers\"\x90\x02\n" +
+	"(resolved_exact_person_filter_identifiers\x18\x02 \x03(\v2).trawl.person.ExactPersonFilterIdentifierR$resolvedExactPersonFilterIdentifiers\"\x88\x03\n" +
 	"\x14FederatedSearchMatch\x12K\n" +
 	"\rrecord_anchor\x18\x01 \x01(\v2&.trawl.identity.RecordAnchorIdentifierR\frecordAnchor\x12a\n" +
 	"\x19search_match_presentation\x18\x02 \x01(\v2%.trawl.search.SearchMatchPresentationR\x17searchMatchPresentation\x12H\n" +
 	"\n" +
-	"trawl_link\x18\x03 \x01(\v2).trawl.identity.GloballyRoutableTrawlLinkR\ttrawlLink\"\xd8\x05\n" +
+	"trawl_link\x18\x03 \x01(\v2).trawl.identity.GloballyRoutableTrawlLinkR\ttrawlLink\x12v\n" +
+	":record_is_similar_in_meaning_without_matching_search_words\x18\x04 \x01(\bR2recordIsSimilarInMeaningWithoutMatchingSearchWords\"\xd8\x05\n" +
 	"\x13TrawlerSearchResult\x12X\n" +
 	"\x12registered_trawler\x18\x01 \x01(\v2).trawl.identity.RegisteredTrawlerIdentityR\x11registeredTrawler\x12E\n" +
 	"\x1fregistered_trawler_display_name\x18\x02 \x01(\tR\x1cregisteredTrawlerDisplayName\x12u\n" +

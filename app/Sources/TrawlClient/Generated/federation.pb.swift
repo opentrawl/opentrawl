@@ -633,6 +633,13 @@ public nonisolated struct Trawl_Federation_FederatedSearchMatch: @unchecked Send
   /// Clears the value of `trawlLink`. Subsequent reads from it will return its default value.
   public mutating func clearTrawlLink() {_uniqueStorage()._trawlLink = nil}
 
+  /// The record does not match the search words. A local embedding model
+  /// judged its text close in meaning to them.
+  public var recordIsSimilarInMeaningWithoutMatchingSearchWords: Bool {
+    get {_storage._recordIsSimilarInMeaningWithoutMatchingSearchWords}
+    set {_uniqueStorage()._recordIsSimilarInMeaningWithoutMatchingSearchWords = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1577,12 +1584,13 @@ nonisolated extension Trawl_Federation_SearchPersonFilterResolution: SwiftProtob
 
 nonisolated extension Trawl_Federation_FederatedSearchMatch: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".FederatedSearchMatch"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}record_anchor\0\u{3}search_match_presentation\0\u{3}trawl_link\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}record_anchor\0\u{3}search_match_presentation\0\u{3}trawl_link\0\u{3}record_is_similar_in_meaning_without_matching_search_words\0")
 
   fileprivate class _StorageClass {
     var _recordAnchor: Trawl_Identity_RecordAnchorIdentifier? = nil
     var _searchMatchPresentation: Trawl_Search_SearchMatchPresentation? = nil
     var _trawlLink: Trawl_Identity_GloballyRoutableTrawlLink? = nil
+    var _recordIsSimilarInMeaningWithoutMatchingSearchWords: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1596,6 +1604,7 @@ nonisolated extension Trawl_Federation_FederatedSearchMatch: SwiftProtobuf.Messa
       _recordAnchor = source._recordAnchor
       _searchMatchPresentation = source._searchMatchPresentation
       _trawlLink = source._trawlLink
+      _recordIsSimilarInMeaningWithoutMatchingSearchWords = source._recordIsSimilarInMeaningWithoutMatchingSearchWords
     }
   }
 
@@ -1617,6 +1626,7 @@ nonisolated extension Trawl_Federation_FederatedSearchMatch: SwiftProtobuf.Messa
         case 1: try { try decoder.decodeSingularMessageField(value: &_storage._recordAnchor) }()
         case 2: try { try decoder.decodeSingularMessageField(value: &_storage._searchMatchPresentation) }()
         case 3: try { try decoder.decodeSingularMessageField(value: &_storage._trawlLink) }()
+        case 4: try { try decoder.decodeSingularBoolField(value: &_storage._recordIsSimilarInMeaningWithoutMatchingSearchWords) }()
         default: break
         }
       }
@@ -1638,6 +1648,9 @@ nonisolated extension Trawl_Federation_FederatedSearchMatch: SwiftProtobuf.Messa
       try { if let v = _storage._trawlLink {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
       } }()
+      if _storage._recordIsSimilarInMeaningWithoutMatchingSearchWords != false {
+        try visitor.visitSingularBoolField(value: _storage._recordIsSimilarInMeaningWithoutMatchingSearchWords, fieldNumber: 4)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1650,6 +1663,7 @@ nonisolated extension Trawl_Federation_FederatedSearchMatch: SwiftProtobuf.Messa
         if _storage._recordAnchor != rhs_storage._recordAnchor {return false}
         if _storage._searchMatchPresentation != rhs_storage._searchMatchPresentation {return false}
         if _storage._trawlLink != rhs_storage._trawlLink {return false}
+        if _storage._recordIsSimilarInMeaningWithoutMatchingSearchWords != rhs_storage._recordIsSimilarInMeaningWithoutMatchingSearchWords {return false}
         return true
       }
       if !storagesAreEqual {return false}

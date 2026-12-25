@@ -65,7 +65,9 @@ func (c *UpdateCmd) Run(r *Runtime) error {
 	if err := r.output.WriteArchiveUpdate(operation); err != nil {
 		return err
 	}
-	r.syncSemanticIndexIncrementallyIfEnabled(r.ctx)
+	if len(operation.GetTrawlerArchiveUpdateResults()) > 0 {
+		r.syncSemanticIndexIncrementallyIfEnabled(r.ctx)
+	}
 	return outcomeExit(operation.GetOutcome())
 }
 

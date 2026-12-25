@@ -222,6 +222,9 @@ public struct SearchMatch: Sendable, Equatable, Identifiable {
   public let trawlLink: GloballyRoutableTrawlLink
   public let recordAnchor: RecordAnchorIdentifier
   public let searchMatchPresentation: SearchMatchPresentation
+  /// The record does not hold the search words. A local model judged its text
+  /// close in meaning to them.
+  public let recordIsSimilarInMeaningWithoutMatchingSearchWords: Bool
 
   public var id: SearchMatchIdentifier {
     SearchMatchIdentifier(

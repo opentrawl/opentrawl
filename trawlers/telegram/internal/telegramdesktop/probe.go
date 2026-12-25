@@ -18,22 +18,23 @@ type Options struct {
 }
 
 type Report struct {
-	Path         string   `json:"path"`
-	Product      string   `json:"product"`
-	Explicit     bool     `json:"explicit"`
-	Exists       bool     `json:"exists"`
-	Accessible   bool     `json:"accessible"`
-	Store        string   `json:"store"`
-	SQLiteFiles  int      `json:"sqlite_files"`
-	KeyFiles     int      `json:"key_files,omitempty"`
-	PostboxDBs   int      `json:"postbox_dbs,omitempty"`
-	AccountDirs  int      `json:"account_dirs,omitempty"`
-	FilesScanned int      `json:"files_scanned"`
-	BytesScanned int64    `json:"bytes_scanned"`
-	DryRun       bool     `json:"dry_run,omitempty"`
-	Samples      []Sample `json:"samples,omitempty"`
-	Note         string   `json:"note,omitempty"`
-	Error        string   `json:"error,omitempty"`
+	Path          string   `json:"path"`
+	Product       string   `json:"product"`
+	Explicit      bool     `json:"explicit"`
+	Exists        bool     `json:"exists"`
+	Accessible    bool     `json:"accessible"`
+	Store         string   `json:"store"`
+	SQLiteFiles   int      `json:"sqlite_files"`
+	KeyFiles      int      `json:"key_files,omitempty"`
+	PostboxDBs    int      `json:"postbox_dbs,omitempty"`
+	AccountDirs   int      `json:"account_dirs,omitempty"`
+	FilesScanned  int      `json:"files_scanned"`
+	BytesScanned  int64    `json:"bytes_scanned"`
+	DryRun        bool     `json:"dry_run,omitempty"`
+	Samples       []Sample `json:"samples,omitempty"`
+	Note          string   `json:"note,omitempty"`
+	Error         string   `json:"error,omitempty"`
+	accessRefused bool
 }
 
 type Sample struct {
@@ -60,6 +61,7 @@ func probePath(ctx context.Context, path string) Report {
 	info, err := os.Stat(path)
 	if err != nil {
 		report.Error = err.Error()
+		report.accessRefused = errors.Is(err, fs.ErrPermission)
 		return report
 	}
 	report.Exists = true
@@ -73,6 +75,7 @@ func probePath(ctx context.Context, path string) Report {
 			if report.Error == "" {
 				report.Error = walkErr.Error()
 			}
+			report.accessRefused = report.accessRefused || errors.Is(walkErr, fs.ErrPermission)
 			return nil
 		}
 		if err := ctx.Err(); err != nil {

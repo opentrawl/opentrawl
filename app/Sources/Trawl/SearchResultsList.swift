@@ -51,12 +51,20 @@ struct SearchResultsList: View {
     let matches: [SearchMatch]
   }
 
+  private var searchMatchesHoldingSearchWords: [SearchMatch] {
+    searchMatches.filter { !$0.recordIsSimilarInMeaningWithoutMatchingSearchWords }
+  }
+
+  private var recordsSimilarInMeaning: [SearchMatch] {
+    searchMatches.filter(\.recordIsSimilarInMeaningWithoutMatchingSearchWords)
+  }
+
   private var groupedSections: [MonthSection] {
     var sections: [MonthSection] = []
     var currentKey: String?
     var currentMatches: [SearchMatch] = []
 
-    for match in searchMatches {
+    for match in searchMatchesHoldingSearchWords {
       let key: String
       if let time = match.time {
         key = time.formatted(.dateTime.month(.wide).year())
@@ -95,7 +103,7 @@ struct SearchResultsList: View {
     VStack(alignment: .leading, spacing: 0) {
       SearchResultsContext(
         phase: phase,
-        resultCount: searchMatches.count,
+        resultCount: searchMatchesHoldingSearchWords.count,
         totalMatchedRecordCount: totalMatchedRecordCount,
         totalMatchedCountIsLowerBound: totalMatchedCountIsLowerBound,
         isTruncated: isTruncated,
@@ -123,7 +131,13 @@ struct SearchResultsList: View {
             }
           }
         } else {
-          searchResultRows(for: searchMatches)
+          searchResultRows(for: searchMatchesHoldingSearchWords)
+        }
+
+        if !recordsSimilarInMeaning.isEmpty {
+          Section("Similar in meaning, but not a match") {
+            searchResultRows(for: recordsSimilarInMeaning)
+          }
         }
 
         if loadMoreFailureMessage != nil || isLoadingMore || canLoadMore {
@@ -146,7 +160,7 @@ struct SearchResultsList: View {
   /// Month headings describe a list in date order. A search for words comes
   /// back in order of relevance, where a heading for every row is noise.
   private var searchMatchesAreNewestFirst: Bool {
-    let times = searchMatches.compactMap(\.time)
+    let times = searchMatchesHoldingSearchWords.compactMap(\.time)
     return zip(times, times.dropFirst()).allSatisfy { $0 >= $1 }
   }
 

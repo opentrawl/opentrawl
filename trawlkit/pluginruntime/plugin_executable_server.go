@@ -67,7 +67,7 @@ func ServePluginStreams(
 	if err := writer.WriteFrame(&plugincontract.PluginStreamFrame{
 		Kind: &plugincontract.PluginStreamFrame_Result{Result: result},
 	}); err != nil {
-		return 1
+		return writeTerminalPluginError(writer, fmt.Errorf("write plugin result: %w", err))
 	}
 	return 0
 }

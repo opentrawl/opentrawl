@@ -1,6 +1,7 @@
 package render
 
 import (
+	"io"
 	"strings"
 
 	identity "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/identity"
@@ -27,6 +28,7 @@ type SearchResults struct {
 	SearchStartDateAsTyped                  string
 	SearchEndDateAsTyped                    string
 	SearchMatchesInDisplayOrder             []SearchResultPresentationForRootTrawlHumanOutput
+	RecordsSimilarInMeaning                 []SearchResultPresentationForRootTrawlHumanOutput
 	TotalSearchMatchCount                   int
 	TrawlCommandArgumentsShowingMoreMatches []string
 	EmptySearchNextCommands                 []NextCommand
@@ -38,27 +40,56 @@ type SearchResultPresentationForRootTrawlHumanOutput struct {
 }
 
 // WriteSearchResults writes a heading that restates the search, one row per
-// match, and the command that shows more matches.
+// match, then the records that are only similar in meaning, and the command
+// that shows more matches.
 func (output TrawlCommandOutput) WriteSearchResults(searchResults SearchResults) error {
 	writer := output.standardOutput
+	heading := searchResultsHeading(searchResults)
 	if len(searchResults.SearchMatchesInDisplayOrder) == 0 {
-		if err := writeLine(writer, searchResultsEmptySentence(searchResults)); err != nil {
+		heading = searchResultsEmptySentence(searchResults)
+	}
+	if err := writeLines(writer, Wrap(heading, OutputWidth(writer))); err != nil {
+		return err
+	}
+	for _, section := range []struct {
+		heading string
+		records []SearchResultPresentationForRootTrawlHumanOutput
+	}{
+		{records: searchResults.SearchMatchesInDisplayOrder},
+		{heading: "Similar in meaning, but not a match:", records: searchResults.RecordsSimilarInMeaning},
+	} {
+		if len(section.records) == 0 {
+			continue
+		}
+		if section.heading != "" {
+			if err := writeLines(writer, []string{"", section.heading}); err != nil {
+				return err
+			}
+		}
+		if err := writeLine(writer, ""); err != nil {
 			return err
 		}
-		if len(searchResults.EmptySearchNextCommands) > 0 {
-			return writeNextCommands(writer, searchResults.EmptySearchNextCommands)
+		if err := writeSearchResultRows(writer, section.records); err != nil {
+			return err
 		}
-		return nil
 	}
-	searchResultRows := make([]searchResultRow, 0, len(searchResults.SearchMatchesInDisplayOrder))
-	for _, presentation := range searchResults.SearchMatchesInDisplayOrder {
+	nextCommands := append([]NextCommand(nil), searchResults.EmptySearchNextCommands...)
+	if shownRecords := append(
+		append([]SearchResultPresentationForRootTrawlHumanOutput(nil), searchResults.SearchMatchesInDisplayOrder...),
+		searchResults.RecordsSimilarInMeaning...,
+	); len(shownRecords) > 0 {
+		nextCommands = append(nextCommands, nextCommandOpeningRecord(globallyRoutableTrawlLinkText(shownRecords[0].GloballyRoutableTrawlLink)))
+	}
+	if len(searchResults.TrawlCommandArgumentsShowingMoreMatches) > 0 {
+		nextCommands = append(nextCommands, NextCommandShowingMoreRows(searchResults.TrawlCommandArgumentsShowingMoreMatches))
+	}
+	return writeNextCommands(writer, nextCommands)
+}
+
+func writeSearchResultRows(writer io.Writer, records []SearchResultPresentationForRootTrawlHumanOutput) error {
+	searchResultRows := make([]searchResultRow, 0, len(records))
+	for _, presentation := range records {
 		searchResultRows = append(searchResultRows, searchResultRowFromPresentation(presentation))
-	}
-	if err := writeLines(writer, Wrap(searchResultsHeading(searchResults), OutputWidth(writer))); err != nil {
-		return err
-	}
-	if err := writeLine(writer, ""); err != nil {
-		return err
 	}
 	columnSpecifications := searchResultColumnSpecifications(searchResultRows)
 	columns := make([]TableColumn, 0, len(columnSpecifications))
@@ -70,14 +101,7 @@ func (output TrawlCommandOutput) WriteSearchResults(searchResults SearchResults)
 		tableRows = append(tableRows, searchResultTableRow(searchResultRow, columnSpecifications))
 	}
 	primaryColumn := searchResultPrimaryHumanContentColumnIndex(columnSpecifications)
-	if err := writeHumanRecordRowsWithPrimaryContentColumn(writer, columns, tableRows, primaryColumn); err != nil {
-		return err
-	}
-	nextCommands := []NextCommand{nextCommandOpeningRecord(searchResultRows[0].globallyRoutableTrawlLink)}
-	if len(searchResults.TrawlCommandArgumentsShowingMoreMatches) > 0 {
-		nextCommands = append(nextCommands, NextCommandShowingMoreRows(searchResults.TrawlCommandArgumentsShowingMoreMatches))
-	}
-	return writeNextCommands(writer, nextCommands)
+	return writeHumanRecordRowsWithPrimaryContentColumn(writer, columns, tableRows, primaryColumn)
 }
 
 func searchResultsEmptySentence(searchResults SearchResults) string {

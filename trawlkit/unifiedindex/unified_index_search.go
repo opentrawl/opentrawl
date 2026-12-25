@@ -60,8 +60,6 @@ type indexedRecordCandidate struct {
 	utcOffsetSeconds  int
 	title             string
 	peopleText        string
-	bodyText          string
-	metaText          string
 	observedLabels    string
 	statusLabels      string
 	moneyDecimal      string
@@ -81,6 +79,11 @@ func SearchUnifiedIndex(ctx context.Context, db *sql.DB, q UnifiedSearchQuery) (
 		limit = 20
 	}
 	nowUnix := time.Now().Unix()
+	if strings.TrimSpace(q.QueryText) != "" && store.FTS5QueryFromSearchWords(q.QueryText) == "" {
+		// Emoji and punctuation are not indexed, so they match nothing. No
+		// words at all would list every record instead.
+		return UnifiedSearchOutput{Elapsed: time.Since(started)}, nil
+	}
 
 	candidates, totalRaw, totalsByTrawler, err := fetchRankedCandidates(ctx, db, q, limit, nowUnix)
 	if err != nil {
@@ -94,7 +97,9 @@ func SearchUnifiedIndex(ctx context.Context, db *sql.DB, q UnifiedSearchQuery) (
 		}, nil
 	}
 
-	if q.CollapseThreads {
+	// Collapse a thread only to make room: when every match fits, a match
+	// hidden behind another in its thread could never be shown.
+	if q.CollapseThreads && totalRaw > uint64(limit) {
 		candidates = collapseCandidatesByConversation(candidates)
 	}
 	multiTrawler := len(q.Trawlers) != 1
@@ -106,14 +111,17 @@ func SearchUnifiedIndex(ctx context.Context, db *sql.DB, q UnifiedSearchQuery) (
 		return UnifiedSearchOutput{}, err
 	}
 
-	queryTokens := TokenizeSearchWords(q.QueryText)
+	matchingTextByDocID, err := loadMatchingTextOfIndexedRecords(ctx, db, selected, q.QueryText)
+	if err != nil {
+		return UnifiedSearchOutput{}, err
+	}
 	matches := make([]*federationcontract.FederatedSearchMatch, 0, len(selected))
 	for _, cand := range selected {
 		link := links[cand.trawler+"\x00"+cand.resolvedRef]
 		if link == "" {
 			link = cand.trawler + ":" + shortref.Alias(cand.canonicalRef, shortref.MinLength)
 		}
-		matches = append(matches, candidateToFederatedSearchMatch(cand, link, queryTokens))
+		matches = append(matches, candidateToFederatedSearchMatch(cand, link, matchingTextByDocID[cand.docID]))
 	}
 
 	return UnifiedSearchOutput{
@@ -125,6 +133,14 @@ func SearchUnifiedIndex(ctx context.Context, db *sql.DB, q UnifiedSearchQuery) (
 	}, nil
 }
 
+const (
+	minimumRankedCandidateCount = 240
+	maximumRankedCandidateCount = 1200
+)
+
+// fetchRankedCandidates ranks inside the full-text index and reads a record
+// only when it is a candidate. A common word matches hundreds of thousands of
+// records, and reading each one from disk takes minutes.
 func fetchRankedCandidates(
 	ctx context.Context,
 	db *sql.DB,
@@ -132,85 +148,89 @@ func fetchRankedCandidates(
 	limit int,
 	nowUnix int64,
 ) ([]indexedRecordCandidate, uint64, map[string]uint64, error) {
-	ftsExpr := buildFTS5QueryExpression(q.QueryText)
-	poolSize := max(limit*12, 240)
-	if poolSize > 1200 {
-		poolSize = 1200
+	ftsExpr := store.FTS5QueryFromSearchWords(q.QueryText)
+	candidateCount := min(max(limit*12, minimumRankedCandidateCount), maximumRankedCandidateCount)
+	// One more than the limit shows whether every match fits.
+	candidateCount = max(candidateCount, limit+1)
+
+	recordFilterClauses, recordFilterArgs, err := indexedRecordFilterClauses(ctx, db, q)
+	if err != nil {
+		return nil, 0, nil, err
 	}
+	personFilterClause, personFilterArgs := buildPersonFilterSQLClause(q.PersonFilterTerms)
 
 	var (
-		whereClauses []string
-		args         []any
+		rankedSQL  string
+		rankedArgs []any
 	)
 	if ftsExpr != "" {
-		whereClauses = append(whereClauses, `indexed_archive_records_fts MATCH ?`)
-		args = append(args, ftsExpr)
-	}
-	if len(q.Trawlers) > 0 {
-		ph := strings.TrimSuffix(strings.Repeat("?,", len(q.Trawlers)), ",")
-		whereClauses = append(whereClauses, `r.trawler IN (`+ph+`)`)
-		for _, t := range q.Trawlers {
-			args = append(args, strings.TrimSpace(t))
-		}
-	}
-	archivetime.InclusiveTimeRangeFromUnixBounds(q.AfterUnix, q.BeforeUnix).
-		AppendUnixSQLClauses("r.occurred_unix", &whereClauses, &args)
-	if clause, pArgs := buildPersonFilterSQLClause(q.PersonFilterTerms); clause != "" {
-		whereClauses = append(whereClauses, clause)
-		args = append(args, pArgs...)
-	}
-
-	whereSQL := ""
-	if len(whereClauses) > 0 {
-		whereSQL = " WHERE " + strings.Join(whereClauses, " AND ")
-	}
-
-	var querySQL string
-	if ftsExpr != "" {
-		querySQL = `
-			SELECT r.doc_id, r.trawler, r.trawler_display_name, r.record_kind, r.source_role,
-			       r.canonical_ref, r.resolved_ref, r.record_anchor, r.conversation_key, r.display_context,
-			       r.occurred_unix, r.has_time_of_day, r.utc_offset_seconds,
-			       r.title, r.people_text, r.body_text, r.meta_text, r.observed_labels_text, r.status_labels_text,
-			       r.money_decimal_amount, r.money_currency_code, r.money_is_pending,
-			       bm25(indexed_archive_records_fts, 4.0, 2.0, 1.0, 1.5, 0.8) AS raw_bm25
+		rankedSQL = `
+			SELECT rowid AS doc_id, bm25(indexed_archive_records_fts, 4.0, 2.0, 1.0, 1.5, 0.8) AS raw_bm25
 			FROM indexed_archive_records_fts
-			JOIN indexed_archive_records r ON r.doc_id = indexed_archive_records_fts.rowid` + whereSQL + `
+			WHERE indexed_archive_records_fts MATCH ?`
+		rankedArgs = append(rankedArgs, ftsExpr)
+		if len(recordFilterClauses) > 0 {
+			// The unary plus keeps SQLite reading the word matches once,
+			// rather than looking each filtered record up in the word index.
+			rankedSQL += `
+			  AND +rowid IN (SELECT r.doc_id FROM indexed_archive_records r WHERE ` + strings.Join(recordFilterClauses, " AND ") + `)`
+			rankedArgs = append(rankedArgs, recordFilterArgs...)
+		}
+		if personFilterClause != "" {
+			rankedSQL += `
+			  AND EXISTS (SELECT 1 FROM indexed_archive_records r WHERE r.doc_id = indexed_archive_records_fts.rowid AND ` + personFilterClause + `)`
+			rankedArgs = append(rankedArgs, personFilterArgs...)
+		}
+		rankedSQL += `
 			ORDER BY raw_bm25 ASC
 			LIMIT ?`
 	} else {
-		querySQL = `
-			SELECT r.doc_id, r.trawler, r.trawler_display_name, r.record_kind, r.source_role,
-			       r.canonical_ref, r.resolved_ref, r.record_anchor, r.conversation_key, r.display_context,
-			       r.occurred_unix, r.has_time_of_day, r.utc_offset_seconds,
-			       r.title, r.people_text, r.body_text, r.meta_text, r.observed_labels_text, r.status_labels_text,
-			       r.money_decimal_amount, r.money_currency_code, r.money_is_pending,
-			       -1.0 AS raw_bm25
-			FROM indexed_archive_records r` + whereSQL + `
-			ORDER BY coalesce(r.occurred_unix, 0) DESC
+		if personFilterClause != "" {
+			recordFilterClauses = append(recordFilterClauses, personFilterClause)
+			recordFilterArgs = append(recordFilterArgs, personFilterArgs...)
+		}
+		rankedSQL = `
+			SELECT r.doc_id, -1.0 AS raw_bm25
+			FROM indexed_archive_records r`
+		if len(recordFilterClauses) > 0 {
+			rankedSQL += ` WHERE ` + strings.Join(recordFilterClauses, " AND ")
+		}
+		rankedSQL += `
+			ORDER BY r.occurred_unix DESC
 			LIMIT ?`
+		rankedArgs = append(rankedArgs, recordFilterArgs...)
 	}
+	rankedArgs = append(rankedArgs, candidateCount)
 
-	queryArgs := append(append([]any(nil), args...), poolSize)
-	rows, err := db.QueryContext(ctx, querySQL, queryArgs...)
+	rows, err := db.QueryContext(ctx, `
+		WITH ranked AS (`+rankedSQL+`)
+		SELECT r.doc_id, r.trawler, r.trawler_display_name, r.record_kind, r.source_role,
+		       r.canonical_ref, r.resolved_ref, r.record_anchor, r.conversation_key, r.display_context,
+		       r.occurred_unix, r.has_time_of_day, r.utc_offset_seconds,
+		       r.title, r.people_text, r.observed_labels_text, r.status_labels_text,
+		       r.money_decimal_amount, r.money_currency_code, r.money_is_pending,
+		       ranked.raw_bm25
+		FROM ranked
+		CROSS JOIN indexed_archive_records r ON r.doc_id = ranked.doc_id`, rankedArgs...)
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("query unified search index: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	candidates := make([]indexedRecordCandidate, 0, min(poolSize, 256))
+	candidates := make([]indexedRecordCandidate, 0, min(candidateCount, minimumRankedCandidateCount))
 	for rows.Next() {
 		var c indexedRecordCandidate
 		if err := rows.Scan(
 			&c.docID, &c.trawler, &c.trawlerDisplay, &c.recordKind, &c.sourceRole,
 			&c.canonicalRef, &c.resolvedRef, &c.recordAnchor, &c.conversationKey, &c.displayContext,
 			&c.occurredUnix, &c.hasTimeOfDay, &c.utcOffsetSeconds,
-			&c.title, &c.peopleText, &c.bodyText, &c.metaText, &c.observedLabels, &c.statusLabels,
+			&c.title, &c.peopleText, &c.observedLabels, &c.statusLabels,
 			&c.moneyDecimal, &c.moneyCurrency, &c.moneyPending,
 			&c.rawBM25,
 		); err != nil {
 			return nil, 0, nil, fmt.Errorf("scan unified search candidate: %w", err)
 		}
+		c.title = store.WithoutAppendedEastAsianCharacterPairs(c.title)
 		c.finalScore = scoreCandidate(c, ftsExpr != "", nowUnix)
 		candidates = append(candidates, c)
 	}
@@ -226,35 +246,99 @@ func fetchRankedCandidates(
 		return candidates[i].occurredUnix.Int64 > candidates[j].occurredUnix.Int64
 	})
 
+	if len(candidates) < candidateCount {
+		totalsByTrawler := make(map[string]uint64, 8)
+		for _, c := range candidates {
+			totalsByTrawler[c.trawler]++
+		}
+		return candidates, uint64(len(candidates)), totalsByTrawler, nil
+	}
+	total, totalsByTrawler, err := countIndexedRecordMatchesByTrawler(
+		ctx, db, ftsExpr,
+		recordFilterClauses, recordFilterArgs,
+		personFilterClause, personFilterArgs,
+	)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	return candidates, total, totalsByTrawler, nil
+}
+
+// countIndexedRecordMatchesByTrawler counts every match. It reads the
+// trawler and time index, not the records.
+func countIndexedRecordMatchesByTrawler(
+	ctx context.Context,
+	db *sql.DB,
+	ftsExpr string,
+	recordFilterClauses []string,
+	recordFilterArgs []any,
+	personFilterClause string,
+	personFilterArgs []any,
+) (uint64, map[string]uint64, error) {
+	whereClauses := append([]string(nil), recordFilterClauses...)
+	args := append([]any(nil), recordFilterArgs...)
+	if ftsExpr != "" {
+		whereClauses = append(whereClauses, `+r.doc_id IN (SELECT rowid FROM indexed_archive_records_fts WHERE indexed_archive_records_fts MATCH ?)`)
+		args = append(args, ftsExpr)
+		if personFilterClause != "" {
+			whereClauses = append(whereClauses, personFilterClause)
+			args = append(args, personFilterArgs...)
+		}
+	}
+	whereSQL := ""
+	if len(whereClauses) > 0 {
+		whereSQL = " WHERE " + strings.Join(whereClauses, " AND ")
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT r.trawler, count(*)
+		FROM indexed_archive_records r`+whereSQL+`
+		GROUP BY r.trawler`, args...)
+	if err != nil {
+		return 0, nil, fmt.Errorf("count unified search matches: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var total uint64
 	totalsByTrawler := make(map[string]uint64, 8)
-	for _, c := range candidates {
-		totalsByTrawler[c.trawler]++
-	}
-	totalRaw := uint64(len(candidates))
-	if len(candidates) >= poolSize {
-		countSQL := `SELECT r.trawler, count(*) FROM indexed_archive_records r` + whereSQL + ` GROUP BY r.trawler`
-		if ftsExpr != "" {
-			countSQL = `SELECT r.trawler, count(*) FROM indexed_archive_records_fts JOIN indexed_archive_records r ON r.doc_id = indexed_archive_records_fts.rowid` + whereSQL + ` GROUP BY r.trawler`
+	for rows.Next() {
+		var trawlerIdentity string
+		var matchCount uint64
+		if err := rows.Scan(&trawlerIdentity, &matchCount); err != nil {
+			return 0, nil, fmt.Errorf("scan unified search match count: %w", err)
 		}
-		if countRows, countErr := db.QueryContext(ctx, countSQL, args...); countErr == nil {
-			grouped := make(map[string]uint64, 8)
-			var exact uint64
-			for countRows.Next() {
-				var trawlerID string
-				var n uint64
-				if scanErr := countRows.Scan(&trawlerID, &n); scanErr == nil && trawlerID != "" {
-					grouped[trawlerID] = n
-					exact += n
-				}
-			}
-			_ = countRows.Close()
-			if exact >= totalRaw && len(grouped) > 0 {
-				totalRaw = exact
-				totalsByTrawler = grouped
-			}
+		totalsByTrawler[trawlerIdentity] = matchCount
+		total += matchCount
+	}
+	return total, totalsByTrawler, rows.Err()
+}
+
+// indexedRecordFilterClauses limits records by trawler and time, both of
+// which idx_records_trawler_time answers without reading the records. A
+// selection of every indexed trawler limits nothing, so it adds no clause.
+func indexedRecordFilterClauses(ctx context.Context, db *sql.DB, q UnifiedSearchQuery) ([]string, []any, error) {
+	var (
+		clauses []string
+		args    []any
+	)
+	if len(q.Trawlers) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(q.Trawlers)), ",")
+		trawlerArgs := make([]any, 0, len(q.Trawlers))
+		for _, trawlerIdentity := range q.Trawlers {
+			trawlerArgs = append(trawlerArgs, strings.TrimSpace(trawlerIdentity))
+		}
+		var aTrawlerIsNotSelected bool
+		if err := db.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM indexed_trawler_state WHERE trawler NOT IN (`+placeholders+`))`,
+			trawlerArgs...).Scan(&aTrawlerIsNotSelected); err != nil {
+			return nil, nil, fmt.Errorf("read indexed trawlers: %w", err)
+		}
+		if aTrawlerIsNotSelected {
+			clauses = append(clauses, `r.trawler IN (`+placeholders+`)`)
+			args = append(args, trawlerArgs...)
 		}
 	}
-	return candidates, totalRaw, totalsByTrawler, nil
+	archivetime.InclusiveTimeRangeFromUnixBounds(q.AfterUnix, q.BeforeUnix).
+		AppendUnixSQLClauses("r.occurred_unix", &clauses, &args)
+	return clauses, args, nil
 }
 
 func buildPersonFilterSQLClause(terms []string) (string, []any) {
@@ -428,11 +512,11 @@ func resolveShortLinksForCandidates(
 func candidateToFederatedSearchMatch(
 	c indexedRecordCandidate,
 	link string,
-	queryTokens []string,
+	matchingText matchingTextOfIndexedRecord,
 ) *federationcontract.FederatedSearchMatch {
 	pres := &searchcontract.SearchMatchPresentation{
 		RegisteredTrawlerDisplayName:  c.trawlerDisplay,
-		MatchingRecordDisplayName:     displayNameForCandidate(c),
+		MatchingRecordDisplayName:     displayNameForCandidate(c, matchingText.bodyExcerpt),
 		MatchingRecordKindDisplayName: kindDisplayNameForCandidate(c),
 		MatchingRecordAssociatedTime:  associatedTimeForCandidate(c),
 	}
@@ -468,18 +552,10 @@ func candidateToFederatedSearchMatch(
 			fmt.Sprintf("+%d in thread", c.collapsedSiblings),
 		)
 	}
-	if body := strings.TrimSpace(c.bodyText); body != "" {
-		fragments := BuildHighlightedMatchFragments(body, queryTokens, 220)
-		if len(fragments) > 0 {
-			pres.SearchMatchTextFieldsInDisplayOrder = []*searchcontract.SearchMatchTextField{{
-				SearchMatchTextFieldName:               "",
-				SearchMatchTextFragmentsInDisplayOrder: fragments,
-			}}
-		}
-	}
+	pres.SearchMatchTextFieldsInDisplayOrder = matchingText.textFieldsInDisplayOrder
 	anchorText := strings.TrimSpace(c.recordAnchor)
 	if anchorText == "" {
-		anchorText = DefaultRecordAnchorForIndexedRecord(c.trawler, c.recordKind, strings.TrimSpace(c.bodyText) != "")
+		anchorText = DefaultRecordAnchorForIndexedRecord(c.trawler, c.recordKind, matchingText.bodyExcerpt != "")
 	}
 	return &federationcontract.FederatedSearchMatch{
 		RecordAnchor:            &identity.RecordAnchorIdentifier{RecordAnchorIdentifier: anchorText},
@@ -528,7 +604,7 @@ func DefaultRecordAnchorForIndexedRecord(trawlerID, recordKind string, hasBodyEv
 	}
 }
 
-func displayNameForCandidate(c indexedRecordCandidate) string {
+func displayNameForCandidate(c indexedRecordCandidate, bodyExcerpt string) string {
 	if title := strings.TrimSpace(c.title); title != "" {
 		return TruncateRunes(title, 180)
 	}
@@ -538,7 +614,7 @@ func displayNameForCandidate(c indexedRecordCandidate) string {
 	if ppl := strings.TrimSpace(c.peopleText); ppl != "" {
 		return TruncateRunes(ppl, 180)
 	}
-	return TruncateRunes(strings.TrimSpace(c.bodyText), 120)
+	return TruncateRunes(bodyExcerpt, 120)
 }
 
 func kindDisplayNameForCandidate(c indexedRecordCandidate) string {
@@ -603,10 +679,6 @@ func CalendarDateOfRecordWithoutTimeOfDay(occurredUnixSeconds int64, utcOffsetSe
 			},
 		},
 	}
-}
-
-func buildFTS5QueryExpression(raw string) string {
-	return store.FTS5QueryFromExpandedFields(raw)
 }
 
 func containsString(items []string, target string) bool {
