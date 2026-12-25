@@ -29,7 +29,7 @@ func (t *BeeperTrawler) bindConnectFlags(fs *flag.FlagSet) {
 func (t *BeeperTrawler) runConnect(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
 	token, err := resolveTokenFromConnectFlags(t.connectFlags)
 	if err != nil {
-		return nil, usageFailure(err)
+		return nil, err
 	}
 	if req.RecordSecretMutation == nil {
 		return nil, render.OpenTrawlBuildCannotUseKeychain()
@@ -104,7 +104,10 @@ func resolveTokenFromConnectFlags(flags beeperConnectFlagValues) (string, error)
 		}
 	}
 	if token == "" {
-		return "", errors.New("provide a Beeper Desktop read-only Bearer token with --token or --file PATH")
+		return "", render.CommandFailureFromTrawler(
+			render.CommandFailureKindCommandIsWrong,
+			"Provide a Beeper Desktop read-only Bearer token with --token or --file PATH",
+		)
 	}
 	return token, nil
 }

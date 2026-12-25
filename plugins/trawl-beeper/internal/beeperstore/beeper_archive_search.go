@@ -446,16 +446,3 @@ func uniqueLowerStrings(values []string) []string {
 	}
 	return out
 }
-
-// ParseBeeperCanonicalMessageID extracts the Beeper message ID from a canonical ref.
-func ParseBeeperCanonicalMessageID(ref string) (string, bool) {
-	trimmed := strings.TrimSpace(ref)
-	if !strings.HasPrefix(trimmed, BeeperMessageRefPrefix) {
-		return "", false
-	}
-	id := strings.TrimSpace(strings.TrimPrefix(trimmed, BeeperMessageRefPrefix))
-	if id == "" {
-		return "", false
-	}
-	return id, true
-}

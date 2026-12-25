@@ -39,12 +39,12 @@ func (t *BeeperTrawler) bindUpdateFlags(fs *flag.FlagSet) {
 // history from Beeper Desktop's local read-only API into beeper.db.
 func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*updatecontract.TrawlerArchiveUpdateReport, error) {
 	if t.updateFlags.maxPagesPerChat < 0 {
-		return nil, usageFailure(render.OptionMustNotBeNegative("max-pages-per-chat"))
+		return nil, render.OptionMustNotBeNegative("max-pages-per-chat")
 	}
 
 	archiveStore, err := beeperstore.Use(ctx, req.OpenedTrawlerArchiveStore)
 	if err != nil {
-		return nil, archiveFailure(err)
+		return nil, err
 	}
 
 	token, err := t.resolveBeeperAccessToken(req)

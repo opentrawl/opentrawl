@@ -91,7 +91,7 @@ func (t *BeeperTrawler) ListMessages(
 	query trawlkit.TrawlerMessageListQuery,
 ) (*message.MessageListResponse, error) {
 	if t.messageFlags.fromMe && t.messageFlags.fromThem {
-		return nil, usageFailure(render.OptionsCannotBeUsedTogether("from-me", "from-them"))
+		return nil, render.OptionsCannotBeUsedTogether("from-me", "from-them")
 	}
 
 	chatID, err := req.ResolveLocalConversationShortReferenceToProviderNativeConversationIdentifier(
@@ -102,13 +102,13 @@ func (t *BeeperTrawler) ListMessages(
 		beeperstore.BeeperChatRefPrefix,
 	)
 	if errors.Is(err, trawlkit.ErrLocalConversationShortReferenceDoesNotIdentifyConversation) {
-		return nil, usageFailure(render.LinkIsNotForArchiveRecordKind(render.ArchiveRecordKindNounConversation))
+		return nil, render.LinkIsNotForArchiveRecordKind(render.ArchiveRecordKindNounConversation)
 	}
 	if errors.Is(err, trawlkit.ErrUnknownShortRef) {
-		return nil, commandFailure(1, "not_found", render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounConversation))
+		return nil, render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounConversation)
 	}
 	if errors.Is(err, trawlkit.ErrAmbiguousShortRef) {
-		return nil, usageFailure(render.SeveralArchiveRecordsHaveLink(render.ArchiveRecordKindNounConversation))
+		return nil, render.SeveralArchiveRecordsHaveLink(render.ArchiveRecordKindNounConversation)
 	}
 	if err != nil {
 		return nil, err

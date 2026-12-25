@@ -29,20 +29,11 @@ func (t *BeeperTrawler) OpenCanonicalRecord(
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	canonicalRecordReference *trawlkit.CanonicalArchiveRecordReference,
 ) (*open.OpenRecord, error) {
-	st := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore)
-
-	refText := strings.TrimSpace(trawlkit.CanonicalArchiveRecordReferenceText(canonicalRecordReference))
-	if !strings.HasPrefix(refText, beeperTrawlerIdentifier+":") {
-		return nil, commandFailure(1, "foreign_ref", render.LinkIsForAnotherTrawler())
-	}
-
-	if messageID, ok := beeperstore.ParseBeeperCanonicalMessageID(refText); ok {
-		return t.openBeeperMessage(ctx, st, messageID)
-	}
 	if t.CanonicalRecordReferenceNamesConversation(canonicalRecordReference) {
-		return nil, commandFailure(1, "not_found", render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounConversation))
+		return nil, render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounConversation)
 	}
-	return nil, commandFailure(1, "invalid_ref", render.LinkIsNotValid())
+	messageID := strings.TrimPrefix(trawlkit.CanonicalArchiveRecordReferenceText(canonicalRecordReference), beeperstore.BeeperMessageRefPrefix)
+	return t.openBeeperMessage(ctx, beeperstore.UseExisting(req.OpenedTrawlerArchiveStore), messageID)
 }
 
 func (t *BeeperTrawler) openBeeperMessage(
@@ -53,7 +44,7 @@ func (t *BeeperTrawler) openBeeperMessage(
 	target, err := st.MessageByID(ctx, messageID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, commandFailure(1, "not_found", render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounMessage))
+			return nil, render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounMessage)
 		}
 		return nil, err
 	}
