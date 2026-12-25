@@ -489,7 +489,7 @@ func (c *semanticVectorCache) scanTopChunks(
 			if hasAfter && occurredUnix < afterUnix {
 				continue
 			}
-			if hasBefore && occurredUnix > beforeUnix {
+			if hasBefore && (occurredUnix == 0 || occurredUnix > beforeUnix) {
 				continue
 			}
 			vecOff := idx * dims

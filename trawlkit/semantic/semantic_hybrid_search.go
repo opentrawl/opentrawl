@@ -375,6 +375,9 @@ func buildSemanticFilterSQL(q SemanticSearchQuery) ([]string, []any) {
 	}
 	archivetime.InclusiveTimeRangeFromUnixBounds(q.AfterUnix, q.BeforeUnix).
 		AppendUnixSQLClauses("occurred_unix", &where, &args)
+	if q.BeforeUnix != nil {
+		where = append(where, `occurred_unix <> 0`)
+	}
 	if len(q.PersonFilterTerms) > 0 {
 		var parts []string
 		for _, term := range q.PersonFilterTerms {
