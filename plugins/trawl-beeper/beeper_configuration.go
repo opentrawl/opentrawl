@@ -82,8 +82,8 @@ type BeeperNetworkFilter struct {
 
 // BuildBeeperNetworkFilter combines config settings and per-invocation CLI overrides.
 //
-// When neither include nor exclude networks are specified, Beeper skips networks
-// that OpenTrawl already crawls natively (WhatsApp, Telegram, iMessage, SMS).
+// Networks that OpenTrawl archives from their own apps (WhatsApp, Telegram,
+// iMessage, SMS) are skipped unless the included networks are named.
 func BuildBeeperNetworkFilter(
 	cfg BeeperTrawlerConfiguration,
 	cliIncludeCSV string,
@@ -98,8 +98,8 @@ func BuildBeeperNetworkFilter(
 	if parsed := splitNetworkList(cliExcludeCSV); len(parsed) > 0 {
 		excludes = parsed
 	}
-	if len(includes) == 0 && len(excludes) == 0 {
-		excludes = append([]string(nil), defaultExcludedBeeperNetworks...)
+	if len(includes) == 0 {
+		excludes = append(excludes, defaultExcludedBeeperNetworks...)
 	}
 
 	return BeeperNetworkFilter{

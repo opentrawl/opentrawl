@@ -9,7 +9,7 @@ Standalone MIT external OpenTrawl plugin that archives full message history from
 - After the first update, only new messages; an update that was cut short is finished by the next one
 - Unified `index.db` export so Beeper messages join cross-source `trawl search`, `trawl around`, `trawl open`, `trawl who`, and semantic search
 
-By default, networks that OpenTrawl already crawls natively (`WhatsApp`, `Telegram`, `iMessage`, `SMS`) are skipped so messages are not duplicated. Configure `include_networks` or `exclude_networks` in `<stateRoot>/beeper/config.toml` to change which networks are archived.
+Networks that OpenTrawl archives from their own apps (`WhatsApp`, `Telegram`, `iMessage`, `SMS`) are skipped so that messages do not appear twice. `exclude_networks` in `<stateRoot>/beeper/config.toml` skips more networks. With `include_networks`, only the networks you name are archived, and WhatsApp can be one of them.
 
 All requests to Beeper Desktop are strictly read-only (`GET` only). No Full Disk Access is required.
 
@@ -52,7 +52,6 @@ Optional `<stateRoot>/beeper/config.toml`:
 ```toml
 api_base_url = "http://127.0.0.1:23373"
 include_networks = ["Instagram", "LinkedIn"]
-exclude_networks = ["WhatsApp", "Telegram", "iMessage", "SMS"]
 request_timeout_seconds = 15
 max_message_pages_per_chat = 0
 ```
