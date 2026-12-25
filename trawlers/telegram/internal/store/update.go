@@ -67,8 +67,10 @@ func compareObservedMessages(existing map[int64]Message, messages []Message) (Up
 	return stats, changed
 }
 
+// updateMessagesQuery leaves out the kind of the conversation, which an update
+// does not compare and which costs a lookup for every message.
 func updateMessagesQuery(ctx context.Context, tx *sql.Tx, where string, args []any) (map[int64]Message, error) {
-	rows, err := tx.QueryContext(ctx, `select `+messageColumns+` from messages m`+where, args...)
+	rows, err := tx.QueryContext(ctx, `select `+storedMessageColumns+`,'' from messages m`+where, args...)
 	if err != nil {
 		return nil, err
 	}
