@@ -7,9 +7,8 @@ usage: app/scripts/prepare-update \
   --release-dir DIR \
   --notes FILE \
   --tag TAG \
+  --private-key FILE \
   [--download-url-prefix URL] \
-  [--private-key FILE] \
-  [--sparkle-account ACCOUNT] \
   --output DIR
 EOF
   exit 2
@@ -20,7 +19,6 @@ notes=""
 tag=""
 download_url_prefix=""
 private_key=""
-sparkle_account="ed25519"
 output=""
 
 while [[ $# -gt 0 ]]; do
@@ -30,13 +28,12 @@ while [[ $# -gt 0 ]]; do
     --tag) tag="${2:-}"; shift 2 ;;
     --download-url-prefix) download_url_prefix="${2:-}"; shift 2 ;;
     --private-key) private_key="${2:-}"; shift 2 ;;
-    --sparkle-account) sparkle_account="${2:-}"; shift 2 ;;
     --output) output="${2:-}"; shift 2 ;;
     *) usage ;;
   esac
 done
 
-[[ -n "$release_dir" && -n "$notes" && -n "$tag" && -n "$sparkle_account" && -n "$output" ]] || usage
+[[ -n "$release_dir" && -n "$notes" && -n "$tag" && -n "$private_key" && -n "$output" ]] || usage
 if [[ -n "$download_url_prefix" ]]; then
   [[ "$download_url_prefix" == https://* || "$download_url_prefix" == http://127.0.0.1:* ]] || {
     echo "prepare-update: download URL prefix must use https or loopback HTTP" >&2
@@ -60,7 +57,7 @@ release_info="$release_dir/OpenTrawl.app/Contents/Info.plist"
   echo "prepare-update: release notes must not be empty" >&2
   exit 1
 }
-if [[ -n "$private_key" && ! -s "$private_key" ]]; then
+if [[ ! -s "$private_key" ]]; then
   echo "prepare-update: Sparkle private key file is missing or empty" >&2
   exit 1
 fi
@@ -75,9 +72,7 @@ if [[ -e "$output" || -L "$output" ]]; then
   exit 1
 fi
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-app_dir="$(cd "$script_dir/.." && pwd)"
-for command in awk openssl plutil xmllint xxd; do
+for command in openssl plutil xmllint xxd; do
   command -v "$command" >/dev/null || {
     echo "prepare-update: required command is missing: $command" >&2
     exit 1
@@ -85,36 +80,19 @@ for command in awk openssl plutil xmllint xxd; do
 done
 generate_appcast="$release_dir/SparkleTools/generate_appcast"
 if [[ ! -x "$generate_appcast" ]]; then
-  generate_appcast="$(find "$app_dir/.build/artifacts" -type f -path '*/Sparkle/bin/generate_appcast' -print -quit)"
-fi
-if [[ -z "$generate_appcast" ]]; then
-  echo "prepare-update: build the app package first so Sparkle tools are available" >&2
+  echo "prepare-update: missing $generate_appcast" >&2
   exit 1
 fi
 
 mkdir -p "$output"
 cp "$release_dir/OpenTrawl.dmg" "$output/OpenTrawl.dmg"
-awk '
-  NR == 1 && $0 == "---" { in_frontmatter = 1; next }
-  in_frontmatter && $0 == "---" { in_frontmatter = 0; stripped = 1; next }
-  in_frontmatter { next }
-  stripped && !started && $0 == "" { next }
-  { started = 1; print }
-' "$notes" > "$output/OpenTrawl.md"
-[[ -s "$output/OpenTrawl.md" ]] || {
-  echo "prepare-update: release notes contain no consumer-facing text" >&2
-  exit 1
-}
-cp "$output/OpenTrawl.md" "$output/RELEASE_NOTES.md"
+cp "$notes" "$output/OpenTrawl.md"
+cp "$notes" "$output/RELEASE_NOTES.md"
 cp "$release_dir/VERSION" "$release_dir/BUILD" "$release_dir/GIT_COMMIT" "$output/"
 
 download_url="${download_url_prefix:-https://github.com/opentrawl/opentrawl/releases/download/$tag/}"
-signing_args=(--account "$sparkle_account")
-if [[ -n "$private_key" ]]; then
-  signing_args=(--ed-key-file "$private_key")
-fi
 "$generate_appcast" \
-  "${signing_args[@]}" \
+  --ed-key-file "$private_key" \
   --download-url-prefix "$download_url" \
   --embed-release-notes \
   --maximum-versions 1 \
