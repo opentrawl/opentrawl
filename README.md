@@ -40,7 +40,7 @@ Because your archive stays on your disk in standard SQLite files, you can point 
 | --- | --- | --- |
 | [iMessage](trawlers/imessage) | Apple Messages conversations and messages | Full Disk Access (guided setup) |
 | [WhatsApp](trawlers/whatsapp) | WhatsApp Desktop chats, groups, messages, and media details | WhatsApp Desktop + Full Disk Access (guided setup) |
-| [Telegram](trawlers/telegram) | Telegram for macOS chats and messages | Telegram for macOS + Full Disk Access, or direct QR login (`trawl telegram connect`) |
+| [Telegram](trawlers/telegram) | Telegram for macOS chats and messages | Telegram for macOS + Full Disk Access, or direct sign-in (`trawl telegram connect --qr` or `--phone NUMBER`) |
 | [Apple Mail](trawlers/mail) | iCloud Mail and any other account in Apple Mail | Full Disk Access (guided setup) |
 | [Notes](trawlers/notes) | Apple Notes folders, notes, attachments, and past versions | Full Disk Access (guided setup) |
 | [Contacts](trawlers/contacts) | Apple Contacts and people resolved across your messaging apps | Full Disk Access (guided setup) |

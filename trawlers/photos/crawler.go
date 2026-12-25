@@ -250,7 +250,7 @@ func (c *Crawler) TrawlerCommands() []trawlkit.TrawlerCommand {
 		{TrawlerCommandName: "inspect", TrawlerCommandHelpDescription: "Read one photo layer by link or Apple photo UUID: apple-facts, picture-metadata, nearby-places, card-model-input or card", TrawlerCommandPositionalArgumentNames: []string{"PHOTO", "[LAYER]"}, TrawlerCommandDiscoveryPlacement: trawlkit.TrawlerCommandShownOnlyInTrawlerNamespaceHelp, TrawlerCommandArchiveAccess: trawlkit.TrawlerCommandArchiveAccessRequired, ExecuteTrawlerCommand: c.inspectPhotoLayerCommand},
 		{
 			TrawlerCommandName:                    "run",
-			TrawlerCommandHelpDescription:         "Run one step and print its exact input and output",
+			TrawlerCommandHelpDescription:         "Run one Photos step, store its output and print its exact input and output: read_apple_library, fetch_picture, look_up_places_near_spot (sends rounded camera positions to Photon) or write_photo_card (sends pictures and their facts to your card model)",
 			TrawlerCommandPositionalArgumentNames: []string{"STEP"},
 			TrawlerCommandDiscoveryPlacement:      trawlkit.TrawlerCommandShownOnlyInTrawlerNamespaceHelp,
 			TrawlerCommandChangesArchive:          true,
