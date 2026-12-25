@@ -267,6 +267,7 @@ struct OpenTrawlSettingsView: View {
         .buttonStyle(.bordered)
         .controlSize(.small)
         .fixedSize()
+        .disabled(model.isUpdating && action == .retryUpdate)
       } else if isConnectedCloudAccount {
         Button("Sign out…") {
           if id == "gmail" {

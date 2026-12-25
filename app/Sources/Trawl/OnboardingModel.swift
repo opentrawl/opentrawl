@@ -357,8 +357,10 @@ final class OnboardingModel {
     requestPermission(appModel: appModel, registeredTrawlers: registeredTrawlers)
   }
 
-  func stopUpdate() {
+  func stopUpdate(appModel: AppModel) {
     updateTask?.cancel()
+    updateTask = nil
+    appModel.stopUpdates()
   }
 
   func didCopyAIInstructions() {

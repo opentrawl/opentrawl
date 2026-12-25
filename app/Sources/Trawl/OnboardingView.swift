@@ -105,7 +105,7 @@ struct OnboardingView: View {
           onSignInGmail: onSignInGmail,
           onSignInX: onSignInX,
           onOpenSourceApp: onOpenSourceApp,
-          onStop: onboarding.stopUpdate,
+          onStop: { onboarding.stopUpdate(appModel: appModel) },
           onFinish: onboarding.showCommandDemo
         )
         .task(id: reportedTrawlers) {

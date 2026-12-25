@@ -44,6 +44,9 @@ public final class AppModel {
   public private(set) var fullDiskAccessChoice: FullDiskAccessChoice
   private var refreshGeneration: UInt64 = 0
   private var hostRevision: UInt64 = 0
+  private var updateStopRevision: UInt64 = 0
+  private var runningUpdateRequest: Task<FederatedTrawlerArchiveUpdateOperation, Error>?
+  private var updateStartTimes: [RegisteredTrawlerIdentity: ContinuousClock.Instant] = [:]
   private let defaults: UserDefaults
 
   public var restingTrawlers: [RestingTrawler] {
@@ -216,9 +219,32 @@ public final class AppModel {
     }
   }
 
-  public func updateNow(registeredTrawlers: [RegisteredTrawlerIdentity] = []) async {
-    guard !isUpdating else { return }
+  /// Stops the running update and every update that waits for it.
+  public func stopUpdates() {
+    updateStopRevision &+= 1
+    runningUpdateRequest?.cancel()
+  }
+
+  /// An update asked for during another one starts when that one ends. It leaves
+  /// out the apps that an update has started on in the meantime.
+  public func updateNow(registeredTrawlers: [RegisteredTrawlerIdentity]) async {
+    let requestTime = ContinuousClock.now
     let originatingHostRevision = hostRevision
+    let originatingUpdateStopRevision = updateStopRevision
+    while isUpdating {
+      do {
+        try await Task.sleep(for: .milliseconds(500))
+      } catch {
+        return
+      }
+    }
+    guard hostRevision == originatingHostRevision,
+      updateStopRevision == originatingUpdateStopRevision
+    else { return }
+    let requestedTrawlers = registeredTrawlers.filter {
+      updateStartTimes[$0].map { $0 < requestTime } ?? true
+    }
+    guard !requestedTrawlers.isEmpty else { return }
     // Record disk access so the UI can surface optional Full Disk Access
     // recovery without blocking zero-FDA apps from updating.
     _ = checkDiskAccess()
@@ -226,26 +252,15 @@ public final class AppModel {
     let previousUpdateResults = trawlerArchiveUpdateResults
     let previousUpdateFailures = updateOperationFailures
     let previousUpdateProgress = updateProgress
-    let requestedTrawlers =
-      registeredTrawlers.isEmpty ? trawlerStatuses.map(\.id) : registeredTrawlers
-    let requestedSet = Set(requestedTrawlers)
-    if registeredTrawlers.isEmpty {
-      trawlerArchiveUpdateResults = []
-      updateOperationFailures = []
-      updateProgress = [:]
-    } else {
-      trawlerArchiveUpdateResults.removeAll {
-        requestedSet.contains($0.registeredTrawler)
-      }
-      updateOperationFailures.removeAll {
-        requestedSet.contains($0.failedTrawler)
-      }
-      for registeredTrawler in requestedTrawlers {
-        updateProgress.removeValue(forKey: registeredTrawler)
-      }
+    trawlerArchiveUpdateResults.removeAll {
+      requestedTrawlers.contains($0.registeredTrawler)
+    }
+    updateOperationFailures.removeAll {
+      requestedTrawlers.contains($0.failedTrawler)
     }
     for registeredTrawler in requestedTrawlers {
       updateProgress[registeredTrawler] = .waiting
+      updateStartTimes[registeredTrawler] = .now
     }
     defer {
       if hostRevision == originatingHostRevision {
@@ -265,6 +280,7 @@ public final class AppModel {
         }
       }
       guard hostRevision == originatingHostRevision else { return }
+      guard updateStopRevision == originatingUpdateStopRevision else { throw CancellationError() }
       let result = try await updateWithProgress(
         registeredTrawlers: requestedTrawlers,
         originatingHostRevision: originatingHostRevision
@@ -369,6 +385,7 @@ public final class AppModel {
         continuation.yield(event)
       }
     }
+    runningUpdateRequest = task
     return try await withTaskCancellationHandler {
       for await event in events {
         guard hostRevision == originatingHostRevision else { continue }
