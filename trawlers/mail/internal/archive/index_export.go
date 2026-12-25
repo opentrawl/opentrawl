@@ -23,18 +23,23 @@ func (s *Store) ExportArchiveIndexChanges(
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
 	var maxID, activeCount, totalCount int64
+	// A new parser rewrites bodies without adding messages, in no fixed order.
+	var messagesWithOlderParseCount int64
 	if err := s.store.DB().QueryRowContext(
 		ctx,
-		`select coalesce(max(id), 0), sum(case when deleted_from_source_at = '' then 1 else 0 end), count(*) from messages`,
-	).Scan(&maxID, &activeCount, &totalCount); err != nil {
+		`select coalesce(max(id), 0), sum(case when deleted_from_source_at = '' then 1 else 0 end), count(*),
+		        coalesce(sum(email_parser_revision <> ?), 0) from messages`,
+		mailparse.EmailParserRevision,
+	).Scan(&maxID, &activeCount, &totalCount, &messagesWithOlderParseCount); err != nil {
 		return fmt.Errorf("read mail index cursor state: %w", err)
 	}
-	nextCursor := fmt.Sprintf("mail:%d:%d:%d", maxID, activeCount, totalCount)
+	parseState := fmt.Sprintf("%s+%d", mailparse.EmailParserRevision, messagesWithOlderParseCount)
+	nextCursor := fmt.Sprintf("mail:%d:%d:%d:%s", maxID, activeCount, totalCount, parseState)
 	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
 		return nil
 	}
 
-	prevMaxID, prevActive, prevTotal, ok := parseMailCursor(sinceOpaqueCursor)
+	prevMaxID, prevActive, prevTotal, ok := parseMailCursor(sinceOpaqueCursor, parseState)
 	incremental := ok && totalCount >= prevTotal && (activeCount-prevActive) == (totalCount-prevTotal) && maxID >= prevMaxID
 
 	query := `
@@ -131,9 +136,9 @@ func (s *Store) ExportArchiveIndexChanges(
 	return flush(true)
 }
 
-func parseMailCursor(cursor string) (int64, int64, int64, bool) {
+func parseMailCursor(cursor, parseState string) (int64, int64, int64, bool) {
 	parts := strings.Split(cursor, ":")
-	if len(parts) != 4 || parts[0] != "mail" {
+	if len(parts) != 5 || parts[0] != "mail" || parts[4] != parseState {
 		return 0, 0, 0, false
 	}
 	maxID, err1 := strconv.ParseInt(parts[1], 10, 64)

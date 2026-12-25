@@ -13,9 +13,11 @@ import (
 	"mime/quotedprintable"
 	"net/mail"
 	"net/textproto"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // EmailParserRevision names this parser's output. A trawler that keeps raw
@@ -79,6 +81,25 @@ func ParseRawEmailMessage(rawEmailMessage []byte) ParsedEmailMessage {
 	return parsed
 }
 
+// EmailAttachmentFile is one attachment with its decoded content.
+type EmailAttachmentFile struct {
+	EmailAttachment
+	AttachmentBytes []byte
+}
+
+// ReadEmailAttachmentFiles decodes every attachment of one raw message, in the
+// order of ParsedEmailMessage.EmailAttachments.
+func ReadEmailAttachmentFiles(rawEmailMessage []byte) []EmailAttachmentFile {
+	header, body := readEmailHeaderBlockAndBody(rawEmailMessage)
+	walk := emailMimeEntityWalk{keepsAttachmentBytes: true}
+	walk.entityText(header, body, "")
+	files := make([]EmailAttachmentFile, 0, len(walk.attachments))
+	for index, attachment := range walk.attachments {
+		files = append(files, EmailAttachmentFile{EmailAttachment: attachment, AttachmentBytes: walk.attachmentBytes[index]})
+	}
+	return files
+}
+
 // readEmailHeaderBlockAndBody reads header fields leniently: a line without a
 // colon is skipped instead of discarding every header after it.
 func readEmailHeaderBlockAndBody(rawEmailMessage []byte) (textproto.MIMEHeader, []byte) {
@@ -134,12 +155,14 @@ func splitEmailHeaderBlockFromBody(rawEmailMessage []byte) ([]byte, []byte) {
 }
 
 type emailMimeEntityWalk struct {
-	attachments []EmailAttachment
+	attachments          []EmailAttachment
+	keepsAttachmentBytes bool
+	attachmentBytes      [][]byte
 }
 
 // entityText returns the readable text of one MIME entity and whether it came
-// from a text/plain part. multipart/alternative prefers its plain part; other
-// multiparts join the text of every part in order.
+// from a text/plain part. multipart/alternative prefers its plain part unless
+// that part is a stub; other multiparts join the text of every part in order.
 func (walk *emailMimeEntityWalk) entityText(header textproto.MIMEHeader, body []byte, sectionPath string) (string, bool) {
 	mediaType, mediaTypeParameters, err := mime.ParseMediaType(header.Get("Content-Type"))
 	if err != nil || strings.TrimSpace(mediaType) == "" {
@@ -166,6 +189,9 @@ func (walk *emailMimeEntityWalk) entityText(header textproto.MIMEHeader, body []
 			AttachmentDecodedByteCount: int64(len(decodedBody)),
 			AttachmentMIMESectionPath:  sectionPath,
 		})
+		if walk.keepsAttachmentBytes {
+			walk.attachmentBytes = append(walk.attachmentBytes, decodedBody)
+		}
 		return "", false
 	}
 	switch mediaType {
@@ -207,15 +233,18 @@ func (walk *emailMimeEntityWalk) multipartText(mediaType, boundary string, body 
 		}
 	}
 	if mediaType == "multipart/alternative" {
-		for _, candidate := range partTexts {
-			if candidate.fromPlain {
-				return candidate.text, true
-			}
+		plainPartIndex := slices.IndexFunc(partTexts, func(candidate partText) bool { return candidate.fromPlain })
+		richPartIndex := slices.IndexFunc(partTexts, func(candidate partText) bool { return !candidate.fromPlain })
+		switch {
+		case plainPartIndex < 0 && richPartIndex < 0:
+			return "", false
+		case plainPartIndex < 0:
+			return partTexts[richPartIndex].text, false
+		case richPartIndex >= 0 && plainPartIsStubOfRichPart(partTexts[plainPartIndex].text, partTexts[richPartIndex].text):
+			return partTexts[richPartIndex].text, false
+		default:
+			return partTexts[plainPartIndex].text, true
 		}
-		if len(partTexts) > 0 {
-			return partTexts[0].text, false
-		}
-		return "", false
 	}
 	texts := make([]string, 0, len(partTexts))
 	allFromPlain := len(partTexts) > 0
@@ -224,6 +253,23 @@ func (walk *emailMimeEntityWalk) multipartText(mediaType, boundary string, body 
 		allFromPlain = allFromPlain && candidate.fromPlain
 	}
 	return strings.Join(texts, "\n\n"), allFromPlain
+}
+
+// plainPartIsStubOfRichPart reports whether a plain alternative leaves out
+// most of the message. Many senders put only "your mail program does not
+// support HTML", a web link or an empty template there.
+func plainPartIsStubOfRichPart(plainText, richText string) bool {
+	return emailTextWordCountWithoutLinks(plainText)*2 < emailTextWordCountWithoutLinks(richText)
+}
+
+func emailTextWordCountWithoutLinks(text string) int {
+	wordCount := 0
+	for _, word := range strings.Fields(text) {
+		if !strings.Contains(word, "://") && strings.ContainsFunc(word, unicode.IsLetter) {
+			wordCount++
+		}
+	}
+	return wordCount
 }
 
 // forwardedEmailMessageText keeps a forwarded message readable in the outer

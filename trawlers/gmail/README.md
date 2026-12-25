@@ -16,6 +16,7 @@ trawl update gmail
 trawl status gmail
 trawl search "words" --trawler gmail
 trawl open LINK
+trawl gmail attachments LINK   # save one message's attachments as files
 trawl gmail disconnect   # revoke the grant; the archive stays
 ```
 

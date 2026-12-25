@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlers/notes/internal/archive"
+	"github.com/opentrawl/opentrawl/trawlers/notes/internal/projection"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/openrecord"
 	notes "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/note"
@@ -81,7 +82,9 @@ func projectOpenedNoteRecord(
 		}
 	} else {
 		openedNoteBody.BodyAvailability = &notes.OpenedNoteBody_UnavailableNoteBody{
-			UnavailableNoteBody: &notes.UnavailableNoteBody{},
+			UnavailableNoteBody: &notes.UnavailableNoteBody{
+				NoteIsLockedInAppleNotes: projection.NoteBodyIsLockedInAppleNotes(openedNoteValues.openedNoteVersionBody.ZData),
+			},
 		}
 	}
 	record := &notes.OpenedNoteRecord{

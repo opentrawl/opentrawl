@@ -92,9 +92,8 @@ func decodeNote(zdata []byte) (decodedNote, error) {
 }
 
 // Inflate decompresses a note body. Apple stores current bodies as gzip
-// (and, historically, raw zlib). Bodies that begin with "bplist00" are the
-// pre-protobuf binary-plist format and are reported as such so the archive
-// can record a precise, honest unsupported_reason.
+// (and, historically, raw zlib), and a locked note's body as an encrypted
+// archive object that only Apple Notes can open with the note's password.
 func Inflate(data []byte) ([]byte, error) {
 	if len(data) < 2 {
 		return nil, errors.New("note body is too short")
@@ -104,11 +103,15 @@ func Inflate(data []byte) ([]byte, error) {
 		return readAll(gzipReader(data))
 	case data[0] == 0x78:
 		return readAll(zlibReader(data))
-	case bytes.HasPrefix(data, []byte("bplist00")):
-		return nil, errors.New("zdata is a legacy binary-plist note body (pre-protobuf Apple Notes format), not decodable by this markdown projector")
+	case NoteBodyIsLockedInAppleNotes(data):
+		return nil, errors.New("note is locked in Apple Notes")
 	default:
 		return nil, errors.New("note body is not gzip or zlib data")
 	}
+}
+
+func NoteBodyIsLockedInAppleNotes(data []byte) bool {
+	return bytes.HasPrefix(data, []byte("bplist00")) && bytes.Contains(data, []byte("ICCryptoEncryptionObject"))
 }
 
 func gzipReader(data []byte) (io.ReadCloser, error) {

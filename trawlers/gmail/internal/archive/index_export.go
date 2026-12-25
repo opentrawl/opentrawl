@@ -23,18 +23,21 @@ func (s *Store) ExportArchiveIndexChanges(
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
 	var maxRowID, activeCount, totalCount int64
+	// A new parser rewrites bodies without adding messages, last row last.
+	var parserRevisionOfLastMessage string
 	if err := s.store.DB().QueryRowContext(
 		ctx,
-		`select coalesce(max(rowid), 0), sum(case when deleted_from_source_at = '' then 1 else 0 end), count(*) from messages`,
-	).Scan(&maxRowID, &activeCount, &totalCount); err != nil {
+		`select coalesce(max(rowid), 0), sum(case when deleted_from_source_at = '' then 1 else 0 end), count(*),
+		        coalesce((select email_parser_revision from messages order by rowid desc limit 1), '') from messages`,
+	).Scan(&maxRowID, &activeCount, &totalCount, &parserRevisionOfLastMessage); err != nil {
 		return fmt.Errorf("read gmail index cursor state: %w", err)
 	}
-	nextCursor := fmt.Sprintf("gmail:%d:%d:%d", maxRowID, activeCount, totalCount)
+	nextCursor := fmt.Sprintf("gmail:%d:%d:%d:%s", maxRowID, activeCount, totalCount, parserRevisionOfLastMessage)
 	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
 		return nil
 	}
 
-	prevMaxRow, prevActive, prevTotal, ok := parseGmailCursor(sinceOpaqueCursor)
+	prevMaxRow, prevActive, prevTotal, ok := parseGmailCursor(sinceOpaqueCursor, parserRevisionOfLastMessage)
 	incremental := ok && totalCount >= prevTotal && (activeCount-prevActive) == (totalCount-prevTotal) && maxRowID >= prevMaxRow
 
 	labelNames, err := s.loadGmailLabelNames(ctx)
@@ -139,9 +142,9 @@ func (s *Store) ExportArchiveIndexChanges(
 	return flush(true)
 }
 
-func parseGmailCursor(cursor string) (int64, int64, int64, bool) {
+func parseGmailCursor(cursor, parserRevision string) (int64, int64, int64, bool) {
 	parts := strings.Split(cursor, ":")
-	if len(parts) != 4 || parts[0] != "gmail" {
+	if len(parts) != 5 || parts[0] != "gmail" || parts[4] != parserRevision {
 		return 0, 0, 0, false
 	}
 	maxRow, err1 := strconv.ParseInt(parts[1], 10, 64)

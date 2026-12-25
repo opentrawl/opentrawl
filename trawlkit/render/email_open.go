@@ -28,7 +28,11 @@ type openedEmailDisplayField struct {
 	anchorIdentifier string
 }
 
-func writeOpenedEmailMessageRecord(writer io.Writer, record *email.OpenedEmailMessageRecord) error {
+func writeOpenedEmailMessageRecord(
+	writer io.Writer,
+	record *email.OpenedEmailMessageRecord,
+	requestedTrawlLink *identity.GloballyRoutableTrawlLink,
+) error {
 	if record == nil {
 		return fmt.Errorf("opened email message record is missing")
 	}
@@ -45,27 +49,37 @@ func writeOpenedEmailMessageRecord(writer io.Writer, record *email.OpenedEmailMe
 		title:        title,
 		fields:       fields,
 		body:         body,
-		nextCommands: openedEmailNextCommands(record),
+		nextCommands: openedEmailNextCommands(record, requestedTrawlLink),
 	})
 }
 
-func openedEmailNextCommands(record *email.OpenedEmailMessageRecord) []NextCommand {
-	senderEmailAddress := strings.TrimSpace(record.GetEmailMessageHeaders().GetSenderEmailAddress())
-	if senderEmailAddress == "" {
-		return nil
-	}
+func openedEmailNextCommands(
+	record *email.OpenedEmailMessageRecord,
+	requestedTrawlLink *identity.GloballyRoutableTrawlLink,
+) []NextCommand {
+	var nextCommands []NextCommand
 	trawlerToken := ""
 	switch record.GetEmailSourceDetails().(type) {
 	case *email.OpenedEmailMessageRecord_GmailEmailSourceDetails:
 		trawlerToken = "gmail"
+		if len(record.GetEmailMessageAttachments()) > 0 {
+			nextCommands = append(nextCommands, nextCommandWithLabel(
+				nextCommandLabelSaveAttachments,
+				"gmail", "attachments", globallyRoutableTrawlLinkText(requestedTrawlLink),
+			))
+		}
 	case *email.OpenedEmailMessageRecord_AppleMailEmailSourceDetails:
 		trawlerToken = "mail"
 	default:
 		return nil
 	}
-	return []NextCommand{
-		nextCommandWithLabel(nextCommandLabelSearchTrawlerArchive, "search", senderEmailAddress, "--trawler", trawlerToken),
+	if senderEmailAddress := strings.TrimSpace(record.GetEmailMessageHeaders().GetSenderEmailAddress()); senderEmailAddress != "" {
+		nextCommands = append(nextCommands, nextCommandWithLabel(
+			nextCommandLabelSearchTrawlerArchive,
+			"search", senderEmailAddress, "--trawler", trawlerToken,
+		))
 	}
+	return nextCommands
 }
 
 // EmailOpenedRecordPresentation gives app clients the same field names,

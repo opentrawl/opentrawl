@@ -668,8 +668,12 @@ func recordEnableBankingBookedHistoryCoverage(account *contract.MoneyAccount, fi
 	account.CompleteHistoryDateRanges = merged
 }
 
+// parseINGRemittance reads ING's labelled lines into typed fields. ING sends
+// card payments, cash withdrawals and its own charges without labels: their
+// first line names the counterparty and the rest describe the movement.
 func parseINGRemittance(movement *contract.MoneyMovement, lines []string) {
 	fields := map[string]string{}
+	var unlabelledLines []string
 	key := ""
 	for _, line := range lines {
 		found := false
@@ -685,14 +689,21 @@ func parseINGRemittance(movement *contract.MoneyMovement, lines []string) {
 			key = ""
 			continue
 		}
-		if !found && key != "" {
+		switch {
+		case found:
+		case key == "":
+			unlabelledLines = append(unlabelledLines, line)
+		default:
 			fields[key] += " " + line
 		}
 	}
 	if movement.CounterpartyDisplayName == "" {
 		movement.CounterpartyDisplayName = fields["Naam"]
 	}
-	movement.MovementDescription = fields["Omschrijving"]
+	if movement.CounterpartyDisplayName == "" && len(unlabelledLines) > 0 {
+		movement.CounterpartyDisplayName, unlabelledLines = unlabelledLines[0], unlabelledLines[1:]
+	}
+	movement.MovementDescription = strings.TrimSpace(strings.Join(append([]string{fields["Omschrijving"]}, unlabelledLines...), " "))
 	movement.CounterpartyAccountIdentifier = fields["IBAN"]
 	movement.PaymentReference = fields["Kenmerk"]
 	movement.DirectDebitMandateIdentifier = fields["Machtiging ID"]

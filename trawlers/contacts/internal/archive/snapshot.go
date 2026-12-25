@@ -343,6 +343,11 @@ func (s *Store) sourceContactHasGroupingOverride(
 	return overrideCount > 0, err
 }
 
+// personWithUniqueStrongIdentityMatchForSourceContact finds the one other
+// Person this source contact belongs to. Several People that all share the
+// same single identifier with it are one identity seen from several sources;
+// People matched through different identifiers stay apart. A source contact
+// moves only to a Person with more source contacts, so repeated updates settle.
 func (s *Store) personWithUniqueStrongIdentityMatchForSourceContact(
 	ctx context.Context,
 	currentSourceContact sourceContactRow,
@@ -352,23 +357,30 @@ func (s *Store) personWithUniqueStrongIdentityMatchForSourceContact(
 	if err != nil {
 		return "", false, err
 	}
+	sourceContactCountByPerson := map[string]int{}
 	matchingPersonIdentifiers := map[string]struct{}{}
+	matchingIdentityKeys := map[string]struct{}{}
 	for _, otherSourceContact := range allSourceContacts {
-		if otherSourceContact.PersonID == currentSourceContact.PersonID ||
-			(otherSourceContact.Source == currentSourceContact.Source &&
-				otherSourceContact.SourceID == currentSourceContact.SourceID) ||
-			!sourceContactsMatch(currentSourceContact.Contact, otherSourceContact.Contact, policy) {
+		sourceContactCountByPerson[otherSourceContact.PersonID]++
+		if otherSourceContact.PersonID == currentSourceContact.PersonID {
 			continue
 		}
-		matchingPersonIdentifiers[otherSourceContact.PersonID] = struct{}{}
+		for _, key := range sharedIdentityKeys(currentSourceContact.Contact, otherSourceContact.Contact, policy) {
+			matchingPersonIdentifiers[otherSourceContact.PersonID] = struct{}{}
+			matchingIdentityKeys[key] = struct{}{}
+		}
 	}
-	if len(matchingPersonIdentifiers) != 1 {
+	if len(matchingPersonIdentifiers) == 0 || (len(matchingPersonIdentifiers) > 1 && len(matchingIdentityKeys) > 1) {
 		return "", false, nil
 	}
-	for matchingPersonIdentifier := range matchingPersonIdentifiers {
-		return matchingPersonIdentifier, true, nil
+	largestPersonIdentifier := currentSourceContact.PersonID
+	for personIdentifier := range matchingPersonIdentifiers {
+		count, largestCount := sourceContactCountByPerson[personIdentifier], sourceContactCountByPerson[largestPersonIdentifier]
+		if count > largestCount || (count == largestCount && personIdentifier < largestPersonIdentifier) {
+			largestPersonIdentifier = personIdentifier
+		}
 	}
-	return "", false, nil
+	return largestPersonIdentifier, largestPersonIdentifier != currentSourceContact.PersonID, nil
 }
 
 func (s *Store) snapshotMatchPolicy(ctx context.Context, source string, incoming []model.SourceContact) (contactMatchPolicy, error) {
@@ -387,11 +399,12 @@ func (s *Store) snapshotMatchPolicy(ctx context.Context, source string, incoming
 }
 
 func contactMatchPolicyForContacts(contactsBySource map[string][]model.SourceContact) contactMatchPolicy {
+	policy := contactMatchPolicy{internationalPhoneByNationalPhone: internationalPhonesByNationalPhone(contactsBySource)}
 	ambiguous := map[string]bool{}
-	for _, contacts := range contactsBySource {
+	for _, addressBookSource := range []string{"apple", "google"} {
 		counts := map[string]int{}
-		for _, contact := range contacts {
-			for key := range sourceContactIdentityKeys(contact) {
+		for _, contact := range contactsBySource[addressBookSource] {
+			for key := range sourceContactIdentityKeys(contact, policy) {
 				counts[key]++
 			}
 		}
@@ -401,10 +414,35 @@ func contactMatchPolicyForContacts(contactsBySource map[string][]model.SourceCon
 			}
 		}
 	}
-	return contactMatchPolicy{ambiguousIdentityKeys: ambiguous}
+	policy.ambiguousIdentityKeys = ambiguous
+	return policy
 }
 
-func sourceContactIdentityKeys(contact model.SourceContact) map[string]bool {
+func internationalPhonesByNationalPhone(contactsBySource map[string][]model.SourceContact) map[string]string {
+	archivedPhones := map[string]bool{}
+	for _, contacts := range contactsBySource {
+		for _, contact := range contacts {
+			for _, phone := range contact.Phones {
+				archivedPhones[model.NormalizePhone(phone.Value)] = true
+			}
+		}
+	}
+	internationalPhones := map[string]string{}
+	for phone := range archivedPhones {
+		var matches []string
+		for _, candidate := range model.InternationalPhonesForNationalPhone(phone) {
+			if archivedPhones[candidate] {
+				matches = append(matches, candidate)
+			}
+		}
+		if len(matches) == 1 {
+			internationalPhones[phone] = matches[0]
+		}
+	}
+	return internationalPhones
+}
+
+func sourceContactIdentityKeys(contact model.SourceContact, policy contactMatchPolicy) map[string]bool {
 	keys := map[string]bool{}
 	for _, value := range contact.Emails {
 		if key := emailIdentityKey(value.Value); key != "" {
@@ -412,7 +450,7 @@ func sourceContactIdentityKeys(contact model.SourceContact) map[string]bool {
 		}
 	}
 	for _, value := range contact.Phones {
-		if key := phoneIdentityKey(value.Value); key != "" {
+		if key := policy.phoneIdentityKey(value.Value); key != "" {
 			keys[key] = true
 		}
 	}
@@ -518,10 +556,10 @@ func sourceRows(rows []sourceContactRow, source string) []sourceContactRow {
 
 func personGroupingNeedsRepair(rows []sourceContactRow, policy contactMatchPolicy) bool {
 	for i, left := range rows {
-		leftKeys := sourceContactIdentityKeys(left.Contact)
+		leftKeys := sourceContactIdentityKeys(left.Contact, policy)
 		for _, right := range rows[i+1:] {
 			sharesAmbiguousKey := false
-			for key := range sourceContactIdentityKeys(right.Contact) {
+			for key := range sourceContactIdentityKeys(right.Contact, policy) {
 				if leftKeys[key] && policy.ambiguousIdentityKeys[key] {
 					sharesAmbiguousKey = true
 					break
@@ -603,13 +641,18 @@ func householdRepairKeeper(person model.Person, groups [][]sourceContactRow) int
 }
 
 func sourceContactsMatch(left, right model.SourceContact, policy contactMatchPolicy) bool {
-	leftKeys := sourceContactIdentityKeys(left)
-	for key := range sourceContactIdentityKeys(right) {
+	return len(sharedIdentityKeys(left, right, policy)) > 0
+}
+
+func sharedIdentityKeys(left, right model.SourceContact, policy contactMatchPolicy) []string {
+	leftKeys := sourceContactIdentityKeys(left, policy)
+	var shared []string
+	for key := range sourceContactIdentityKeys(right, policy) {
 		if leftKeys[key] && policy.allowsIdentityKey(key) {
-			return true
+			shared = append(shared, key)
 		}
 	}
-	return false
+	return shared
 }
 
 func copyStringSet(values map[string]bool) map[string]bool {
