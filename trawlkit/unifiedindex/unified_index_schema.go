@@ -179,16 +179,3 @@ type UnifiedIndexStatus struct {
 	DatabaseByteCount  uint64
 	Trawlers           []IndexedTrawlerStatus
 }
-
-// UnifiedIndexRebuildReport summarizes a core-driven index rebuild across trawlers.
-type UnifiedIndexRebuildReport struct {
-	IndexPath          string
-	BuiltAtUTC         time.Time
-	TotalIndexedCount  int64
-	AnchorCount        int64
-	MoneyMovementCount int64
-	TimeWindowCount    int64
-	DatabaseByteCount  uint64
-	TotalElapsed       time.Duration
-	Trawlers           []IndexedTrawlerStatus
-}

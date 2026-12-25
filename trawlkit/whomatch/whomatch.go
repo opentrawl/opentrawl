@@ -38,27 +38,10 @@ type Candidate struct {
 	Aliases     []string
 	LastSeen    time.Time
 	Messages    int64
-
-	rank Rank
 }
 
 func (r Rank) BetterThan(other Rank) bool {
 	return r > other
-}
-
-func (r Rank) String() string {
-	switch r {
-	case RankExact:
-		return "exact"
-	case RankPrefix:
-		return "prefix"
-	case RankSubstring:
-		return "substring"
-	case RankCloseSpelling:
-		return "close_spelling"
-	default:
-		return "none"
-	}
 }
 
 func (c Candidate) MatchRank(query string) (Rank, bool) {
@@ -67,13 +50,6 @@ func (c Candidate) MatchRank(query string) (Rank, bool) {
 	aliases = append(aliases, c.Aliases...)
 	aliases = append(aliases, c.Identifiers...)
 	return MatchRank(query, aliases)
-}
-
-func (c Candidate) Rank() (Rank, bool) {
-	if c.rank == 0 {
-		return 0, false
-	}
-	return c.rank, true
 }
 
 func Normalize(value string) string {
@@ -262,9 +238,6 @@ func mergeCandidate(existing *Candidate, candidate Candidate) {
 		existing.LastSeen = candidate.LastSeen
 	}
 	existing.Messages += candidate.Messages
-	if candidate.rank.BetterThan(existing.rank) {
-		existing.rank = candidate.rank
-	}
 }
 
 func shouldReplaceWho(existing, candidate string, identifiers []string) bool {

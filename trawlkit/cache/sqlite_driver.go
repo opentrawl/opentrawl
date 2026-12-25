@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -98,12 +96,6 @@ type sqliteParam struct {
 }
 
 func sqliteSnapshotDSN(path string, params ...sqliteParam) string {
-	if runtime.GOOS == "windows" {
-		path = filepath.ToSlash(path)
-		if filepath.VolumeName(path) != "" && !strings.HasPrefix(path, "/") {
-			path = "/" + path
-		}
-	}
 	u := url.URL{Scheme: "file", Path: path}
 	query := url.Values{}
 	for _, param := range params {

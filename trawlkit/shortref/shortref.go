@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"iter"
 	"math"
-	"math/big"
 	"math/bits"
 	"sort"
 	"strings"
@@ -204,48 +203,27 @@ func uniqueSorted(values []string) []string {
 
 func encodedAlias(fullRef string) string {
 	digest := sha256.Sum256([]byte(aliasHashPrefix + fullRef))
-	return encodeBase31(digest[:])
+	return encodeBase31(digest)
 }
 
-func encodeBase31(raw []byte) string {
-	if len(raw) == sha256.Size {
-		w0 := binary.BigEndian.Uint64(raw[0:8])
-		w1 := binary.BigEndian.Uint64(raw[8:16])
-		w2 := binary.BigEndian.Uint64(raw[16:24])
-		w3 := binary.BigEndian.Uint64(raw[24:32])
-		const base = uint64(len(Alphabet))
-		var encoded [maxEncodedAliasLength]byte
-		for i := range encoded {
-			if (w0 | w1 | w2 | w3) == 0 {
-				encoded[i] = Alphabet[0]
-				continue
-			}
-			var rem uint64
-			w0, rem = bits.Div64(rem, w0, base)
-			w1, rem = bits.Div64(rem, w1, base)
-			w2, rem = bits.Div64(rem, w2, base)
-			w3, rem = bits.Div64(rem, w3, base)
-			encoded[i] = Alphabet[rem]
-		}
-		return string(encoded[:])
-	}
-	value := new(big.Int).SetBytes(raw)
-
-	base := big.NewInt(int64(len(Alphabet)))
-	mod := new(big.Int)
-	zero := big.NewInt(0)
-	encoded := make([]byte, maxEncodedAliasLength)
+// encodeBase31 writes the low-order base-31 digits first. The high-order digit
+// of a 256-bit hash only covers part of the alphabet because 2^256 sits between
+// 31^51 and 31^52; reading from the low end keeps displayed prefix positions
+// spread across the full alphabet.
+func encodeBase31(digest [sha256.Size]byte) string {
+	w0 := binary.BigEndian.Uint64(digest[0:8])
+	w1 := binary.BigEndian.Uint64(digest[8:16])
+	w2 := binary.BigEndian.Uint64(digest[16:24])
+	w3 := binary.BigEndian.Uint64(digest[24:32])
+	const base = uint64(len(Alphabet))
+	var encoded [maxEncodedAliasLength]byte
 	for i := range encoded {
-		if value.Cmp(zero) == 0 {
-			encoded[i] = Alphabet[0]
-			continue
-		}
-		// Aliases use the low-order base-31 digits first. The high-order digit
-		// of a 256-bit hash only covers part of the alphabet because 2^256 sits
-		// between 31^51 and 31^52; reading from the low end keeps displayed
-		// prefix positions spread across the full alphabet.
-		value.DivMod(value, base, mod)
-		encoded[i] = Alphabet[mod.Int64()]
+		var rem uint64
+		w0, rem = bits.Div64(rem, w0, base)
+		w1, rem = bits.Div64(rem, w1, base)
+		w2, rem = bits.Div64(rem, w2, base)
+		w3, rem = bits.Div64(rem, w3, base)
+		encoded[i] = Alphabet[rem]
 	}
-	return string(encoded)
+	return string(encoded[:])
 }

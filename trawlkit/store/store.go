@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -245,12 +244,6 @@ func dsn(path, pragmas string) string {
 		}
 		return path + sep + pragmas
 	}
-	if runtime.GOOS == "windows" {
-		path = filepath.ToSlash(path)
-		if filepath.VolumeName(path) != "" && !strings.HasPrefix(path, "/") {
-			path = "/" + path
-		}
-	}
 	u := url.URL{Scheme: "file", Path: path}
 	return u.String() + "?" + pragmas
 }
@@ -280,7 +273,7 @@ func ensureDBFile(path string) error {
 }
 
 func tightenDBFilePerms(path string) error {
-	if runtime.GOOS == "windows" || path == ":memory:" || strings.HasPrefix(path, "file:") {
+	if path == ":memory:" || strings.HasPrefix(path, "file:") {
 		return nil
 	}
 	if err := os.Chmod(path, 0o600); err != nil {

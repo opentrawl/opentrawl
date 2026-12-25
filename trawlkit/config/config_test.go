@@ -3,7 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -21,8 +20,7 @@ func TestWrittenTOMLIsPrivateAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
-		got := info.Mode().Perm()
+	if got := info.Mode().Perm(); got != 0o600 {
 		t.Fatalf("mode = %o", got)
 	}
 	var loaded configuration

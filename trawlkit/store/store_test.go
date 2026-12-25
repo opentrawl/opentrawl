@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -37,8 +36,7 @@ func TestOpenAppliesSchemaPragmasAndPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
-		got := info.Mode().Perm()
+	if got := info.Mode().Perm(); got != 0o600 {
 		t.Fatalf("mode = %o", got)
 	}
 }
@@ -107,12 +105,10 @@ func TestOpenReadOnlyWithoutWritingFilesHandlesAbsentPersistedAndActiveWAL(t *te
 	t.Run("cleanly closed WAL without sidecars in read-only directory", func(t *testing.T) {
 		path := walModeFixtureWithoutSidecars(t)
 		dir := filepath.Dir(path)
-		if runtime.GOOS != "windows" {
-			if err := os.Chmod(dir, 0o500); err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = os.Chmod(dir, 0o700) }()
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
 		}
+		defer func() { _ = os.Chmod(dir, 0o700) }()
 		ro, err := OpenReadOnlyWithoutWritingFiles(ctx, path)
 		if err != nil {
 			t.Fatalf("OpenReadOnlyWithoutWritingFiles on cleanly closed WAL without sidecars failed: %v", err)
@@ -151,12 +147,10 @@ func TestOpenReadOnlyWithoutWritingFilesHandlesAbsentPersistedAndActiveWAL(t *te
 		if _, err := os.Stat(path + "-shm"); err != nil {
 			t.Fatalf("expected persisted -shm after clean close: %v", err)
 		}
-		if runtime.GOOS != "windows" {
-			if err := os.Chmod(dir, 0o500); err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = os.Chmod(dir, 0o700) }()
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
 		}
+		defer func() { _ = os.Chmod(dir, 0o700) }()
 		ro, err := OpenReadOnlyWithoutWritingFiles(ctx, path)
 		if err != nil {
 			t.Fatalf("OpenReadOnlyWithoutWritingFiles on persisted WAL failed: %v", err)
@@ -207,11 +201,7 @@ func TestOpenReadOnlyWithoutWritingFilesHandlesAbsentPersistedAndActiveWAL(t *te
 func TestOpenEscapesURIReservedPathCharacters(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	name := "archive?tenant=a#frag.db"
-	if runtime.GOOS == "windows" {
-		name = "archive#frag.db"
-	}
-	path := filepath.Join(dir, name)
+	path := filepath.Join(dir, "archive?tenant=a#frag.db")
 	st, err := Open(ctx, Options{
 		Path:   path,
 		Schema: `create table things(id text primary key, value text not null);`,
@@ -296,16 +286,6 @@ func removeSQLiteSidecars(t *testing.T, path string) {
 		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
-	}
-}
-
-func TestDSNUsesAbsoluteWindowsFileURI(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("Windows-specific file URI")
-	}
-	got := dsn(`C:\Users\runner\archive.db`, "_pragma=foreign_keys(1)")
-	if !strings.HasPrefix(got, "file:///C:/Users/runner/archive.db?") {
-		t.Fatalf("dsn = %q", got)
 	}
 }
 
