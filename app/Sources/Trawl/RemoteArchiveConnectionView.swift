@@ -116,9 +116,7 @@ struct RemoteArchiveConnectionView: View {
       }
 
       HStack(spacing: 8) {
-        if (connectionStore.hasSavedBearerToken || !connectionStore.savedRemoteURLString.isEmpty)
-          && !connectionStore.isEnvironmentOverride
-        {
+        if connectionStore.hasSavedBearerToken || !connectionStore.savedRemoteURLString.isEmpty {
           Button(OperationalCopy.Connection.forgetSavedConnection, role: .destructive) {
             do {
               try connectionStore.forgetSavedRemoteArchive()

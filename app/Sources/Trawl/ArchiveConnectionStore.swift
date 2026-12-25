@@ -22,7 +22,6 @@ final class ArchiveConnectionStore {
   private(set) var savedRemoteURLString: String
   private(set) var savedRemoteOriginKey: String?
   private(set) var hasSavedBearerToken: Bool
-  private(set) var isEnvironmentOverride: Bool
   private(set) var connectionRevision: UInt64 = 0
 
   var isRemote: Bool {
@@ -59,26 +58,12 @@ final class ArchiveConnectionStore {
   init(
     runtimeConfiguration: TrawlRuntimeConfiguration,
     defaults: UserDefaults = .standard,
-    environment: [String: String] = ProcessInfo.processInfo.environment,
     accessTokenStorage: RemoteArchiveAccessTokenStorage = .forRunningApp()
   ) {
     let local = ProcessTrawlClient(configuration: runtimeConfiguration)
     self.localClient = local
     self.defaults = defaults
     self.accessTokenStorage = accessTokenStorage
-
-    if let envConfig = RemoteArchiveEndpointConfiguration.fromEnvironment(environment) {
-      self.mode = .remoteArchive(serverBaseURL: envConfig.serverBaseURL)
-      self.savedRemoteURLString = envConfig.serverBaseURL.absoluteString
-      self.savedRemoteOriginKey = RemoteArchiveEndpointConfiguration.originKey(
-        for: envConfig.serverBaseURL)
-      self.hasSavedBearerToken = true
-      self.isEnvironmentOverride = true
-      self.switchableClient = SwitchableTrawlClient(
-        initialClient: HTTPTrawlClient(configuration: envConfig)
-      )
-      return
-    }
 
     let storedURLString = defaults.string(forKey: Self.savedRemoteURLKey) ?? ""
     let parsedStoredURL = RemoteArchiveEndpointConfiguration.normalizedServerBaseURL(
@@ -89,7 +74,6 @@ final class ArchiveConnectionStore {
     self.savedRemoteOriginKey = storedOrigin
     self.hasSavedBearerToken =
       storedOrigin.map(accessTokenStorage.hasAccessToken(forOriginKey:)) ?? false
-    self.isEnvironmentOverride = false
 
     // The token itself is read only to restore a remote connection, so a Mac
     // that reads its own archive never opens secret storage at launch.
@@ -129,7 +113,6 @@ final class ArchiveConnectionStore {
   /// saved token so changing servers never reuses another host's token.
   func hasSavedBearerToken(for urlText: String) -> Bool {
     guard
-      !isEnvironmentOverride,
       hasSavedBearerToken,
       let savedRemoteOriginKey,
       let candidateURL = RemoteArchiveEndpointConfiguration.normalizedServerBaseURL(from: urlText)
@@ -159,8 +142,7 @@ final class ArchiveConnectionStore {
     let effectiveToken: String
     if !trimmedToken.isEmpty {
       effectiveToken = trimmedToken
-    } else if !isEnvironmentOverride,
-      candidateOrigin == savedRemoteOriginKey,
+    } else if candidateOrigin == savedRemoteOriginKey,
       let savedToken = accessTokenStorage.readAccessToken(forOriginKey: candidateOrigin),
       !savedToken.isEmpty
     {
@@ -185,7 +167,6 @@ final class ArchiveConnectionStore {
     savedRemoteURLString = normalizedURL.absoluteString
     savedRemoteOriginKey = candidateOrigin
     hasSavedBearerToken = true
-    isEnvironmentOverride = false
     mode = .remoteArchive(serverBaseURL: normalizedURL)
     switchableClient.replaceActiveClient(candidateClient)
     connectionRevision &+= 1
@@ -194,7 +175,6 @@ final class ArchiveConnectionStore {
   func switchToLocalMac() {
     guard isRemote else { return }
     defaults.set("local", forKey: Self.modeKey)
-    isEnvironmentOverride = false
     mode = .localMac
     switchableClient.replaceActiveClient(localClient)
     connectionRevision &+= 1
@@ -209,7 +189,6 @@ final class ArchiveConnectionStore {
     savedRemoteURLString = ""
     savedRemoteOriginKey = nil
     hasSavedBearerToken = false
-    isEnvironmentOverride = false
     if isRemote {
       mode = .localMac
       switchableClient.replaceActiveClient(localClient)

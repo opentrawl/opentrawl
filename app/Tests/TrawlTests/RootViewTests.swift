@@ -133,8 +133,7 @@ struct RootViewTests {
     let defaults = isolatedUserDefaults()
     let connectionStore = ArchiveConnectionStore(
       runtimeConfiguration: runtimeConfiguration,
-      defaults: defaults,
-      environment: [:]
+      defaults: defaults
     )
     let tempStateRoot = FileManager.default.temporaryDirectory
       .appending(path: "opentrawl-settings-test-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -207,7 +206,6 @@ struct RootViewTests {
     let store = ArchiveConnectionStore(
       runtimeConfiguration: TrawlRuntimeConfiguration(),
       defaults: defaults,
-      environment: [:],
       accessTokenStorage: .privateFiles(directory: emptyTokenDir)
     )
 
@@ -280,8 +278,7 @@ struct RootViewTests {
   @Test func switchingScopeClearsSelectionAndStaleOpenedRecord() {
     let connectionStore = ArchiveConnectionStore(
       runtimeConfiguration: TrawlRuntimeConfiguration(),
-      defaults: isolatedUserDefaults(),
-      environment: [:]
+      defaults: isolatedUserDefaults()
     )
     let searchModel = SearchModel(client: connectionStore.switchableClient)
     let telegramID = RegisteredTrawlerIdentity(registeredTrawlerIdentity: "telegram")

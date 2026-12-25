@@ -2,9 +2,6 @@ import Foundation
 import SwiftProtobuf
 
 public struct RemoteArchiveEndpointConfiguration: Sendable, Equatable {
-  public static let remoteURLEnvironmentKey = "OPENTRAWL_REMOTE_URL"
-  public static let accessTokenEnvironmentKey = "OPENTRAWL_ACCESS_TOKEN"
-
   public let serverBaseURL: URL
   public let bearerToken: String
 
@@ -80,22 +77,6 @@ public struct RemoteArchiveEndpointConfiguration: Sendable, Equatable {
     }
     let prefix = host.dropLast(".ts.net".count)
     return !prefix.isEmpty && !prefix.hasPrefix(".") && !prefix.hasSuffix(".")
-  }
-
-  public static func fromEnvironment(
-    _ environment: [String: String] = ProcessInfo.processInfo.environment
-  ) -> RemoteArchiveEndpointConfiguration? {
-    guard
-      let rawURL = environment[remoteURLEnvironmentKey],
-      let rawToken = environment[accessTokenEnvironmentKey]
-    else {
-      return nil
-    }
-    let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !token.isEmpty, let url = normalizedServerBaseURL(from: rawURL) else {
-      return nil
-    }
-    return RemoteArchiveEndpointConfiguration(serverBaseURL: url, bearerToken: token)
   }
 
   /// Normalises a pasted server address into a clean base URL. Bare hostnames
