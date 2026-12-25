@@ -93,7 +93,6 @@ func (s *Store) updateContactSnapshot(ctx context.Context, source string, contac
 	}
 	seen := make(map[string]bool, len(contacts))
 	affected := map[string]bool{}
-	var movedContacts []movedSourceContact
 	stats := SnapshotStats{}
 	for _, contact := range cleaned {
 		sourceID := sourceContactID(contact)
@@ -102,10 +101,14 @@ func (s *Store) updateContactSnapshot(ctx context.Context, source string, contac
 		}
 		seen[sourceID] = true
 		var err error
-		people, err = s.upsertSnapshotSourceContact(ctx, source, sourceID, contact, byID, people, policy, now, affected, &movedContacts, &stats)
+		people, err = s.upsertSnapshotSourceContact(ctx, source, sourceID, contact, byID, people, policy, now, affected, &stats)
 		if err != nil {
 			return SnapshotStats{}, err
 		}
+	}
+	movedContacts, err := s.joinArchivedContactsToPeopleWhoShareAnIdentifier(ctx, byID, seen, policy, now, affected)
+	if err != nil {
+		return SnapshotStats{}, err
 	}
 	if err := s.removeUnseenSourceContacts(ctx, source, existing, seen, affected, &stats); err != nil {
 		return SnapshotStats{}, err
@@ -153,12 +156,9 @@ func (s *Store) upsertSnapshotSourceContact(
 	policy contactMatchPolicy,
 	now time.Time,
 	affected map[string]bool,
-	movedContacts *[]movedSourceContact,
 	stats *SnapshotStats,
 ) ([]model.Person, error) {
 	row, found := byID[sourceID]
-	previousPersonID := row.PersonID
-	changed := false
 	if !found {
 		var err error
 		row.PersonID, people, err = s.assignPersonForNewSourceContact(ctx, people, contact, policy, now)
@@ -166,27 +166,17 @@ func (s *Store) upsertSnapshotSourceContact(
 			return people, err
 		}
 		stats.Added++
-		changed = true
 	} else if !sameSourceContact(row.Contact, contact) {
 		stats.Updated++
-		changed = true
+	} else {
+		return people, nil
 	}
 	row.Source = source
 	row.SourceID = sourceID
 	row.Contact = contact
 	row.UpdatedAt = now
-	if found {
-		if err := s.reconcileExistingSourceContactGrouping(ctx, &row, previousPersonID, policy, affected, movedContacts); err != nil {
-			return people, err
-		}
-	}
-	if err := s.saveSourceContact(ctx, row); err != nil {
-		return people, err
-	}
-	if changed {
-		affected[row.PersonID] = true
-	}
-	return people, nil
+	affected[row.PersonID] = true
+	return people, s.saveSourceContact(ctx, row)
 }
 
 func (s *Store) assignPersonForNewSourceContact(
@@ -208,27 +198,76 @@ func (s *Store) assignPersonForNewSourceContact(
 	return people[idx].ID, people, nil
 }
 
-func (s *Store) reconcileExistingSourceContactGrouping(
+// joinArchivedContactsToPeopleWhoShareAnIdentifier runs after the whole
+// snapshot is saved, so that an email address moved from one card to another is
+// compared with the cards as they are now. Finding the person to join reads
+// every contact, so only a contact that shares an identifier with somebody else
+// is looked up.
+func (s *Store) joinArchivedContactsToPeopleWhoShareAnIdentifier(
 	ctx context.Context,
-	row *sourceContactRow,
-	previousPersonID string,
+	archivedContactsByID map[string]sourceContactRow,
+	seen map[string]bool,
 	policy contactMatchPolicy,
+	now time.Time,
 	affected map[string]bool,
-	movedContacts *[]movedSourceContact,
-) error {
-	hasGroupingOverride, err := s.sourceContactHasGroupingOverride(ctx, row.Source, row.SourceID)
-	if err != nil || hasGroupingOverride {
-		return err
+) ([]movedSourceContact, error) {
+	rows, err := s.allSourceContacts(ctx)
+	if err != nil {
+		return nil, err
 	}
-	matchingPersonID, matchedExactlyOneOtherPerson, err := s.personWithUniqueStrongIdentityMatchForSourceContact(ctx, *row, policy)
-	if err != nil || !matchedExactlyOneOtherPerson {
-		return err
+	identityKeysOfRow := make([]map[string]bool, len(rows))
+	peopleByIdentityKey := map[string]map[string]bool{}
+	for index, row := range rows {
+		identityKeysOfRow[index] = sourceContactIdentityKeys(row.Contact)
+		for key := range identityKeysOfRow[index] {
+			if peopleByIdentityKey[key] == nil {
+				peopleByIdentityKey[key] = map[string]bool{}
+			}
+			peopleByIdentityKey[key][row.PersonID] = true
+		}
 	}
-	row.PersonID = matchingPersonID
-	affected[previousPersonID] = true
-	affected[matchingPersonID] = true
-	*movedContacts = append(*movedContacts, movedSourceContact{previousPersonID: previousPersonID, personID: matchingPersonID})
-	return nil
+	var movedContacts []movedSourceContact
+	for index, row := range rows {
+		archivedContact, wasArchived := archivedContactsByID[row.SourceID]
+		if !wasArchived || row.Source != archivedContact.Source || !seen[row.SourceID] {
+			continue
+		}
+		sharesAnIdentifierWithSomebodyElse := false
+		for key := range identityKeysOfRow[index] {
+			if policy.allowsIdentityKey(key) && len(peopleByIdentityKey[key]) > 1 {
+				sharesAnIdentifierWithSomebodyElse = true
+			}
+		}
+		if !sharesAnIdentifierWithSomebodyElse {
+			continue
+		}
+		hasGroupingOverride, err := s.sourceContactHasGroupingOverride(ctx, row.Source, row.SourceID)
+		if err != nil {
+			return nil, err
+		}
+		if hasGroupingOverride {
+			continue
+		}
+		matchingPersonID, matchedExactlyOneOtherPerson, err := s.personWithUniqueStrongIdentityMatchForSourceContact(ctx, row, policy)
+		if err != nil {
+			return nil, err
+		}
+		if !matchedExactlyOneOtherPerson {
+			continue
+		}
+		affected[row.PersonID] = true
+		affected[matchingPersonID] = true
+		movedContacts = append(movedContacts, movedSourceContact{previousPersonID: row.PersonID, personID: matchingPersonID})
+		row.PersonID = matchingPersonID
+		row.UpdatedAt = now
+		if err := s.saveSourceContact(ctx, row); err != nil {
+			return nil, err
+		}
+		for key := range identityKeysOfRow[index] {
+			peopleByIdentityKey[key][matchingPersonID] = true
+		}
+	}
+	return movedContacts, nil
 }
 
 // moveDescriptionsOfPeopleLeftWithoutContacts lets the owner's description of
