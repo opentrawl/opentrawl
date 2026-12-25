@@ -2,132 +2,73 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"strings"
 	"time"
 
-	"github.com/opentrawl/opentrawl/trawlers/whatsapp/internal/store/storedb"
 	"github.com/opentrawl/opentrawl/trawlkit/state"
 )
 
-func (s *Store) ReplaceAll(ctx context.Context, stats ImportStats, contacts []Contact, chats []Chat, groups []Group, participants []GroupParticipant, messages []Message) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+// ReplaceAll makes the archive hold what WhatsApp holds now.
+func (s *Store) ReplaceAll(ctx context.Context, importedAt time.Time, contacts []Contact, chats []Chat, participants []GroupParticipant, messages []Message) error {
+	return s.store.WithTx(ctx, func(tx *sql.Tx) error {
+		for _, table := range []string{"messages_fts", "messages", "group_participants", "chats", "contacts"} {
+			if _, err := tx.ExecContext(ctx, "delete from "+table); err != nil {
+				return fmt.Errorf("empty %s: %w", table, err)
+			}
+		}
+		for _, c := range contacts {
+			if _, err := tx.ExecContext(ctx, `insert into contacts(jid, phone, full_name, first_name, last_name, business_name, username, lid) values(?,?,?,?,?,?,?,?)`,
+				c.JID, c.Phone, c.FullName, c.FirstName, c.LastName, c.BusinessName, c.Username, c.LID); err != nil {
+				return fmt.Errorf("write contact: %w", err)
+			}
+		}
+		for _, c := range chats {
+			if _, err := tx.ExecContext(ctx, `insert into chats(jid, kind, name, unread_count) values(?,?,?,?)`,
+				c.JID, c.Kind, c.Name, c.UnreadCount); err != nil {
+				return fmt.Errorf("write chat: %w", err)
+			}
+		}
+		for _, p := range participants {
+			if _, err := tx.ExecContext(ctx, `insert into group_participants(group_jid, user_jid, contact_name, is_active) values(?,?,?,?)`,
+				p.GroupJID, p.UserJID, p.ContactName, boolInt(p.IsActive)); err != nil {
+				return fmt.Errorf("write group participant: %w", err)
+			}
+		}
+		if err := insertMessages(ctx, tx, messages); err != nil {
+			return err
+		}
+		return state.New(tx).Set(ctx, updateSource, updateEntityType, stateLastImportAt, importedAt.Format(time.RFC3339Nano))
+	})
+}
+
+func insertMessages(ctx context.Context, tx *sql.Tx, messages []Message) error {
+	insertMessage, err := tx.PrepareContext(ctx, `insert into messages(source_pk, chat_jid, chat_name, msg_id, sender_jid, sender_name, ts, from_me, text, raw_type, message_type, media_type, media_title, media_path, media_url, media_size) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
-	defer rollback(tx)
-	q := s.q.WithTx(tx)
-	for _, deleteQuery := range []func(context.Context) error{
-		q.DeleteMessagesFTS,
-		q.DeleteMessages,
-		q.DeleteGroupParticipants,
-		q.DeleteGroups,
-		q.DeleteChats,
-		q.DeleteContacts,
-	} {
-		if err := deleteQuery(ctx); err != nil {
-			return err
-		}
+	defer func() { _ = insertMessage.Close() }()
+	insertSearchText, err := tx.PrepareContext(ctx, `insert into messages_fts(rowid, text, chat, sender, media) values(?,?,?,?,?)`)
+	if err != nil {
+		return err
 	}
-	for _, c := range contacts {
-		err := q.InsertContact(ctx, storedb.InsertContactParams{
-			Jid:          c.JID,
-			Phone:        nullString(c.Phone),
-			FullName:     nullString(c.FullName),
-			FirstName:    nullString(c.FirstName),
-			LastName:     nullString(c.LastName),
-			BusinessName: nullString(c.BusinessName),
-			Username:     nullString(c.Username),
-			Lid:          nullString(c.LID),
-			AboutText:    nullString(c.AboutText),
-			UpdatedAt:    nullInt64(unix(c.UpdatedAt)),
-		})
-		if err != nil {
-			return err
-		}
-	}
-	for _, c := range chats {
-		err := q.InsertChat(ctx, storedb.InsertChatParams{
-			Jid:            c.JID,
-			Kind:           c.Kind,
-			Name:           nullString(c.Name),
-			LastMessageAt:  nullInt64(unix(c.LastMessageAt)),
-			UnreadCount:    int64(c.UnreadCount),
-			Archived:       int64(boolInt(c.Archived)),
-			Removed:        int64(boolInt(c.Removed)),
-			Hidden:         int64(boolInt(c.Hidden)),
-			RawSessionType: int64(c.RawSessionType),
-		})
-		if err != nil {
-			return err
-		}
-	}
-	for _, g := range groups {
-		err := q.InsertGroup(ctx, storedb.InsertGroupParams{
-			Jid:       g.JID,
-			Name:      nullString(g.Name),
-			OwnerJid:  nullString(g.OwnerJID),
-			CreatedAt: nullInt64(unix(g.CreatedAt)),
-		})
-		if err != nil {
-			return err
-		}
-	}
-	for _, p := range participants {
-		err := q.InsertParticipant(ctx, storedb.InsertParticipantParams{
-			GroupJid:    p.GroupJID,
-			UserJid:     p.UserJID,
-			ContactName: nullString(p.ContactName),
-			IsAdmin:     int64(boolInt(p.IsAdmin)),
-			IsActive:    int64(boolInt(p.IsActive)),
-		})
-		if err != nil {
-			return err
-		}
-	}
+	defer func() { _ = insertSearchText.Close() }()
 	for _, m := range messages {
-		err := q.InsertMessage(ctx, storedb.InsertMessageParams{
-			SourcePk:    m.SourcePK,
-			ChatJid:     m.ChatJID,
-			ChatName:    nullString(m.ChatName),
-			MsgID:       m.MessageID,
-			SenderJid:   nullString(m.SenderJID),
-			SenderName:  nullString(m.SenderName),
-			Ts:          unix(m.Timestamp),
-			FromMe:      int64(boolInt(m.FromMe)),
-			Text:        nullString(m.Text),
-			RawType:     int64(m.RawType),
-			MessageType: nullString(m.MessageType),
-			MediaType:   nullString(m.MediaType),
-			MediaTitle:  nullString(m.MediaTitle),
-			MediaPath:   nullString(m.MediaPath),
-			MediaUrl:    nullString(m.MediaURL),
-			MediaSize:   nullInt64(m.MediaSize),
-			Starred:     int64(boolInt(m.Starred)),
-		})
+		inserted, err := insertMessage.ExecContext(ctx,
+			m.SourcePK, m.ChatJID, m.ChatName, m.MessageID, m.SenderJID, m.SenderName, unix(m.Timestamp), boolInt(m.FromMe),
+			m.Text, m.RawType, m.MessageType, m.MediaType, m.MediaTitle, m.MediaPath, m.MediaURL, m.MediaSize)
+		if err != nil {
+			return fmt.Errorf("write message: %w", err)
+		}
+		rowID, err := inserted.LastInsertId()
 		if err != nil {
 			return err
 		}
-		err = q.InsertMessageFTS(ctx, storedb.InsertMessageFTSParams{
-			SourcePk: m.SourcePK,
-			Text:     nullString(messageTextForFullTextSearchIndex(m)),
-			Chat:     nullString(m.ChatName),
-			Sender:   nullString(m.SenderName),
-			Media:    nullString(strings.TrimSpace(m.MediaTitle + " " + m.MediaType)),
-		})
-		if err != nil {
-			return err
+		if _, err := insertSearchText.ExecContext(ctx, rowID, messageTextForFullTextSearchIndex(m), m.ChatName, m.SenderName,
+			strings.TrimSpace(m.MediaTitle+" "+m.MediaType)); err != nil {
+			return fmt.Errorf("write message search text: %w", err)
 		}
 	}
-	now := stats.FinishedAt
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	updateState := state.New(tx)
-	if err := updateState.Set(ctx, updateSource, updateEntityType, stateLastImportAt, now.Format(time.RFC3339Nano)); err != nil {
-		return err
-	}
-	if err := updateState.Set(ctx, updateSource, updateEntityType, stateSourcePath, stats.SourcePath); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }

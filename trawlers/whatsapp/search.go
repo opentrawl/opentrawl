@@ -2,7 +2,6 @@ package whatsapp
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlers/whatsapp/internal/store"
@@ -14,32 +13,17 @@ import (
 )
 
 func (c *Crawler) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, query trawlkit.Query) (*search.TrawlerSearchResponse, error) {
-	st, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	st := store.Use(req.OpenedTrawlerArchiveStore)
 	filter := store.MessageFilter{
-		Query: strings.TrimSpace(query.Text),
-		Limit: query.Limit,
+		Query:        strings.TrimSpace(query.Text),
+		PersonFilter: query.PersonFilter.ResolvedPersonFilter(),
+		Limit:        query.Limit,
 	}
 	if !query.After.IsZero() {
 		filter.After = &query.After
 	}
 	if !query.Before.IsZero() {
 		filter.Before = &query.Before
-	}
-	if resolvedPersonFilter := query.PersonFilter.ResolvedPersonFilter(); resolvedPersonFilter != nil {
-		filter.PersonFilter = trawlkit.NewResolvedSearchPersonFilter(
-			resolvedPersonFilter.PersonFilterText,
-			resolvedPersonFilter.ExactPersonFilterIdentifiers,
-		)
-	} else if unresolvedPersonFilterText := query.PersonFilter.UnresolvedPersonFilterText(); unresolvedPersonFilterText != "" {
-		keys, err := resolveWhoKeys(ctx, st, unresolvedPersonFilterText)
-		if err != nil {
-			return nil, err
-		}
-		filter.PersonFilter = trawlkit.NewUnresolvedSearchPersonFilter(unresolvedPersonFilterText)
-		filter.ResolvedPersonFilterParticipantKeys = keys
 	}
 	total, err := st.SearchCount(ctx, filter)
 	if err != nil {
@@ -171,10 +155,7 @@ func whatsappMessageHumanMediaTitle(message store.Message) string {
 }
 
 func (c *Crawler) Who(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, personQuery string) (*person.TrawlerPersonMatchResponse, error) {
-	st, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	st := store.Use(req.OpenedTrawlerArchiveStore)
 	resolution, err := st.ResolveWho(ctx, personQuery)
 	if err != nil {
 		return nil, err
@@ -184,23 +165,6 @@ func (c *Crawler) Who(ctx context.Context, req *trawlkit.TrawlerCommandExecution
 		out = append(out, whoCandidate(candidate))
 	}
 	return &person.TrawlerPersonMatchResponse{PersonMatchCandidates: out}, nil
-}
-
-func resolveWhoKeys(ctx context.Context, st *store.Store, value string) ([]string, error) {
-	resolution, err := st.ResolveWhoIdentifier(ctx, value)
-	if err != nil {
-		return nil, err
-	}
-	if len(resolution.Candidates) == 0 {
-		resolution, err = st.ResolveWho(ctx, value)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if len(resolution.Candidates) != 1 || resolution.OnlyCloseSpellingMatch() {
-		return []string{}, nil
-	}
-	return append([]string(nil), resolution.ParticipantKeys...), nil
 }
 
 func whoCandidate(candidate store.WhoCandidate) *person.TrawlerPersonMatchCandidate {
@@ -222,10 +186,7 @@ func whoCandidate(candidate store.WhoCandidate) *person.TrawlerPersonMatchCandid
 }
 
 func (c *Crawler) CountPersonMessages(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, request *person.ExactPersonMessageCountRequest) (*person.ExactPersonMessageCountResponse, error) {
-	st, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	st := store.Use(req.OpenedTrawlerArchiveStore)
 	messageCount, err := st.CountPersonMessages(ctx, request.GetExactPersonFilterIdentifiers())
 	if err != nil {
 		return nil, err

@@ -11,10 +11,7 @@ import (
 )
 
 func (c *Crawler) PeopleSnapshot(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*person.TrawlerPeopleSnapshot, error) {
-	st, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(err)
-	}
+	st := store.Use(req.OpenedTrawlerArchiveStore)
 	peopleWithMessageActivity, err := st.PersonIdentitiesWithMessageActivityForPeopleSnapshot(ctx)
 	if err != nil {
 		return nil, err

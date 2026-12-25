@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"sort"
 	"strings"
 
@@ -12,10 +11,6 @@ import (
 )
 
 func (s *Store) MessageByID(ctx context.Context, messageID string) (Message, error) {
-	messageID = strings.TrimSpace(messageID)
-	if messageID == "" {
-		return Message{}, errors.New("message id required")
-	}
 	messages, err := scanMessages(ctx, s.db, "select "+messageSelectColumns+" from messages where msg_id = ? order by ts desc, source_pk desc limit 1", messageID)
 	if err != nil {
 		return Message{}, err

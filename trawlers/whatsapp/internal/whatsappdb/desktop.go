@@ -14,12 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/opentrawl/opentrawl/trawlers/whatsapp/internal/sqlitedsn"
 	"github.com/opentrawl/opentrawl/trawlers/whatsapp/internal/store"
 	"github.com/opentrawl/opentrawl/trawlkit/cache"
-
-	// C SQLite via cgo, matching trawlkit/store. Requires -tags sqlite_fts5.
-	_ "github.com/mattn/go-sqlite3"
+	ckstore "github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
 const (
@@ -38,7 +35,6 @@ type Snapshot struct {
 type WhatsAppDesktopSnapshot struct {
 	Contacts     []store.Contact
 	Chats        []store.Chat
-	Groups       []store.Group
 	Participants []store.GroupParticipant
 	Messages     []store.Message
 	MediaCount   int
@@ -47,7 +43,6 @@ type WhatsAppDesktopSnapshot struct {
 type ImportOptions struct {
 	SourcePath string
 	CopyMedia  bool
-	MediaRoot  string
 	Progress   func(ImportProgress)
 }
 
@@ -90,17 +85,17 @@ func Extract(ctx context.Context, snap Snapshot) (WhatsAppDesktopSnapshot, error
 	if err != nil {
 		return WhatsAppDesktopSnapshot{}, err
 	}
-	chats, groups, participants, messages, mediaCount, err := readChats(ctx, filepath.Join(snap.Root, chatDBName), snap.SourcePath, names)
+	chats, participants, messages, mediaCount, err := readChats(ctx, filepath.Join(snap.Root, chatDBName), snap.SourcePath, names)
 	if err != nil {
 		return WhatsAppDesktopSnapshot{}, err
 	}
-	return WhatsAppDesktopSnapshot{Contacts: contacts, Chats: chats, Groups: groups, Participants: participants, Messages: messages, MediaCount: mediaCount}, nil
+	return WhatsAppDesktopSnapshot{Contacts: contacts, Chats: chats, Participants: participants, Messages: messages, MediaCount: mediaCount}, nil
 }
 
 func ImportWithOptions(ctx context.Context, st *store.Store, opts ImportOptions) (store.ImportStats, error) {
 	sourcePath := defaultedPath(opts.SourcePath)
 	started := time.Now()
-	stats := store.ImportStats{SourcePath: sourcePath, DBPath: st.Path(), StartedAt: time.Now().UTC()}
+	var stats store.ImportStats
 	reportImportProgress(opts.Progress, 0, 5, "starting update")
 	reportImportProgress(opts.Progress, 1, 5, "snapshotting WhatsApp databases")
 	snapshotStarted := time.Now()
@@ -120,28 +115,19 @@ func ImportWithOptions(ctx context.Context, st *store.Store, opts ImportOptions)
 	if opts.CopyMedia {
 		reportImportProgress(opts.Progress, 3, 5, "copying media")
 		mediaStarted := time.Now()
-		mediaRoot := opts.MediaRoot
-		if strings.TrimSpace(mediaRoot) == "" {
-			mediaRoot = filepath.Join(filepath.Dir(st.Path()), "media")
-		}
-		copied, missing, err := copyArchiveMedia(data.Messages, sourcePath, mediaRoot)
+		err := copyArchiveMedia(data.Messages, sourcePath, filepath.Join(filepath.Dir(st.Path()), "media"))
 		stats.MediaElapsed = time.Since(mediaStarted)
 		if err != nil {
 			return stats, err
 		}
-		stats.MediaCopied = copied
-		stats.MediaMissing = missing
 	}
 	stats.Chats = len(data.Chats)
-	stats.Contacts = len(data.Contacts)
-	stats.Groups = len(data.Groups)
 	stats.Participants = len(data.Participants)
 	stats.Messages = len(data.Messages)
 	stats.MediaMessages = data.MediaCount
-	stats.FinishedAt = time.Now().UTC()
 	reportImportProgress(opts.Progress, 4, 5, "writing archive indexes")
 	writeStarted := time.Now()
-	if err := st.ReplaceAll(ctx, stats, data.Contacts, data.Chats, data.Groups, data.Participants, data.Messages); err != nil {
+	if err := st.ReplaceAll(ctx, time.Now().UTC(), data.Contacts, data.Chats, data.Participants, data.Messages); err != nil {
 		return stats, err
 	}
 	stats.WriteElapsed = time.Since(writeStarted)
@@ -156,14 +142,12 @@ func reportImportProgress(progress func(ImportProgress), done, total int64, mess
 	}
 }
 
-func copyArchiveMedia(messages []store.Message, sourceRoot, mediaRoot string) (int, int, error) {
+func copyArchiveMedia(messages []store.Message, sourceRoot, mediaRoot string) error {
 	type result struct {
 		path    string
 		missing bool
 	}
 	seen := map[string]result{}
-	copied := 0
-	missing := 0
 	for i := range messages {
 		src := strings.TrimSpace(messages[i].MediaPath)
 		if src == "" {
@@ -177,21 +161,19 @@ func copyArchiveMedia(messages []store.Message, sourceRoot, mediaRoot string) (i
 		}
 		dest, err := archiveMediaPath(sourceRoot, mediaRoot, src)
 		if err != nil {
-			return copied, missing, err
+			return err
 		}
 		if err := copyMediaFile(src, dest); err != nil {
 			if os.IsNotExist(err) {
-				missing++
 				seen[src] = result{missing: true}
 				continue
 			}
-			return copied, missing, err
+			return err
 		}
-		copied++
 		seen[src] = result{path: dest}
 		messages[i].MediaPath = dest
 	}
-	return copied, missing, nil
+	return nil
 }
 
 func archiveMediaPath(sourceRoot, mediaRoot, src string) (string, error) {
@@ -240,15 +222,15 @@ func copyMediaFile(src, dest string) error {
 }
 
 func readContacts(ctx context.Context, path string) ([]store.Contact, map[string]string, error) {
-	db, closeFn, err := openReadOnly(ctx, path)
+	contactsDatabase, err := ckstore.OpenForeignReadOnly(ctx, path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, map[string]string{}, nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, map[string]string{}, nil
-		}
 		return nil, nil, err
 	}
-	defer closeFn()
-	rows, err := db.QueryContext(ctx, `select coalesce(ZWHATSAPPID,''), coalesce(ZPHONENUMBER,''), coalesce(ZFULLNAME,''), coalesce(ZGIVENNAME,''), coalesce(ZLASTNAME,''), coalesce(ZBUSINESSNAME,''), coalesce(ZUSERNAME,''), coalesce(ZLID,''), coalesce(ZABOUTTEXT,''), cast(ZLASTUPDATED as real) from ZWAADDRESSBOOKCONTACT`)
+	defer func() { _ = contactsDatabase.Close() }()
+	rows, err := contactsDatabase.DB().QueryContext(ctx, `select coalesce(ZWHATSAPPID,''), coalesce(ZPHONENUMBER,''), coalesce(ZFULLNAME,''), coalesce(ZGIVENNAME,''), coalesce(ZLASTNAME,''), coalesce(ZBUSINESSNAME,''), coalesce(ZUSERNAME,''), coalesce(ZLID,'') from ZWAADDRESSBOOKCONTACT`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -257,14 +239,12 @@ func readContacts(ctx context.Context, path string) ([]store.Contact, map[string
 	names := map[string]string{}
 	for rows.Next() {
 		var c store.Contact
-		var updated sql.NullFloat64
-		if err := rows.Scan(&c.JID, &c.Phone, &c.FullName, &c.FirstName, &c.LastName, &c.BusinessName, &c.Username, &c.LID, &c.AboutText, &updated); err != nil {
+		if err := rows.Scan(&c.JID, &c.Phone, &c.FullName, &c.FirstName, &c.LastName, &c.BusinessName, &c.Username, &c.LID); err != nil {
 			return nil, nil, err
 		}
 		if c.JID == "" {
 			continue
 		}
-		c.UpdatedAt = appleNullTime(updated)
 		contacts = append(contacts, c)
 		name := bestName(c.FullName, c.BusinessName, c.Username, c.FirstName, c.Phone, c.JID)
 		names[c.JID] = name
@@ -277,34 +257,31 @@ func readContacts(ctx context.Context, path string) ([]store.Contact, map[string
 	return contacts, names, rows.Err()
 }
 
-func readChats(ctx context.Context, path, sourceRoot string, names map[string]string) ([]store.Chat, []store.Group, []store.GroupParticipant, []store.Message, int, error) {
-	db, closeFn, err := openReadOnly(ctx, path)
+func readChats(ctx context.Context, path, sourceRoot string, names map[string]string) ([]store.Chat, []store.GroupParticipant, []store.Message, int, error) {
+	chatDatabase, err := ckstore.OpenForeignReadOnly(ctx, path)
 	if err != nil {
-		return nil, nil, nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
-	defer closeFn()
+	defer func() { _ = chatDatabase.Close() }()
+	db := chatDatabase.DB()
 	profileNames, err := readProfilePushNameRows(ctx, db)
 	if err != nil {
-		return nil, nil, nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	mergeMissingNames(names, profileNames)
 	chats, err := readChatRows(ctx, db)
 	if err != nil {
-		return nil, nil, nil, nil, 0, err
-	}
-	groups, err := readGroupRows(ctx, db)
-	if err != nil {
-		return nil, nil, nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	participants, err := readParticipantRows(ctx, db)
 	if err != nil {
-		return nil, nil, nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	messages, mediaCount, err := readMessageRows(ctx, db, sourceRoot, names)
 	if err != nil {
-		return nil, nil, nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
-	return chats, groups, participants, messages, mediaCount, nil
+	return chats, participants, messages, mediaCount, nil
 }
 
 func readProfilePushNameRows(ctx context.Context, db *sql.DB) (map[string]string, error) {
@@ -338,7 +315,7 @@ func mergeMissingNames(dst, src map[string]string) {
 }
 
 func readChatRows(ctx context.Context, db *sql.DB) ([]store.Chat, error) {
-	rows, err := db.QueryContext(ctx, `select coalesce(c.ZCONTACTJID,''), coalesce(c.ZPARTNERNAME,''), cast(c.ZLASTMESSAGEDATE as real), coalesce(c.ZUNREADCOUNT,0), coalesce(c.ZARCHIVED,0), coalesce(c.ZREMOVED,0), coalesce(c.ZHIDDEN,0), coalesce(c.ZSESSIONTYPE,0), count(m.Z_PK) from ZWACHATSESSION c left join ZWAMESSAGE m on m.ZCHATSESSION=c.Z_PK group by c.Z_PK`)
+	rows, err := db.QueryContext(ctx, `select coalesce(c.ZCONTACTJID,''), coalesce(c.ZPARTNERNAME,''), cast(c.ZLASTMESSAGEDATE as real), coalesce(c.ZUNREADCOUNT,0), coalesce(c.ZSESSIONTYPE,0) from ZWACHATSESSION c order by c.Z_PK`)
 	if err != nil {
 		return nil, err
 	}
@@ -347,8 +324,7 @@ func readChatRows(ctx context.Context, db *sql.DB) ([]store.Chat, error) {
 	for rows.Next() {
 		var c store.Chat
 		var last sql.NullFloat64
-		var archived, removed, hidden int
-		if err := rows.Scan(&c.JID, &c.Name, &last, &c.UnreadCount, &archived, &removed, &hidden, &c.RawSessionType, &c.MessageCount); err != nil {
+		if err := rows.Scan(&c.JID, &c.Name, &last, &c.UnreadCount, &c.RawSessionType); err != nil {
 			return nil, err
 		}
 		if c.JID == "" {
@@ -356,9 +332,6 @@ func readChatRows(ctx context.Context, db *sql.DB) ([]store.Chat, error) {
 		}
 		c.Kind = chatKind(c.JID, c.RawSessionType)
 		c.LastMessageAt = appleNullTime(last)
-		c.Archived = archived != 0
-		c.Removed = removed != 0
-		c.Hidden = hidden != 0
 		if existing, ok := merged[c.JID]; ok {
 			merged[c.JID] = mergeChatRows(existing, c)
 			continue
@@ -383,7 +356,6 @@ func mergeChatRows(existing, candidate store.Chat) store.Chat {
 		merged = candidate
 		older = existing
 	}
-	merged.MessageCount += older.MessageCount
 	if merged.Name == "" {
 		merged.Name = older.Name
 	}
@@ -394,56 +366,8 @@ func mergeChatRows(existing, candidate store.Chat) store.Chat {
 	return merged
 }
 
-func readGroupRows(ctx context.Context, db *sql.DB) ([]store.Group, error) {
-	rows, err := db.QueryContext(ctx, `select coalesce(c.ZCONTACTJID,''), coalesce(c.ZPARTNERNAME,''), coalesce(g.ZOWNERJID,''), cast(g.ZCREATIONDATE as real) from ZWAGROUPINFO g join ZWACHATSESSION c on c.Z_PK=g.ZCHATSESSION`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	merged := map[string]store.Group{}
-	for rows.Next() {
-		var g store.Group
-		var created sql.NullFloat64
-		if err := rows.Scan(&g.JID, &g.Name, &g.OwnerJID, &created); err != nil {
-			return nil, err
-		}
-		if g.JID == "" {
-			continue
-		}
-		g.CreatedAt = appleNullTime(created)
-		if existing, ok := merged[g.JID]; ok {
-			merged[g.JID] = mergeGroupRows(existing, g)
-			continue
-		}
-		merged[g.JID] = g
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	out := make([]store.Group, 0, len(merged))
-	for _, group := range merged {
-		out = append(out, group)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].JID < out[j].JID })
-	return out, nil
-}
-
-func mergeGroupRows(existing, candidate store.Group) store.Group {
-	merged := existing
-	if merged.Name == "" {
-		merged.Name = candidate.Name
-	}
-	if merged.OwnerJID == "" {
-		merged.OwnerJID = candidate.OwnerJID
-	}
-	if merged.CreatedAt.IsZero() || (!candidate.CreatedAt.IsZero() && candidate.CreatedAt.Before(merged.CreatedAt)) {
-		merged.CreatedAt = candidate.CreatedAt
-	}
-	return merged
-}
-
 func readParticipantRows(ctx context.Context, db *sql.DB) ([]store.GroupParticipant, error) {
-	rows, err := db.QueryContext(ctx, `select coalesce(c.ZCONTACTJID,''), coalesce(gm.ZMEMBERJID,''), coalesce(gm.ZCONTACTNAME,''), coalesce(gm.ZISADMIN,0), coalesce(gm.ZISACTIVE,0) from ZWAGROUPMEMBER gm join ZWACHATSESSION c on c.Z_PK=gm.ZCHATSESSION`)
+	rows, err := db.QueryContext(ctx, `select coalesce(c.ZCONTACTJID,''), coalesce(gm.ZMEMBERJID,''), coalesce(gm.ZCONTACTNAME,''), coalesce(gm.ZISACTIVE,0) from ZWAGROUPMEMBER gm join ZWACHATSESSION c on c.Z_PK=gm.ZCHATSESSION`)
 	if err != nil {
 		return nil, err
 	}
@@ -451,14 +375,13 @@ func readParticipantRows(ctx context.Context, db *sql.DB) ([]store.GroupParticip
 	merged := map[string]store.GroupParticipant{}
 	for rows.Next() {
 		var p store.GroupParticipant
-		var admin, active int
-		if err := rows.Scan(&p.GroupJID, &p.UserJID, &p.ContactName, &admin, &active); err != nil {
+		var active int
+		if err := rows.Scan(&p.GroupJID, &p.UserJID, &p.ContactName, &active); err != nil {
 			return nil, err
 		}
 		if p.GroupJID == "" || p.UserJID == "" {
 			continue
 		}
-		p.IsAdmin = admin != 0
 		p.IsActive = active != 0
 		key := p.GroupJID + "\x00" + p.UserJID
 		if existing, ok := merged[key]; ok {
@@ -488,21 +411,16 @@ func mergeParticipantRows(existing, candidate store.GroupParticipant) store.Grou
 	if merged.ContactName == "" {
 		merged.ContactName = candidate.ContactName
 	}
-	merged.IsAdmin = merged.IsAdmin || candidate.IsAdmin
 	merged.IsActive = merged.IsActive || candidate.IsActive
 	return merged
 }
 
 func readMessageRows(ctx context.Context, db *sql.DB, sourceRoot string, names map[string]string) ([]store.Message, int, error) {
-	// ZWAMESSAGE.ZPUSHNAME and ZWAGROUPMEMBER.ZFIRSTNAME are deliberately
-	// not read. In the current WhatsApp Desktop schema both columns carry
-	// base64-encoded protobuf message metadata, never names (checked against
-	// a live ChatStorage.sqlite, 2026-07-05: all 11,134 non-empty ZPUSHNAME
-	// values and all 20 non-empty ZFIRSTNAME values were protobuf blobs).
-	// Push names live in ZWAPROFILEPUSHNAME, already merged into names.
+	// ZWAMESSAGE.ZPUSHNAME and ZWAGROUPMEMBER.ZFIRSTNAME hold base64-encoded
+	// protobuf metadata, not names. Push names are in ZWAPROFILEPUSHNAME.
 	rows, err := db.QueryContext(ctx, `
 select m.Z_PK, coalesce(c.ZCONTACTJID,''), coalesce(c.ZPARTNERNAME,''), coalesce(m.ZSTANZAID,''), coalesce(m.ZISFROMME,0), cast(m.ZMESSAGEDATE as real),
-       coalesce(m.ZTEXT,''), coalesce(m.ZMESSAGETYPE,0), coalesce(m.ZSTARRED,0), coalesce(m.ZFROMJID,''),
+       coalesce(m.ZTEXT,''), coalesce(m.ZMESSAGETYPE,0), coalesce(m.ZFROMJID,''),
        coalesce(gm.ZMEMBERJID,''), coalesce(gm.ZCONTACTNAME,''),
        coalesce(mi.ZMEDIALOCALPATH,''), coalesce(mi.ZMEDIAURL,''), coalesce(mi.ZTITLE,''), coalesce(mi.ZVCARDNAME,''), coalesce(mi.ZFILESIZE,0)
 from ZWAMESSAGE m
@@ -519,9 +437,9 @@ order by m.ZMESSAGEDATE asc, m.Z_PK asc`)
 	for rows.Next() {
 		var m store.Message
 		var msgDate sql.NullFloat64
-		var fromMe, starred int
+		var fromMe int
 		var fromJID, memberJID, memberName, mediaPath, mediaURL, mediaTitle, vcardName string
-		if err := rows.Scan(&m.SourcePK, &m.ChatJID, &m.ChatName, &m.MessageID, &fromMe, &msgDate, &m.Text, &m.RawType, &starred, &fromJID, &memberJID, &memberName, &mediaPath, &mediaURL, &mediaTitle, &vcardName, &m.MediaSize); err != nil {
+		if err := rows.Scan(&m.SourcePK, &m.ChatJID, &m.ChatName, &m.MessageID, &fromMe, &msgDate, &m.Text, &m.RawType, &fromJID, &memberJID, &memberName, &mediaPath, &mediaURL, &mediaTitle, &vcardName, &m.MediaSize); err != nil {
 			return nil, 0, err
 		}
 		if m.ChatJID == "" || m.MessageID == "" {
@@ -529,7 +447,6 @@ order by m.ZMESSAGEDATE asc, m.Z_PK asc`)
 		}
 		m.Timestamp = appleNullTime(msgDate)
 		m.FromMe = fromMe != 0
-		m.Starred = starred != 0
 		m.MessageType = messageType(m.RawType)
 		m.MediaType = mediaType(m.RawType)
 		m.MediaTitle = firstNonEmpty(mediaTitle, vcardName)
@@ -698,34 +615,6 @@ func defaultedPath(path string) string {
 		return path
 	}
 	return DefaultPath()
-}
-
-func openReadOnly(ctx context.Context, path string) (*sql.DB, func(), error) {
-	if _, err := os.Stat(path); err != nil {
-		return nil, nil, err
-	}
-	dsn := sqlitedsn.File(
-		path,
-		sqlitedsn.P("mode", "ro"),
-		sqlitedsn.P("_query_only", "1"),
-		sqlitedsn.P("_busy_timeout", "5000"),
-	)
-	db, err := sql.Open("sqlite3", dsn)
-	if err != nil {
-		return nil, nil, err
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return nil, nil, err
-	}
-	// temp_store has no DSN form in the cgo driver; the pool holds one conn.
-	if _, err := db.ExecContext(ctx, "pragma temp_store = MEMORY"); err != nil {
-		_ = db.Close()
-		return nil, nil, err
-	}
-	return db, func() { _ = db.Close() }, nil
 }
 
 func appleNullTime(v sql.NullFloat64) time.Time {

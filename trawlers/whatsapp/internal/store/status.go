@@ -4,124 +4,57 @@ import (
 	"context"
 	"time"
 
-	"github.com/opentrawl/opentrawl/trawlers/whatsapp/internal/store/storedb"
 	"github.com/opentrawl/opentrawl/trawlkit/state"
 )
 
 func (s *Store) Status(ctx context.Context) (Status, error) {
-	out := Status{DBPath: s.path}
-	var err error
-	if out.Chats, err = countInt(ctx, s.q.CountChats); err != nil {
-		return out, err
+	var out Status
+	var newestMessageUnix int64
+	if err := s.db.QueryRowContext(ctx, `select (select count(*) from chats), count(*), coalesce(max(ts), 0) from messages`).
+		Scan(&out.Chats, &out.Messages, &newestMessageUnix); err != nil {
+		return Status{}, err
 	}
-	if out.UnreadChats, err = countInt(ctx, s.q.CountUnreadChats); err != nil {
-		return out, err
-	}
-	if out.UnreadMessages, err = countInt(ctx, s.q.CountUnreadMessages); err != nil {
-		return out, err
-	}
-	if out.Contacts, err = countInt(ctx, s.q.CountContacts); err != nil {
-		return out, err
-	}
-	if out.Groups, err = countInt(ctx, s.q.CountGroups); err != nil {
-		return out, err
-	}
-	if out.Participants, err = countInt(ctx, s.q.CountParticipants); err != nil {
-		return out, err
-	}
-	if out.Messages, err = countInt(ctx, s.q.CountMessages); err != nil {
-		return out, err
-	}
-	if out.MediaMessages, err = countInt(ctx, s.q.CountMediaMessages); err != nil {
-		return out, err
-	}
-	bounds, err := s.q.GetMessageTimeBounds(ctx)
-	if err != nil {
-		return out, err
-	}
-	out.OldestMessage = fromUnix(bounds.OldestTs)
-	out.NewestMessage = fromUnix(bounds.NewestTs)
-	updateState := state.New(s.db)
-	if rec, ok, err := updateState.Get(ctx, updateSource, updateEntityType, stateLastImportAt); err == nil && ok {
+	out.NewestMessage = fromUnix(newestMessageUnix)
+	if rec, ok, err := state.New(s.db).Get(ctx, updateSource, updateEntityType, stateLastImportAt); err == nil && ok {
 		if t, terr := time.Parse(time.RFC3339Nano, rec.Value); terr == nil {
 			out.LastImportAt = t
 		}
 	}
-	if rec, ok, err := updateState.Get(ctx, updateSource, updateEntityType, stateSourcePath); err == nil && ok {
-		out.LastSource = rec.Value
-	}
 	return out, nil
 }
 
-func (s *Store) ListChats(ctx context.Context, limit int) ([]Chat, error) {
-	return s.listChats(ctx, ChatFilter{Limit: limit})
-}
-
-func (s *Store) ListUnreadChats(ctx context.Context, limit int) ([]Chat, error) {
-	return s.listChats(ctx, ChatFilter{Limit: limit, OnlyUnread: true})
-}
-
-func (s *Store) listChats(ctx context.Context, filter ChatFilter) ([]Chat, error) {
-	// limit <= 0 means everything; SQLite reads LIMIT -1 as no limit.
-	if filter.Limit <= 0 {
-		filter.Limit = -1
+// ListChats lists the conversations with the newest message first. A limit of
+// zero lists them all.
+func (s *Store) ListChats(ctx context.Context, limit int, onlyUnread bool) ([]Chat, error) {
+	if limit <= 0 {
+		limit = -1 // SQLite reads this as no limit.
 	}
-	if filter.OnlyUnread {
-		rows, err := s.q.ListUnreadChats(ctx, int64(filter.Limit))
-		if err != nil {
-			return nil, err
-		}
-		out := make([]Chat, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, unreadChatFromRow(row))
-		}
-		return out, nil
+	unreadCondition := ""
+	if onlyUnread {
+		unreadCondition = "where c.unread_count > 0"
 	}
-	rows, err := s.q.ListChats(ctx, int64(filter.Limit))
+	rows, err := s.db.QueryContext(ctx, `
+select c.jid, c.kind, c.name, c.unread_count, coalesce(max(m.ts), 0) as last_message_at
+from chats c
+left join messages m on m.chat_jid = c.jid
+`+unreadCondition+`
+group by c.jid
+order by last_message_at desc
+limit ?`, limit)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Chat, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, chatFromRow(row))
+	defer func() { _ = rows.Close() }()
+	var chats []Chat
+	for rows.Next() {
+		var chat Chat
+		var lastMessageUnix int64
+		if err := rows.Scan(&chat.JID, &chat.Kind, &chat.Name, &chat.UnreadCount, &lastMessageUnix); err != nil {
+			return nil, err
+		}
+		chat.Name = normalizeWhoIdentity(chat.Name)
+		chat.LastMessageAt = fromUnix(lastMessageUnix)
+		chats = append(chats, chat)
 	}
-	return out, nil
-}
-
-func countInt(ctx context.Context, count func(context.Context) (int64, error)) (int, error) {
-	v, err := count(ctx)
-	if err != nil {
-		return 0, err
-	}
-	return int(v), nil
-}
-
-func chatFromRow(row storedb.ListChatsRow) Chat {
-	return Chat{
-		JID:            row.Jid,
-		Kind:           row.Kind,
-		Name:           normalizeWhoIdentity(row.Name),
-		LastMessageAt:  fromUnix(row.LastMessageAt),
-		UnreadCount:    int(row.UnreadCount),
-		Archived:       row.Archived != 0,
-		Removed:        row.Removed != 0,
-		Hidden:         row.Hidden != 0,
-		RawSessionType: int(row.RawSessionType),
-		MessageCount:   int(row.MessageCount),
-	}
-}
-
-func unreadChatFromRow(row storedb.ListUnreadChatsRow) Chat {
-	return Chat{
-		JID:            row.Jid,
-		Kind:           row.Kind,
-		Name:           normalizeWhoIdentity(row.Name),
-		LastMessageAt:  fromUnix(row.LastMessageAt),
-		UnreadCount:    int(row.UnreadCount),
-		Archived:       row.Archived != 0,
-		Removed:        row.Removed != 0,
-		Hidden:         row.Hidden != 0,
-		RawSessionType: int(row.RawSessionType),
-		MessageCount:   int(row.MessageCount),
-	}
+	return chats, rows.Err()
 }

@@ -18,8 +18,8 @@ import (
 const heartbeatEvery = 30 * time.Second
 
 func (c *Crawler) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*updatecontract.TrawlerArchiveUpdateReport, error) {
-	st, err := store.Use(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
+	st := store.Use(req.OpenedTrawlerArchiveStore)
+	if err := st.ApplySchema(ctx); err != nil {
 		return nil, err
 	}
 	progress, stopProgress := importProgress(req)

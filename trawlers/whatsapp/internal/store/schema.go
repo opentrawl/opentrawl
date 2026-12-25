@@ -1,18 +1,11 @@
 package store
 
-// Current archive schema. Keep internal/store/sqlc/schema.sql in update when
-// changing archive tables used by generated queries.
 const schemaSQL = `
 create table if not exists chats (
 	jid text primary key,
 	kind text not null,
 	name text,
-	last_message_at integer,
-	unread_count integer not null default 0,
-	archived integer not null default 0,
-	removed integer not null default 0,
-	hidden integer not null default 0,
-	raw_session_type integer not null default 0
+	unread_count integer not null default 0
 );
 
 create table if not exists contacts (
@@ -23,23 +16,13 @@ create table if not exists contacts (
 	last_name text,
 	business_name text,
 	username text,
-	lid text,
-	about_text text,
-	updated_at integer
-);
-
-create table if not exists groups (
-	jid text primary key,
-	name text,
-	owner_jid text,
-	created_at integer
+	lid text
 );
 
 create table if not exists group_participants (
 	group_jid text not null,
 	user_jid text not null,
 	contact_name text,
-	is_admin integer not null default 0,
 	is_active integer not null default 0,
 	primary key (group_jid, user_jid)
 );
@@ -61,8 +44,7 @@ create table if not exists messages (
 	media_title text,
 	media_path text,
 	media_url text,
-	media_size integer,
-	starred integer not null default 0
+	media_size integer
 );
 
 create index if not exists idx_messages_chat_ts on messages(chat_jid, ts);

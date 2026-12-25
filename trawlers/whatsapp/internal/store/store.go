@@ -3,11 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"strings"
 	"time"
 
-	"github.com/opentrawl/opentrawl/trawlers/whatsapp/internal/store/storedb"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	"github.com/opentrawl/opentrawl/trawlkit/state"
@@ -20,31 +18,21 @@ import (
 )
 
 const (
-	maxJSONUnixSecond = 253402300799 // 9999-12-31T23:59:59Z, the largest time.Time JSON can marshal.
-
 	MessageRefPrefix = "whatsapp:msg/"
 	// ChatRefPrefix is the provider-native prefix for a canonical conversation record.
 	ChatRefPrefix = "whatsapp:chat/"
 	ownerWhoKey   = "owner:me"
 
-	// Update-state lives in the one trawlkit state.Store. Scalar update
-	// markers sit under entity_type "update"; the short-ref fingerprint, which is
-	// derived from the archive, sits under "derived".
 	updateSource      = "whatsapp"
 	updateEntityType  = "update"
-	derivedEntityType = "derived"
 	stateLastImportAt = "last_import_at"
-	stateSourcePath   = "source_path"
 
-	messageSelectColumns = `source_pk, chat_jid, chat_name, msg_id, sender_jid, sender_name, ts, from_me, text, raw_type, message_type, media_type, media_title, media_path, media_url, media_size, starred, coalesce((select kind from chats where jid = messages.chat_jid), '') as chat_kind, '' as snippet`
-	messageScanColumns   = `source_pk, chat_jid, chat_name, msg_id, sender_jid, sender_name, ts, from_me, text, raw_type, message_type, media_type, media_title, media_path, media_url, media_size, starred, chat_kind, snippet`
+	messageSelectColumns = `source_pk, chat_jid, chat_name, msg_id, sender_jid, sender_name, ts, from_me, text, raw_type, message_type, media_type, media_title, media_path, media_url, media_size, coalesce((select kind from chats where jid = messages.chat_jid), '') as chat_kind`
 )
 
 type Store struct {
 	store *ckstore.Store
 	db    *sql.DB
-	q     *storedb.Queries
-	path  string
 }
 
 func ChatRef(jid string) string {
@@ -56,62 +44,38 @@ func ChatRef(jid string) string {
 }
 
 type ImportStats struct {
-	SourcePath      string        `json:"source_path"`
-	DBPath          string        `json:"db_path"`
-	Chats           int           `json:"chats"`
-	Contacts        int           `json:"contacts"`
-	Groups          int           `json:"groups"`
-	Participants    int           `json:"participants"`
-	Messages        int           `json:"messages"`
-	MediaMessages   int           `json:"media_messages"`
-	MediaCopied     int           `json:"media_copied,omitempty"`
-	MediaMissing    int           `json:"media_missing,omitempty"`
-	StartedAt       time.Time     `json:"started_at"`
-	FinishedAt      time.Time     `json:"finished_at"`
-	TotalElapsed    time.Duration `json:"-"`
-	SnapshotElapsed time.Duration `json:"-"`
-	ExtractElapsed  time.Duration `json:"-"`
-	MediaElapsed    time.Duration `json:"-"`
-	WriteElapsed    time.Duration `json:"-"`
+	Chats           int
+	Participants    int
+	Messages        int
+	MediaMessages   int
+	TotalElapsed    time.Duration
+	SnapshotElapsed time.Duration
+	ExtractElapsed  time.Duration
+	MediaElapsed    time.Duration
+	WriteElapsed    time.Duration
 }
 
 type Status struct {
-	DBPath         string    `json:"db_path"`
-	Chats          int       `json:"chats"`
-	UnreadChats    int       `json:"unread_chats"`
-	UnreadMessages int       `json:"unread_messages"`
-	Contacts       int       `json:"contacts"`
-	Groups         int       `json:"groups"`
-	Participants   int       `json:"participants"`
-	Messages       int       `json:"messages"`
-	MediaMessages  int       `json:"media_messages"`
-	OldestMessage  time.Time `json:"oldest_message,omitzero"`
-	NewestMessage  time.Time `json:"newest_message,omitzero"`
-	LastImportAt   time.Time `json:"last_import_at,omitzero"`
-	LastSource     string    `json:"last_source,omitempty"`
+	Chats         int
+	Messages      int
+	NewestMessage time.Time
+	LastImportAt  time.Time
 }
 
+// Chat is one conversation. The import merges the sessions WhatsApp keeps for
+// it with RawSessionType, which the archive does not store.
 type Chat struct {
 	JID            string
 	Kind           string
 	Name           string
 	LastMessageAt  time.Time
 	UnreadCount    int
-	Archived       bool
-	Removed        bool
-	Hidden         bool
 	RawSessionType int
-	MessageCount   int
 }
 
 type ConversationParticipantIdentity struct {
 	PersonDisplayName                                    string
 	ExactPersonFilterIdentifiersObservedByTrawlerArchive []*person.ExactPersonFilterIdentifier
-}
-
-type ChatFilter struct {
-	Limit      int
-	OnlyUnread bool
 }
 
 type Contact struct {
@@ -123,46 +87,34 @@ type Contact struct {
 	BusinessName string
 	Username     string
 	LID          string
-	AboutText    string
-	UpdatedAt    time.Time
-}
-
-type Group struct {
-	JID       string
-	Name      string
-	OwnerJID  string
-	CreatedAt time.Time
 }
 
 type GroupParticipant struct {
 	GroupJID    string
 	UserJID     string
 	ContactName string
-	IsAdmin     bool
 	IsActive    bool
 }
 
 type Message struct {
-	SourcePK      int64                `json:"source_pk"`
-	ChatJID       string               `json:"chat_jid"`
-	ChatName      string               `json:"chat_name,omitempty"`
-	ChatKind      string               `json:"chat_kind,omitempty"`
-	MessageID     string               `json:"message_id"`
-	SenderJID     string               `json:"sender_jid,omitempty"`
-	SenderName    string               `json:"sender_name,omitempty"`
-	Timestamp     time.Time            `json:"timestamp"`
-	FromMe        bool                 `json:"from_me"`
-	Text          string               `json:"text,omitempty"`
-	RawType       int                  `json:"raw_type"`
-	MessageType   string               `json:"message_type,omitempty"`
-	MediaType     string               `json:"media_type,omitempty"`
-	MediaTitle    string               `json:"media_title,omitempty"`
-	MediaPath     string               `json:"media_path,omitempty"`
-	MediaURL      string               `json:"media_url,omitempty"`
-	MediaSize     int64                `json:"media_size,omitempty"`
-	Starred       bool                 `json:"starred,omitempty"`
-	Snippet       string               `json:"snippet,omitempty"`
-	SearchMatches []MessageSearchMatch `json:"-"`
+	SourcePK      int64
+	ChatJID       string
+	ChatName      string
+	ChatKind      string
+	MessageID     string
+	SenderJID     string
+	SenderName    string
+	Timestamp     time.Time
+	FromMe        bool
+	Text          string
+	RawType       int
+	MessageType   string
+	MediaType     string
+	MediaTitle    string
+	MediaPath     string
+	MediaURL      string
+	MediaSize     int64
+	SearchMatches []MessageSearchMatch
 }
 
 type MessageSearchMatch struct {
@@ -175,77 +127,39 @@ type MessageFilter struct {
 	ChatJID                             string
 	Sender                              string
 	SenderParticipantKeys               []string
-	PersonFilter                        trawlkit.SearchPersonFilter
+	PersonFilter                        *trawlkit.ResolvedPersonFilter
 	ResolvedPersonFilterParticipantKeys []string
 	Limit                               int
 	After                               *time.Time
 	Before                              *time.Time
-	// BeforePK tightens Before into a composite cursor: rows must have
-	// ts < Before, or ts == Before with source_pk < BeforePK. Without it,
-	// paging by timestamp alone can stall when a page boundary lands inside
-	// a run of messages that share the same second.
-	BeforePK int64
-	FromMe   *bool
-	HasMedia bool
-	Asc      bool
+	FromMe                              *bool
+	HasMedia                            bool
 }
 
 type WhoResolution struct {
 	ParticipantKeys []string
-	DisplayNames    []string
 	Candidates      []WhoCandidate
 	matchRank       whomatch.Rank
 }
 
 type WhoCandidate struct {
-	Who             string    `json:"who"`
-	Identifiers     []string  `json:"identifiers"`
-	LastSeen        time.Time `json:"last_seen"`
-	Messages        int       `json:"messages"`
-	ParticipantKeys []string  `json:"-"`
+	Who             string
+	Identifiers     []string
+	LastSeen        time.Time
+	Messages        int
+	ParticipantKeys []string
 }
 
-func Use(ctx context.Context, st *ckstore.Store, path string) (*Store, error) {
-	if st == nil {
-		return nil, errors.New("archive store is not open")
-	}
-	if strings.TrimSpace(path) == "" {
-		path = st.Path()
-	}
-	out := wrapStore(st, path)
-	if err := out.applyArchiveSchema(ctx); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func UseExisting(ctx context.Context, st *ckstore.Store, path string) (*Store, error) {
-	if st == nil {
-		return nil, errors.New("archive store is not open")
-	}
-	if strings.TrimSpace(path) == "" {
-		path = st.Path()
-	}
-	return wrapStore(st, path), nil
-}
-
-func wrapStore(st *ckstore.Store, path string) *Store {
-	return &Store{store: st, db: st.DB(), q: storedb.New(st.DB()), path: path}
+func Use(st *ckstore.Store) *Store {
+	return &Store{store: st, db: st.DB()}
 }
 
 func (s *Store) Path() string {
-	if s == nil {
-		return ""
-	}
-	return s.path
+	return s.store.Path()
 }
 
-func (s *Store) applyArchiveSchema(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, schemaSQL); err != nil {
-		return err
-	}
-	if err := state.EnsureSchema(ctx, s.db); err != nil {
-		return err
-	}
-	return nil
+// ApplySchema creates the tables and indexes that an archive lacks.
+func (s *Store) ApplySchema(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, schemaSQL+state.Schema)
+	return err
 }

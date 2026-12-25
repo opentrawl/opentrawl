@@ -16,13 +16,10 @@ func (c *Crawler) ExportArchiveIndexChanges(
 	sinceOpaqueCursor string,
 	emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 ) error {
-	st, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return archiveErr(fmt.Errorf("open archive: %w", err))
-	}
+	st := store.Use(req.OpenedTrawlerArchiveStore)
 	participantDisplayNamesByChatJID, err := participantDisplayNamesOfUnnamedGroupConversations(ctx, st)
 	if err != nil {
-		return archiveErr(fmt.Errorf("read conversation participants for index: %w", err))
+		return fmt.Errorf("read conversation participants for index: %w", err)
 	}
 	return st.ExportArchiveIndexChanges(ctx, sinceOpaqueCursor, func(archivedMessage store.Message) *indexcontract.IndexedArchiveRecordUpsert {
 		return projectIndexedArchiveRecord(archivedMessage, participantDisplayNamesByChatJID[archivedMessage.ChatJID])
@@ -30,7 +27,7 @@ func (c *Crawler) ExportArchiveIndexChanges(
 }
 
 func participantDisplayNamesOfUnnamedGroupConversations(ctx context.Context, st *store.Store) (map[string][]string, error) {
-	conversations, err := st.ListChats(ctx, 0)
+	conversations, err := st.ListChats(ctx, 0, false)
 	if err != nil {
 		return nil, err
 	}

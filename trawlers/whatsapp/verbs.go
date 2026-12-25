@@ -8,6 +8,7 @@ import (
 
 	"github.com/opentrawl/opentrawl/trawlers/whatsapp/internal/store"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	"github.com/opentrawl/opentrawl/trawlkit/output"
 	conversation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/conversation"
 	message "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/message"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
@@ -25,16 +26,8 @@ func (c *Crawler) Conversations(ctx context.Context, req *trawlkit.TrawlerComman
 	} else if limit > 0 {
 		limit++
 	}
-	st, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(err)
-	}
-	var rows []store.Chat
-	if q.Unread {
-		rows, err = st.ListUnreadChats(ctx, limit)
-	} else {
-		rows, err = st.ListChats(ctx, limit)
-	}
+	st := store.Use(req.OpenedTrawlerArchiveStore)
+	rows, err := st.ListChats(ctx, limit, q.Unread)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +96,6 @@ func (f messageFlagValues) resolve(query trawlkit.TrawlerMessageListQuery) (stor
 		Sender:   f.sender,
 		Limit:    query.MaximumReturnedMessageCount,
 		HasMedia: f.hasMedia,
-		Asc:      false,
 	}
 	if f.fromMe {
 		v := true
@@ -131,7 +123,7 @@ func (c *Crawler) ListMessages(
 ) (*message.MessageListResponse, error) {
 	filter, err := c.messageFlags.resolve(query)
 	if err != nil {
-		return nil, usageErr(err)
+		return nil, output.UsageError{Err: err}
 	}
 	filter.ChatJID, err = req.ResolveLocalConversationShortReferenceToProviderNativeConversationIdentifier(
 		ctx,
@@ -141,21 +133,18 @@ func (c *Crawler) ListMessages(
 		store.ChatRefPrefix,
 	)
 	if errors.Is(err, trawlkit.ErrLocalConversationShortReferenceDoesNotIdentifyConversation) {
-		return nil, usageErr(render.LinkIsNotForArchiveRecordKind(render.ArchiveRecordKindNounConversation))
+		return nil, output.UsageError{Err: render.LinkIsNotForArchiveRecordKind(render.ArchiveRecordKindNounConversation)}
 	}
 	if errors.Is(err, trawlkit.ErrUnknownShortRef) {
-		return nil, commandErr(1, "not_found", render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounConversation))
+		return nil, render.NoArchiveRecordHasLink(render.ArchiveRecordKindNounConversation)
 	}
 	if errors.Is(err, trawlkit.ErrAmbiguousShortRef) {
-		return nil, usageErr(render.SeveralArchiveRecordsHaveLink(render.ArchiveRecordKindNounConversation))
+		return nil, output.UsageError{Err: render.SeveralArchiveRecordsHaveLink(render.ArchiveRecordKindNounConversation)}
 	}
 	if err != nil {
 		return nil, err
 	}
-	st, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return nil, archiveErr(err)
-	}
+	st := store.Use(req.OpenedTrawlerArchiveStore)
 	messages, total, err := st.MessagesAndTotalCount(ctx, filter)
 	if err != nil {
 		return nil, err

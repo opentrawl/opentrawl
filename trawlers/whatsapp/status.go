@@ -15,11 +15,7 @@ func (c *Crawler) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 	if req.OpenedTrawlerArchiveStore == nil {
 		return response, nil
 	}
-	archiveStore, err := store.UseExisting(ctx, req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
-	if err != nil {
-		return response, nil
-	}
-	archiveStatus, err := archiveStore.Status(ctx)
+	archiveStatus, err := store.Use(req.OpenedTrawlerArchiveStore).Status(ctx)
 	if err != nil {
 		return response, nil
 	}

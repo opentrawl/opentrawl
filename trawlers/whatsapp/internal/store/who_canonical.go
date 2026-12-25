@@ -40,7 +40,6 @@ func (n canonicalWhatsAppMessageDisplayNames) applyToMessages(messages []Message
 func (n canonicalWhatsAppMessageDisplayNames) replaceNumericMentionsInMessages(messages []Message) {
 	for i := range messages {
 		messages[i].Text = n.replaceNumericMentionsInText(messages[i].Text)
-		messages[i].Snippet = n.replaceNumericMentionsInText(messages[i].Snippet)
 		for searchMatchIndex := range messages[i].SearchMatches {
 			messages[i].SearchMatches[searchMatchIndex].Runs = n.replaceNumericMentionsInSearchTextRuns(
 				messages[i].SearchMatches[searchMatchIndex].Runs,
