@@ -9,12 +9,13 @@ github.com/opentrawl/opentrawl.
 
 ## Authority and mission
 
-This file specialises Josh's general engineering instructions in
-`~/.pi/agent/AGENTS.md` for OpenTrawl. Read that file before substantial work
-when it is available. Its engineering philosophy, quality standard, permission
-boundaries and preference for principal-level judgement apply here; this file
-adds the product-specific meaning. A nested `AGENTS.md` may narrow ownership or
-explain a subtree, but it cannot weaken these instructions.
+This file specialises Josh's general instructions for OpenTrawl. His engineering
+philosophy and quality standard are in the `engineering` skill. His permission
+boundaries and preference for principal-level judgement are in
+`~/.pi/agent/AGENTS.md`. Read both before substantial work when they are
+available. They apply here; this file adds the product-specific meaning. A
+nested `AGENTS.md` may narrow ownership or explain a subtree, but it cannot
+weaken these instructions.
 
 Hard bans in this file are authority boundaries. The rest transfers product
 and engineering judgement: use it to choose the best route, not as a ritual
@@ -122,8 +123,9 @@ into a computer janitor.
 - Install the repository hooks with `scripts/install-hooks`. Run
   `scripts/check-clean` before every commit. There is no CI: the pre-push hook
   runs check-clean, check-lint and check-test on this machine, which takes about
-  two minutes, and nothing is checked after a push. Push to main directly. Main
-  cannot be force pushed or deleted. Do not bypass a check, weaken it,
+  two minutes, and nothing is checked after a push. Push fixes to main directly;
+  feature work follows "Branches and Cold QA" below. Main cannot be force pushed
+  or deleted. Do not bypass a check, weaken it,
   add a suppression or change data merely to make it pass. A green check proves
   only its named mechanical property, not product quality. If a check conflicts
   with this constitution or rewards worse code, use concrete evidence to
@@ -250,9 +252,8 @@ only after the path itself has proved the behaviour.
 All data must be strongly typed. Names make code discoverable; types let an
 agent understand and change it without reconstructing hidden meaning from an
 implementation. A function signature should identify its real inputs and
-output without requiring the reader to open the function body. Read the local
-[How coding agents read your
-code](.agents/references/how-coding-agents-read-your-code.md) article reference:
+output without requiring the reader to open the function body. Read [How coding
+agents read your code](https://modem.dev/blog/how-coding-agents-read-your-code):
 precise names are search addresses, and precise types turn incorrect agent
 assumptions into useful compiler errors.
 
