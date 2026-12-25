@@ -151,15 +151,22 @@ func (s *webUpdateRunner) run() error {
 	}
 	s.reportProgress("identity", 1, 1, "verified @"+account.Username)
 
+	var steps []func() error
 	for _, timeline := range s.accountTimelines(account) {
-		if err := s.syncTimeline(timeline); err != nil {
+		steps = append(steps, func() error { return s.syncTimeline(timeline) })
+	}
+	steps = append(steps, s.lookUpPosts, func() error { return s.syncDirectMessages(account.UserID) })
+	// X can refuse one kind of record for days, so the others still update.
+	var stepFailures []error
+	for _, step := range steps {
+		err := step()
+		var sessionRejected *xweb.WebSessionAuthError
+		if errors.As(err, &sessionRejected) || s.r.ctx.Err() != nil {
 			return err
 		}
+		stepFailures = append(stepFailures, err)
 	}
-	if err := s.lookUpPosts(); err != nil {
-		return err
-	}
-	if err := s.syncDirectMessages(account.UserID); err != nil {
+	if err := errors.Join(stepFailures...); err != nil {
 		return err
 	}
 
