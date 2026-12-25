@@ -30,13 +30,17 @@ func (r *runtime) runStats() (*command.TrawlerCommandResponse, error) {
 		if err != nil {
 			return err
 		}
-		response = twitterStatsCommandResponse(newStatsEnvelope(result))
+		response = twitterStatsCommandResponse(newStatsEnvelope(result, statsMetric))
 		return nil
 	})
 	return response, err
 }
 
-func newStatsEnvelope(result store.StatsResult) statsEnvelope {
+func newStatsEnvelope(result store.StatsResult, rankingMetric store.TweetStatsRankingMetric) statsEnvelope {
+	comparisonMetric := store.TweetViewsRankingMetric
+	if rankingMetric.Name == comparisonMetric.Name {
+		comparisonMetric = store.TweetLikesRankingMetric
+	}
 	rows := make([]statsRow, 0, len(result.Tweets))
 	for _, tweet := range result.Tweets {
 		row := statsRow{
@@ -45,12 +49,16 @@ func newStatsEnvelope(result store.StatsResult) statsEnvelope {
 			timeValue: tweet.CreatedAt,
 		}
 		if !tweet.MetricsFetchedAt.IsZero() {
-			row.counts = tweetCounts{
-				Views: &tweet.ViewCount, Likes: &tweet.LikeCount, Retweets: &tweet.RetweetCount,
-				Replies: &tweet.ReplyCount, Bookmarks: &tweet.BookmarkCount, AsOf: tweet.MetricsFetchedAt,
-			}
+			rankingCount, comparisonCount := rankingMetric.CountOf(tweet), comparisonMetric.CountOf(tweet)
+			row.rankingCount, row.comparisonCount = &rankingCount, &comparisonCount
 		}
 		rows = append(rows, row)
 	}
-	return statsEnvelope{Population: result.Population, PostsWithoutCounts: result.CountsMissing, Results: rows}
+	return statsEnvelope{
+		RankingMetricName:    rankingMetric.Name,
+		ComparisonMetricName: comparisonMetric.Name,
+		Population:           result.Population,
+		PostsWithoutCounts:   result.CountsMissing,
+		Results:              rows,
+	}
 }

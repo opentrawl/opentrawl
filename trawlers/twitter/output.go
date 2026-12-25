@@ -41,31 +41,30 @@ func twitterMessageListCommandResponse(value listEnvelope) *command.TrawlerComma
 	}
 }
 
+// twitterStatsCommandResponse shows the count that ranks the posts beside their
+// views, or their likes when views rank them. More columns leave the text no
+// room in a terminal, and an opened post has every count.
 func twitterStatsCommandResponse(value statsEnvelope) *command.TrawlerCommandResponse {
 	rows := make([]*presentation.TrawlerSpecificCommandListPresentationRow, 0, len(value.Results))
 	for _, result := range value.Results {
 		rows = append(rows, &presentation.TrawlerSpecificCommandListPresentationRow{
 			ColumnValuesInDisplayOrder: []*presentation.TrawlerSpecificCommandPresentationValue{
 				twitterPresentationExactTimeValue(result.timeValue),
-				twitterPresentationTextValue(result.Text),
-				twitterPresentationOptionalCountValue(result.counts.Views),
-				twitterPresentationOptionalCountValue(result.counts.Likes),
-				twitterPresentationOptionalCountValue(result.counts.Retweets),
-				twitterPresentationOptionalCountValue(result.counts.Replies),
-				twitterPresentationOptionalCountValue(result.counts.Bookmarks),
-				twitterPresentationExactTimeValue(result.counts.AsOf),
+				twitterPresentationOptionalCountValue(result.rankingCount),
+				twitterPresentationOptionalCountValue(result.comparisonCount),
 				twitterPresentationCanonicalRecordReferenceValue(result.Ref),
+				twitterPresentationTextValue(result.Text),
 			},
 		})
 	}
-	var footnotes []string
+	footnotes := []string{"Open a post to see all its counts and when they were read."}
 	if value.PostsWithoutCounts > 0 {
-		footnotes = []string{render.FormatInteger(int64(value.PostsWithoutCounts)) + " posts have no counts yet. They are ranked last."}
+		footnotes = append(footnotes, render.FormatInteger(int64(value.PostsWithoutCounts))+" posts have no counts yet. They are ranked last.")
 	}
 	return twitterTrawlerSpecificCommandResponse(&command.TrawlerSpecificCommandResponse{
 		TrawlerSpecificCommandPresentation: &command.TrawlerSpecificCommandResponse_TrawlerSpecificCommandListPresentation{
 			TrawlerSpecificCommandListPresentation: &presentation.TrawlerSpecificCommandListPresentation{
-				ColumnDisplayNamesInOrder: []string{"Date", "Text", "Views", "Likes", "Retweets", "Replies", "Bookmarks", "Counts as of", "Link"},
+				ColumnDisplayNamesInOrder: []string{"Date", value.RankingMetricName, value.ComparisonMetricName, "Link", "Text"},
 				RowsInDisplayOrder:        rows,
 				TotalRowCount: &presentation.TrawlerSpecificCommandListPresentation_ExactTotalRowCount{
 					ExactTotalRowCount: uint64(max(value.Population, 0)),

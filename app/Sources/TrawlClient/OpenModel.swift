@@ -270,6 +270,8 @@ public struct TrawlerSpecificCommandDetailPresentation: Sendable, Equatable {
   public let body: TrawlerSpecificCommandDetailPresentationBody?
   public let bodyAnchor: RecordAnchorIdentifier?
   public let detailFooterText: String?
+  public let relatedRecordsHeading: String?
+  public let relatedRecordsInDisplayOrder: [TrawlerSpecificCommandDetailPresentation]
 
   public init(
     detailDisplayName: String,
@@ -278,7 +280,9 @@ public struct TrawlerSpecificCommandDetailPresentation: Sendable, Equatable {
     fieldsInDisplayOrder: [TrawlerSpecificCommandDetailPresentationField],
     body: TrawlerSpecificCommandDetailPresentationBody?,
     bodyAnchor: RecordAnchorIdentifier?,
-    detailFooterText: String? = nil
+    detailFooterText: String? = nil,
+    relatedRecordsHeading: String? = nil,
+    relatedRecordsInDisplayOrder: [TrawlerSpecificCommandDetailPresentation] = []
   ) {
     self.detailDisplayName = detailDisplayName
     self.detailDisplayNameAnchor = detailDisplayNameAnchor
@@ -287,6 +291,8 @@ public struct TrawlerSpecificCommandDetailPresentation: Sendable, Equatable {
     self.body = body
     self.bodyAnchor = bodyAnchor
     self.detailFooterText = detailFooterText
+    self.relatedRecordsHeading = relatedRecordsHeading
+    self.relatedRecordsInDisplayOrder = relatedRecordsInDisplayOrder
   }
 }
 

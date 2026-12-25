@@ -103,4 +103,7 @@ message TrawlerSpecificCommandDetailPresentation {
   string detail_subtitle = 7;
   string detail_footer_text = 8;
   repeated DeclarativeTrawlCommand next_commands_in_display_order = 9;
+  // Records shown whole below this one, such as the archived replies to a post.
+  string related_records_heading = 10;
+  repeated TrawlerSpecificCommandDetailPresentation related_records_in_display_order = 11;
 }

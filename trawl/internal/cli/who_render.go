@@ -12,14 +12,22 @@ import (
 )
 
 // resolveExactlyOnePerson finds the one person a name means, or fails with
-// the people it could mean and the same command for the first of them. When
-// Contacts has nobody, trawlersThatMayKnowHandle are asked for the handle.
+// the people it could mean and the same command for the first of them.
+// trawlersThatMayKnowHandle are asked for an @handle before Contacts, which
+// also matches parts of names and addresses, and for any other name after it.
 func (r *Runtime) resolveExactlyOnePerson(
 	installedTrawlers []InstalledTrawler,
 	trawlersThatMayKnowHandle []InstalledTrawler,
 	personQuery string,
 	trawlCommandArgumentsForPersonLink func(personLink string) []string,
 ) (personMatchCandidate, error) {
+	if strings.HasPrefix(personQuery, "@") {
+		handleResolution := federatedWhoResolution{Query: personQuery}
+		r.addHolderOfHandle(&handleResolution, trawlersThatMayKnowHandle)
+		if len(handleResolution.Candidates) > 0 {
+			return handleResolution.Candidates[0], nil
+		}
+	}
 	resolution := resolveWhoThroughContacts(r, installedTrawlers, personQuery)
 	if len(resolution.Candidates) == 0 {
 		r.addHolderOfHandle(&resolution, trawlersThatMayKnowHandle)

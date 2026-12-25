@@ -401,7 +401,12 @@ extension Trawl_Presentation_TrawlerSpecificCommandDetailPresentation {
       body: mappedBody,
       bodyAnchor:
         hasBodyAnchor ? bodyAnchor.decodedRecordAnchorIdentifier : nil,
-      detailFooterText: footer.isEmpty ? nil : footer)
+      detailFooterText: footer.isEmpty ? nil : footer,
+      relatedRecordsHeading: relatedRecordsHeading.isEmpty ? nil : relatedRecordsHeading,
+      relatedRecordsInDisplayOrder: try relatedRecordsInDisplayOrder.map { relatedRecord in
+        try relatedRecord.decodedTrawlerSpecificCommandDetailPresentation(
+          resolvedLinksByCanonicalReference: resolvedLinksByCanonicalReference)
+      })
   }
 }
 

@@ -412,6 +412,11 @@ public nonisolated struct Trawl_Presentation_TrawlerSpecificCommandDetailPresent
 
   public var nextCommandsInDisplayOrder: [Trawl_Presentation_DeclarativeTrawlCommand] = []
 
+  /// Records shown whole below this one, such as the archived replies to a post.
+  public var relatedRecordsHeading: String = String()
+
+  public var relatedRecordsInDisplayOrder: [Trawl_Presentation_TrawlerSpecificCommandDetailPresentation] = []
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
@@ -1009,7 +1014,7 @@ nonisolated extension Trawl_Presentation_TrawlerSpecificCommandDetailPresentatio
 
 nonisolated extension Trawl_Presentation_TrawlerSpecificCommandDetailPresentation: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TrawlerSpecificCommandDetailPresentation"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}detail_display_name\0\u{3}detail_display_name_anchor\0\u{3}fields_in_display_order\0\u{3}body_text\0\u{3}body_unavailable_explanation\0\u{3}body_anchor\0\u{3}detail_subtitle\0\u{3}detail_footer_text\0\u{3}next_commands_in_display_order\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}detail_display_name\0\u{3}detail_display_name_anchor\0\u{3}fields_in_display_order\0\u{3}body_text\0\u{3}body_unavailable_explanation\0\u{3}body_anchor\0\u{3}detail_subtitle\0\u{3}detail_footer_text\0\u{3}next_commands_in_display_order\0\u{3}related_records_heading\0\u{3}related_records_in_display_order\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1040,6 +1045,8 @@ nonisolated extension Trawl_Presentation_TrawlerSpecificCommandDetailPresentatio
       case 7: try { try decoder.decodeSingularStringField(value: &self.detailSubtitle) }()
       case 8: try { try decoder.decodeSingularStringField(value: &self.detailFooterText) }()
       case 9: try { try decoder.decodeRepeatedMessageField(value: &self.nextCommandsInDisplayOrder) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self.relatedRecordsHeading) }()
+      case 11: try { try decoder.decodeRepeatedMessageField(value: &self.relatedRecordsInDisplayOrder) }()
       default: break
       }
     }
@@ -1082,6 +1089,12 @@ nonisolated extension Trawl_Presentation_TrawlerSpecificCommandDetailPresentatio
     if !self.nextCommandsInDisplayOrder.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.nextCommandsInDisplayOrder, fieldNumber: 9)
     }
+    if !self.relatedRecordsHeading.isEmpty {
+      try visitor.visitSingularStringField(value: self.relatedRecordsHeading, fieldNumber: 10)
+    }
+    if !self.relatedRecordsInDisplayOrder.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.relatedRecordsInDisplayOrder, fieldNumber: 11)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1094,6 +1107,8 @@ nonisolated extension Trawl_Presentation_TrawlerSpecificCommandDetailPresentatio
     if lhs.detailSubtitle != rhs.detailSubtitle {return false}
     if lhs.detailFooterText != rhs.detailFooterText {return false}
     if lhs.nextCommandsInDisplayOrder != rhs.nextCommandsInDisplayOrder {return false}
+    if lhs.relatedRecordsHeading != rhs.relatedRecordsHeading {return false}
+    if lhs.relatedRecordsInDisplayOrder != rhs.relatedRecordsInDisplayOrder {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

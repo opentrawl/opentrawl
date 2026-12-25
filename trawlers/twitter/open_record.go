@@ -46,12 +46,10 @@ func openedPostDetailPresentation(opened store.OpenedTweet, ownerAuthorID string
 	}
 
 	detail := &presentation.TrawlerSpecificCommandDetailPresentation{
-		DetailDisplayName:    "Post",
-		FieldsInDisplayOrder: withoutEmptyFields(fields),
-		DetailFooterText:     archivedRepliesText(opened, ownerAuthorID),
-	}
-	if tweet.AuthorName != "" || tweet.AuthorHandle != "" {
-		detail.DetailDisplayName = humanName(store.DisplayName(tweet.AuthorName, tweet.AuthorHandle), tweet.AuthorID, ownerAuthorID)
+		DetailDisplayName:            postAuthorTitle(tweet.AuthorName, tweet.AuthorHandle, tweet.AuthorID, ownerAuthorID),
+		FieldsInDisplayOrder:         withoutEmptyFields(fields),
+		RelatedRecordsHeading:        archivedRepliesHeading(opened),
+		RelatedRecordsInDisplayOrder: archivedReplies(opened, ownerAuthorID),
 	}
 	if text := strings.TrimSpace(store.TweetTextWithExpandedLinks(tweet)); text != "" {
 		detail.Body = &presentation.TrawlerSpecificCommandDetailPresentation_BodyText{BodyText: text}
@@ -92,18 +90,38 @@ func linkedPostText(linked store.LinkedTweet, ownerAuthorID string) string {
 	return humanName(store.DisplayName(linked.AuthorName, linked.AuthorHandle), linked.AuthorID, ownerAuthorID) + ": " + text
 }
 
-func archivedRepliesText(opened store.OpenedTweet, ownerAuthorID string) string {
+func archivedRepliesHeading(opened store.OpenedTweet) string {
 	if len(opened.Replies) == 0 {
 		return ""
 	}
-	replies := []string{"Archived replies, oldest first:"}
+	if opened.ReplyCountNotShown == 0 {
+		return "Archived replies, oldest first:"
+	}
+	return "Archived replies, oldest " + render.FormatInteger(int64(len(opened.Replies))) +
+		" of " + render.FormatInteger(int64(len(opened.Replies)+opened.ReplyCountNotShown)) + ":"
+}
+
+func archivedReplies(opened store.OpenedTweet, ownerAuthorID string) []*presentation.TrawlerSpecificCommandDetailPresentation {
+	replies := make([]*presentation.TrawlerSpecificCommandDetailPresentation, 0, len(opened.Replies))
 	for _, reply := range opened.Replies {
-		replies = append(replies, linkedPostText(reply, ownerAuthorID)+"\n"+reply.PublicURL())
+		replies = append(replies, &presentation.TrawlerSpecificCommandDetailPresentation{
+			DetailDisplayName: postAuthorTitle(reply.AuthorName, reply.AuthorHandle, reply.AuthorID, ownerAuthorID),
+			FieldsInDisplayOrder: withoutEmptyFields([]*presentation.TrawlerSpecificCommandDetailPresentationField{
+				{FieldDisplayName: "Time", FieldValue: twitterPresentationExactTimeValue(reply.CreatedAt)},
+				{FieldDisplayName: "Link", FieldValue: twitterPresentationCanonicalRecordReferenceValue(store.TweetRef(reply.ID))},
+				twitterDetailTextField("On X", reply.PublicURL()),
+			}),
+			Body: &presentation.TrawlerSpecificCommandDetailPresentation_BodyText{BodyText: strings.TrimSpace(reply.TextWithExpandedLinks)},
+		})
 	}
-	if opened.ReplyCountNotShown > 0 {
-		replies = append(replies, render.FormatInteger(int64(opened.ReplyCountNotShown))+" later archived replies are not shown.")
+	return replies
+}
+
+func postAuthorTitle(authorName, authorHandle, authorID, ownerAuthorID string) string {
+	if authorName == "" && authorHandle == "" {
+		return "Post"
 	}
-	return strings.Join(replies, "\n\n")
+	return humanName(store.DisplayName(authorName, authorHandle), authorID, ownerAuthorID)
 }
 
 func mediaAttachmentLabel(kind store.MediaAttachmentKind) string {
