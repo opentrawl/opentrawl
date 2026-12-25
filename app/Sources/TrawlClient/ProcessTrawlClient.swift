@@ -39,6 +39,7 @@ public struct ProcessTrawlClient: TrawlClient {
   private static let logger = Logger(subsystem: "org.opentrawl.trawl", category: "helper")
   private static let searchDeadline: Duration = .seconds(10)
   private static let operationDeadline: Duration = .seconds(30)
+  private static let photoFetchDeadline: Duration = .seconds(95)
 
   private let binaryURL: URL
   private let stateRoot: String?
@@ -123,6 +124,16 @@ public struct ProcessTrawlClient: TrawlClient {
       result.requestedRecordAnchor == anchor
     else { throw TrawlClientError.invalidProtobuf }
     return result
+  }
+
+  public func fetchPhotoForLocalOpenTrawlApp(
+    applePhotoUUID: String
+  ) async throws -> Trawl_Photo_LocalOpenTrawlAppPhotoFetchResponse {
+    try await response(
+      arguments: ["__app", "fetch-photo", applePhotoUUID],
+      deadline: Self.photoFetchDeadline,
+      as: Trawl_Photo_LocalOpenTrawlAppPhotoFetchResponse.self
+    )
   }
 
   private func response<Message>(

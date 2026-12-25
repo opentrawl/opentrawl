@@ -3,6 +3,7 @@ package photos
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -188,10 +189,20 @@ type inFlightOnDemandPictureFetch struct {
 // into the local picture cache when a photo is opened, persists a newly fetched
 // result into photos.db so future opens hit the picture cache immediately, and
 // deduplicates concurrent fetches for the same Apple photo UUID. A missing
-// mirror folder falls back to Apple Photos for this single photo; any fetch
-// failure is recorded on openedPhoto.PictureFetchResult so callers can show an
-// honest reason while leaving the text record intact.
+// mirror folder falls back to Apple Photos for this single photo; if macOS
+// refuses Photos access because the caller is a terminal, SSH session, or
+// local agent, it asks the running OpenTrawl.app over its local Unix socket to
+// fetch the photo instead.
 func (c *Crawler) hydrateOpenedPhotoPictureIntoCache(ctx context.Context, photosArchivePath string, openedPhoto *photo.OpenedPhotoRecord) {
+	c.hydrateOpenedPhotoPictureIntoCacheWithSocketForwarding(ctx, photosArchivePath, openedPhoto, true)
+}
+
+func (c *Crawler) hydrateOpenedPhotoPictureIntoCacheWithSocketForwarding(
+	ctx context.Context,
+	photosArchivePath string,
+	openedPhoto *photo.OpenedPhotoRecord,
+	allowLocalAppPhotoFetchSocketForwarding bool,
+) {
 	if openedPhoto == nil || openedPhoto.GetCachedPictureFilePath() != "" {
 		return
 	}
@@ -206,6 +217,7 @@ func (c *Crawler) hydrateOpenedPhotoPictureIntoCache(ctx context.Context, photos
 	fetchAndPersistOnce := func(fetchCtx context.Context, request *photosstep.FetchPictureRequest) (*photo.PictureFetchResult, error) {
 		var fetchedResult *photo.PictureFetchResult
 		var err error
+		forwardedFromLocalApp := false
 		if c.onDemandPictureFetchOverrideFunc != nil {
 			fetchedResult, err = c.onDemandPictureFetchOverrideFunc(fetchCtx, photosArchivePath, request)
 		} else {
@@ -215,8 +227,20 @@ func (c *Crawler) hydrateOpenedPhotoPictureIntoCache(ctx context.Context, photos
 				fetchStep.PictureMirrorFolder = nil
 				fetchedResult, err = fetchStep.RunPhotosStepOnOneInput(fetchCtx, request)
 			}
+			if errors.Is(err, picturefetch.ErrApplePhotosAccessNotGranted) && allowLocalAppPhotoFetchSocketForwarding {
+				stateRoot := filepath.Dir(filepath.Dir(photosArchivePath))
+				forwardedResult, forwardErr := picturefetch.FetchPictureViaLocalOpenTrawlAppSocket(fetchCtx, stateRoot, request.GetApplePhotoUuid())
+				if forwardErr == nil && forwardedResult != nil {
+					fetchedResult = forwardedResult
+					err = nil
+					forwardedFromLocalApp = true
+				} else if forwardErr != nil && !errors.Is(forwardErr, picturefetch.ErrLocalOpenTrawlAppPhotoFetchUnavailable) {
+					err = forwardErr
+				}
+			}
 		}
 		if err == nil &&
+			!forwardedFromLocalApp &&
 			fetchedResult.GetPictureFetchOutcome() == photo.PictureFetchOutcome_PICTURE_FETCH_OUTCOME_FETCHED {
 			if _, ok := cachedPicturePath(fetchedResult.GetPictureSha256()); ok {
 				_ = c.persistOnDemandPictureFetchResult(fetchCtx, photosArchivePath, fetchedResult)
@@ -235,6 +259,67 @@ func (c *Crawler) hydrateOpenedPhotoPictureIntoCache(ctx context.Context, photos
 		cachedPicturePath,
 		nil,
 	)
+}
+
+// FetchPhotoIntoLocalPictureCacheForOpenTrawlApp fetches one archived photo
+// directly from Apple Photos (never forwarding back over the local app socket),
+// caches the upright JPEG, and persists the fetch result in photos.db.
+func (c *Crawler) FetchPhotoIntoLocalPictureCacheForOpenTrawlApp(
+	ctx context.Context,
+	stateRoot string,
+	applePhotoUUID string,
+) *photo.LocalOpenTrawlAppPhotoFetchResponse {
+	normalizedUUID := strings.ToUpper(strings.TrimSpace(applePhotoUUID))
+	if !applePhotoUUIDArgumentPattern.MatchString(normalizedUUID) {
+		return &photo.LocalOpenTrawlAppPhotoFetchResponse{
+			FetchFailureMessage: "Photo identifier is not a valid Apple Photo UUID.",
+		}
+	}
+	paths, _, err := trawlkit.ResolveExternalPluginArchivePathLayout(stateRoot, "photos", "")
+	if err != nil {
+		return &photo.LocalOpenTrawlAppPhotoFetchResponse{
+			FetchFailureMessage: safeOnDemandPictureFetchFailureMessage(err.Error()),
+		}
+	}
+	var loadedConfiguration PhotosConfiguration
+	if err := config.LoadTOMLFileIfPresent(string(paths.TrawlerConfigurationPath), &loadedConfiguration); err != nil {
+		return &photo.LocalOpenTrawlAppPhotoFetchResponse{
+			FetchFailureMessage: "Photos configuration could not be read.",
+		}
+	}
+	c.photosConfiguration = loadedConfiguration
+
+	archiveStore, err := store.OpenReadOnly(ctx, paths.TrawlerArchivePath)
+	if err != nil {
+		return &photo.LocalOpenTrawlAppPhotoFetchResponse{
+			FetchFailureMessage: "The photos archive is not available on this Mac.",
+		}
+	}
+	defer func() { _ = archiveStore.Close() }()
+
+	archive, exists, err := photosarchive.UseExistingPhotosArchive(ctx, archiveStore)
+	if err != nil || !exists {
+		return &photo.LocalOpenTrawlAppPhotoFetchResponse{
+			FetchFailureMessage: "The photos archive has not been created yet.",
+		}
+	}
+	openedPhoto, _, err := c.loadOpenedPhotoRecord(ctx, archive, paths.TrawlerArchivePath, normalizedUUID, false)
+	if err != nil {
+		return &photo.LocalOpenTrawlAppPhotoFetchResponse{
+			FetchFailureMessage: safeOnDemandPictureFetchFailureMessage(err.Error()),
+		}
+	}
+	if openedPhoto.GetCachedPictureFilePath() == "" {
+		c.hydrateOpenedPhotoPictureIntoCacheWithSocketForwarding(ctx, paths.TrawlerArchivePath, openedPhoto, false)
+	}
+	if result := openedPhoto.GetPictureFetchResult(); result != nil {
+		return &photo.LocalOpenTrawlAppPhotoFetchResponse{
+			PictureFetchResult: result,
+		}
+	}
+	return &photo.LocalOpenTrawlAppPhotoFetchResponse{
+		FetchFailureMessage: "The picture could not be fetched.",
+	}
 }
 
 func (c *Crawler) runDeduplicatedOnDemandPictureFetch(
@@ -383,7 +468,7 @@ func failedOnDemandPictureFetchResult(facts *photo.AppleLibraryPhotoFacts, fetch
 	pictureSource := photo.PictureSource_PICTURE_SOURCE_UNSPECIFIED
 	switch {
 	case errors.Is(fetchErr, picturefetch.ErrApplePhotosAccessNotGranted):
-		failureMessage = "OpenTrawl does not have full access to Apple Photos. Allow OpenTrawl in System Settings → Privacy & Security → Photos."
+		failureMessage = "OpenTrawl does not have full access to Apple Photos, or OpenTrawl.app is not running. Open OpenTrawl.app and allow it in System Settings → Privacy & Security → Photos."
 		pictureSource = photo.PictureSource_PICTURE_SOURCE_APPLE_PHOTOS
 	case errors.Is(fetchErr, context.DeadlineExceeded):
 		failureMessage = "Fetching the picture timed out."

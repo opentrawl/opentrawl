@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	photos "github.com/opentrawl/opentrawl/trawlers/photos"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	app "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/app"
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
@@ -25,6 +26,7 @@ const (
 	appWireCommand                    = "__app"
 	defaultMaximumAppSearchMatchCount = 20
 	appFrameLimit                     = 16 << 20
+	appFetchPhotoTimeout              = 90 * time.Second
 )
 
 func isAppWireCommand(args []string) bool {
@@ -39,7 +41,7 @@ func executeAppWire(
 	stateRoot string,
 ) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: trawl %s status|update|search|open", appWireCommand)
+		return fmt.Errorf("usage: trawl %s status|update|search|open|fetch-photo", appWireCommand)
 	}
 	runtime := &Runtime{
 		ctx: context.Background(), output: output, machineReadableProtocolOutputStream: machineReadableProtocolOutputStream,
@@ -64,8 +66,10 @@ func (r *Runtime) runAppOperation(args []string) error {
 		return r.runAppSearch(args[2:])
 	case "open":
 		return r.runAppOpen(args[2:])
+	case "fetch-photo":
+		return r.runAppFetchPhoto(args[2:])
 	default:
-		return fmt.Errorf("usage: trawl %s status|update|search|open", appWireCommand)
+		return fmt.Errorf("usage: trawl %s status|update|search|open|fetch-photo", appWireCommand)
 	}
 }
 
@@ -287,6 +291,20 @@ func (r *Runtime) runAppOpen(args []string) error {
 		requestedTrawlLink,
 	)
 	response.RequestedTrawlLink = requestedTrawlLink
+	return writeAppResponse(r.machineReadableProtocolOutputStream, response)
+}
+
+func (r *Runtime) runAppFetchPhoto(args []string) error {
+	if len(args) != 1 || !applePhotoUUIDAcceptedByOpenCommandPattern.MatchString(args[0]) {
+		return fmt.Errorf("usage: trawl %s fetch-photo APPLE_PHOTO_UUID", appWireCommand)
+	}
+	fetchCtx, cancel := context.WithTimeout(r.ctx, appFetchPhotoTimeout)
+	defer cancel()
+	response := photos.New().FetchPhotoIntoLocalPictureCacheForOpenTrawlApp(
+		fetchCtx,
+		r.stateRoot,
+		strings.ToUpper(strings.TrimSpace(args[0])),
+	)
 	return writeAppResponse(r.machineReadableProtocolOutputStream, response)
 }
 

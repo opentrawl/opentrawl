@@ -422,3 +422,12 @@ message PhotoLocalDayListResponse {
   uint64 photos_without_known_capture_local_day_count = 5;
   bool show_all_photo_day_stays = 6;
 }
+
+message LocalOpenTrawlAppPhotoFetchRequest {
+  string apple_photo_uuid = 1;
+}
+
+message LocalOpenTrawlAppPhotoFetchResponse {
+  PictureFetchResult picture_fetch_result = 1;
+  string fetch_failure_message = 2;
+}

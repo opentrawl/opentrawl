@@ -2954,6 +2954,102 @@ func (x *PhotoLocalDayListResponse) GetShowAllPhotoDayStays() bool {
 	return false
 }
 
+type LocalOpenTrawlAppPhotoFetchRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ApplePhotoUuid string                 `protobuf:"bytes,1,opt,name=apple_photo_uuid,json=applePhotoUuid,proto3" json:"apple_photo_uuid,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *LocalOpenTrawlAppPhotoFetchRequest) Reset() {
+	*x = LocalOpenTrawlAppPhotoFetchRequest{}
+	mi := &file_trawl_photo_photo_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LocalOpenTrawlAppPhotoFetchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LocalOpenTrawlAppPhotoFetchRequest) ProtoMessage() {}
+
+func (x *LocalOpenTrawlAppPhotoFetchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_trawl_photo_photo_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LocalOpenTrawlAppPhotoFetchRequest.ProtoReflect.Descriptor instead.
+func (*LocalOpenTrawlAppPhotoFetchRequest) Descriptor() ([]byte, []int) {
+	return file_trawl_photo_photo_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *LocalOpenTrawlAppPhotoFetchRequest) GetApplePhotoUuid() string {
+	if x != nil {
+		return x.ApplePhotoUuid
+	}
+	return ""
+}
+
+type LocalOpenTrawlAppPhotoFetchResponse struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	PictureFetchResult  *PictureFetchResult    `protobuf:"bytes,1,opt,name=picture_fetch_result,json=pictureFetchResult,proto3" json:"picture_fetch_result,omitempty"`
+	FetchFailureMessage string                 `protobuf:"bytes,2,opt,name=fetch_failure_message,json=fetchFailureMessage,proto3" json:"fetch_failure_message,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *LocalOpenTrawlAppPhotoFetchResponse) Reset() {
+	*x = LocalOpenTrawlAppPhotoFetchResponse{}
+	mi := &file_trawl_photo_photo_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LocalOpenTrawlAppPhotoFetchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LocalOpenTrawlAppPhotoFetchResponse) ProtoMessage() {}
+
+func (x *LocalOpenTrawlAppPhotoFetchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_trawl_photo_photo_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LocalOpenTrawlAppPhotoFetchResponse.ProtoReflect.Descriptor instead.
+func (*LocalOpenTrawlAppPhotoFetchResponse) Descriptor() ([]byte, []int) {
+	return file_trawl_photo_photo_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *LocalOpenTrawlAppPhotoFetchResponse) GetPictureFetchResult() *PictureFetchResult {
+	if x != nil {
+		return x.PictureFetchResult
+	}
+	return nil
+}
+
+func (x *LocalOpenTrawlAppPhotoFetchResponse) GetFetchFailureMessage() string {
+	if x != nil {
+		return x.FetchFailureMessage
+	}
+	return ""
+}
+
 var File_trawl_photo_photo_proto protoreflect.FileDescriptor
 
 const file_trawl_photo_photo_proto_rawDesc = "" +
@@ -3185,7 +3281,12 @@ const file_trawl_photo_photo_proto_rawDesc = "" +
 	"\x1emore_matching_local_days_exist\x18\x03 \x01(\bR\x1amoreMatchingLocalDaysExist\x12=\n" +
 	"\x1bknown_places_are_configured\x18\x04 \x01(\bR\x18knownPlacesAreConfigured\x12\\\n" +
 	",photos_without_known_capture_local_day_count\x18\x05 \x01(\x04R&photosWithoutKnownCaptureLocalDayCount\x126\n" +
-	"\x18show_all_photo_day_stays\x18\x06 \x01(\bR\x14showAllPhotoDayStays*\x91\x01\n" +
+	"\x18show_all_photo_day_stays\x18\x06 \x01(\bR\x14showAllPhotoDayStays\"N\n" +
+	"\"LocalOpenTrawlAppPhotoFetchRequest\x12(\n" +
+	"\x10apple_photo_uuid\x18\x01 \x01(\tR\x0eapplePhotoUuid\"\xac\x01\n" +
+	"#LocalOpenTrawlAppPhotoFetchResponse\x12Q\n" +
+	"\x14picture_fetch_result\x18\x01 \x01(\v2\x1f.trawl.photo.PictureFetchResultR\x12pictureFetchResult\x122\n" +
+	"\x15fetch_failure_message\x18\x02 \x01(\tR\x13fetchFailureMessage*\x91\x01\n" +
 	"\x11AppleLibraryScope\x12#\n" +
 	"\x1fAPPLE_LIBRARY_SCOPE_UNSPECIFIED\x10\x00\x12(\n" +
 	"$APPLE_LIBRARY_SCOPE_PERSONAL_LIBRARY\x10\x01\x12-\n" +
@@ -3280,7 +3381,7 @@ func file_trawl_photo_photo_proto_rawDescGZIP() []byte {
 }
 
 var file_trawl_photo_photo_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_trawl_photo_photo_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_trawl_photo_photo_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_trawl_photo_photo_proto_goTypes = []any{
 	(AppleLibraryScope)(0),                           // 0: trawl.photo.AppleLibraryScope
 	(AppleDeviceUtcOffsetSource)(0),                  // 1: trawl.photo.AppleDeviceUtcOffsetSource
@@ -3317,13 +3418,15 @@ var file_trawl_photo_photo_proto_goTypes = []any{
 	(*PhotoDayStay)(nil),                             // 32: trawl.photo.PhotoDayStay
 	(*PhotoLocalDayRecord)(nil),                      // 33: trawl.photo.PhotoLocalDayRecord
 	(*PhotoLocalDayListResponse)(nil),                // 34: trawl.photo.PhotoLocalDayListResponse
-	(*timestamppb.Timestamp)(nil),                    // 35: google.protobuf.Timestamp
-	(*identity.CanonicalArchiveRecordReference)(nil), // 36: trawl.identity.CanonicalArchiveRecordReference
-	(*identity.GloballyRoutableTrawlLink)(nil),       // 37: trawl.identity.GloballyRoutableTrawlLink
-	(*presentation.CalendarDate)(nil),                // 38: trawl.presentation.CalendarDate
+	(*LocalOpenTrawlAppPhotoFetchRequest)(nil),       // 35: trawl.photo.LocalOpenTrawlAppPhotoFetchRequest
+	(*LocalOpenTrawlAppPhotoFetchResponse)(nil),      // 36: trawl.photo.LocalOpenTrawlAppPhotoFetchResponse
+	(*timestamppb.Timestamp)(nil),                    // 37: google.protobuf.Timestamp
+	(*identity.CanonicalArchiveRecordReference)(nil), // 38: trawl.identity.CanonicalArchiveRecordReference
+	(*identity.GloballyRoutableTrawlLink)(nil),       // 39: trawl.identity.GloballyRoutableTrawlLink
+	(*presentation.CalendarDate)(nil),                // 40: trawl.presentation.CalendarDate
 }
 var file_trawl_photo_photo_proto_depIdxs = []int32{
-	35, // 0: trawl.photo.PhotoCaptureLocalTime.capture_time_utc:type_name -> google.protobuf.Timestamp
+	37, // 0: trawl.photo.PhotoCaptureLocalTime.capture_time_utc:type_name -> google.protobuf.Timestamp
 	2,  // 1: trawl.photo.PhotoCaptureLocalTime.capture_time_zone_source:type_name -> trawl.photo.PhotoCaptureTimeZoneSource
 	1,  // 2: trawl.photo.PhotoCaptureLocalTime.apple_device_utc_offset_source:type_name -> trawl.photo.AppleDeviceUtcOffsetSource
 	15, // 3: trawl.photo.AppleStoredPlace.apple_stored_place_areas_in_source_order:type_name -> trawl.photo.AppleStoredPlaceArea
@@ -3332,34 +3435,34 @@ var file_trawl_photo_photo_proto_depIdxs = []int32{
 	13, // 6: trawl.photo.AppleLibraryPhotoFacts.camera_location:type_name -> trawl.photo.PhotoCameraLocation
 	14, // 7: trawl.photo.AppleLibraryPhotoFacts.apple_china_shifted_location:type_name -> trawl.photo.AppleChinaShiftedLocation
 	16, // 8: trawl.photo.AppleLibraryPhotoFacts.apple_stored_place:type_name -> trawl.photo.AppleStoredPlace
-	35, // 9: trawl.photo.AppleLibraryPhotoFacts.apple_modification_time_utc:type_name -> google.protobuf.Timestamp
+	37, // 9: trawl.photo.AppleLibraryPhotoFacts.apple_modification_time_utc:type_name -> google.protobuf.Timestamp
 	17, // 10: trawl.photo.AppleLibraryPhotoFacts.apple_named_people:type_name -> trawl.photo.AppleLibraryPhotoNamedPerson
 	18, // 11: trawl.photo.AppleLibraryPhotoFacts.apple_albums:type_name -> trawl.photo.AppleLibraryPhotoAlbum
-	35, // 12: trawl.photo.AppleLibraryPhotoFacts.apple_adjustment_time_utc:type_name -> google.protobuf.Timestamp
-	35, // 13: trawl.photo.AppleLibraryTrip.apple_trip_start_time_utc:type_name -> google.protobuf.Timestamp
-	35, // 14: trawl.photo.AppleLibraryTrip.apple_trip_end_time_utc:type_name -> google.protobuf.Timestamp
-	35, // 15: trawl.photo.PictureFetchResult.fetched_for_apple_adjustment_time_utc:type_name -> google.protobuf.Timestamp
+	37, // 12: trawl.photo.AppleLibraryPhotoFacts.apple_adjustment_time_utc:type_name -> google.protobuf.Timestamp
+	37, // 13: trawl.photo.AppleLibraryTrip.apple_trip_start_time_utc:type_name -> google.protobuf.Timestamp
+	37, // 14: trawl.photo.AppleLibraryTrip.apple_trip_end_time_utc:type_name -> google.protobuf.Timestamp
+	37, // 15: trawl.photo.PictureFetchResult.fetched_for_apple_adjustment_time_utc:type_name -> google.protobuf.Timestamp
 	3,  // 16: trawl.photo.PictureFetchResult.picture_fetch_outcome:type_name -> trawl.photo.PictureFetchOutcome
-	35, // 17: trawl.photo.PictureFetchResult.retry_not_before_time_utc:type_name -> google.protobuf.Timestamp
+	37, // 17: trawl.photo.PictureFetchResult.retry_not_before_time_utc:type_name -> google.protobuf.Timestamp
 	4,  // 18: trawl.photo.PictureFetchResult.picture_source:type_name -> trawl.photo.PictureSource
 	5,  // 19: trawl.photo.PictureFetchResult.camera_bearing_reference:type_name -> trawl.photo.CameraBearingReference
 	6,  // 20: trawl.photo.NearbyPlacesLookupResult.place_provider:type_name -> trawl.photo.PlaceProvider
 	7,  // 21: trawl.photo.NearbyPlacesLookupResult.place_lookup_outcome:type_name -> trawl.photo.PlaceLookupOutcome
-	35, // 22: trawl.photo.NearbyPlacesLookupResult.retry_not_before_time_utc:type_name -> google.protobuf.Timestamp
+	37, // 22: trawl.photo.NearbyPlacesLookupResult.retry_not_before_time_utc:type_name -> google.protobuf.Timestamp
 	22, // 23: trawl.photo.NearbyPlacesLookupResult.nearby_places_nearest_first:type_name -> trawl.photo.NearbyPlace
 	8,  // 24: trawl.photo.PhotoCard.photo_card_outcome:type_name -> trawl.photo.PhotoCardOutcome
 	25, // 25: trawl.photo.PhotoCard.visible_text_groups:type_name -> trawl.photo.PhotoCardVisibleTextGroup
-	35, // 26: trawl.photo.PhotoCard.retry_not_before_time_utc:type_name -> google.protobuf.Timestamp
+	37, // 26: trawl.photo.PhotoCard.retry_not_before_time_utc:type_name -> google.protobuf.Timestamp
 	9,  // 27: trawl.photo.PhotoCard.card_model_provider:type_name -> trawl.photo.CardModelProvider
-	35, // 28: trawl.photo.PhotoCard.card_written_time_utc:type_name -> google.protobuf.Timestamp
-	36, // 29: trawl.photo.PhotoRecord.canonical_record_reference:type_name -> trawl.identity.CanonicalArchiveRecordReference
+	37, // 28: trawl.photo.PhotoCard.card_written_time_utc:type_name -> google.protobuf.Timestamp
+	38, // 29: trawl.photo.PhotoRecord.canonical_record_reference:type_name -> trawl.identity.CanonicalArchiveRecordReference
 	19, // 30: trawl.photo.PhotoRecord.apple_library_photo_facts:type_name -> trawl.photo.AppleLibraryPhotoFacts
 	27, // 31: trawl.photo.PhotoListResponse.photo_records_newest_first:type_name -> trawl.photo.PhotoRecord
-	36, // 32: trawl.photo.OpenedPhotoRecord.canonical_record_reference:type_name -> trawl.identity.CanonicalArchiveRecordReference
+	38, // 32: trawl.photo.OpenedPhotoRecord.canonical_record_reference:type_name -> trawl.identity.CanonicalArchiveRecordReference
 	19, // 33: trawl.photo.OpenedPhotoRecord.apple_library_photo_facts:type_name -> trawl.photo.AppleLibraryPhotoFacts
 	20, // 34: trawl.photo.OpenedPhotoRecord.apple_trips:type_name -> trawl.photo.AppleLibraryTrip
 	26, // 35: trawl.photo.OpenedPhotoRecord.photo_card:type_name -> trawl.photo.PhotoCard
-	37, // 36: trawl.photo.OpenedPhotoRecord.photo_trawl_link:type_name -> trawl.identity.GloballyRoutableTrawlLink
+	39, // 36: trawl.photo.OpenedPhotoRecord.photo_trawl_link:type_name -> trawl.identity.GloballyRoutableTrawlLink
 	21, // 37: trawl.photo.OpenedPhotoRecord.picture_fetch_result:type_name -> trawl.photo.PictureFetchResult
 	22, // 38: trawl.photo.NearbyPlaceFromCamera.nearby_place:type_name -> trawl.photo.NearbyPlace
 	29, // 39: trawl.photo.PhotoInspectionResponse.photo_record:type_name -> trawl.photo.OpenedPhotoRecord
@@ -3371,16 +3474,17 @@ var file_trawl_photo_photo_proto_depIdxs = []int32{
 	16, // 45: trawl.photo.PhotoDayStay.representative_apple_stored_place:type_name -> trawl.photo.AppleStoredPlace
 	13, // 46: trawl.photo.PhotoDayStay.camera_location:type_name -> trawl.photo.PhotoCameraLocation
 	12, // 47: trawl.photo.PhotoDayStay.last_photo_capture_local_time:type_name -> trawl.photo.PhotoCaptureLocalTime
-	38, // 48: trawl.photo.PhotoLocalDayRecord.photo_local_date:type_name -> trawl.presentation.CalendarDate
+	40, // 48: trawl.photo.PhotoLocalDayRecord.photo_local_date:type_name -> trawl.presentation.CalendarDate
 	12, // 49: trawl.photo.PhotoLocalDayRecord.first_photo_capture_local_time:type_name -> trawl.photo.PhotoCaptureLocalTime
 	12, // 50: trawl.photo.PhotoLocalDayRecord.last_photo_capture_local_time:type_name -> trawl.photo.PhotoCaptureLocalTime
 	32, // 51: trawl.photo.PhotoLocalDayRecord.photo_day_stays_in_capture_order:type_name -> trawl.photo.PhotoDayStay
 	33, // 52: trawl.photo.PhotoLocalDayListResponse.photo_local_day_records_newest_first:type_name -> trawl.photo.PhotoLocalDayRecord
-	53, // [53:53] is the sub-list for method output_type
-	53, // [53:53] is the sub-list for method input_type
-	53, // [53:53] is the sub-list for extension type_name
-	53, // [53:53] is the sub-list for extension extendee
-	0,  // [0:53] is the sub-list for field type_name
+	21, // 53: trawl.photo.LocalOpenTrawlAppPhotoFetchResponse.picture_fetch_result:type_name -> trawl.photo.PictureFetchResult
+	54, // [54:54] is the sub-list for method output_type
+	54, // [54:54] is the sub-list for method input_type
+	54, // [54:54] is the sub-list for extension type_name
+	54, // [54:54] is the sub-list for extension extendee
+	0,  // [0:54] is the sub-list for field type_name
 }
 
 func init() { file_trawl_photo_photo_proto_init() }
@@ -3401,7 +3505,7 @@ func file_trawl_photo_photo_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_trawl_photo_photo_proto_rawDesc), len(file_trawl_photo_photo_proto_rawDesc)),
 			NumEnums:      12,
-			NumMessages:   23,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

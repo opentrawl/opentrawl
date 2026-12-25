@@ -1786,6 +1786,41 @@ public nonisolated struct Trawl_Photo_PhotoLocalDayListResponse: Sendable {
   public init() {}
 }
 
+public nonisolated struct Trawl_Photo_LocalOpenTrawlAppPhotoFetchRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var applePhotoUuid: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Trawl_Photo_LocalOpenTrawlAppPhotoFetchResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var pictureFetchResult: Trawl_Photo_PictureFetchResult {
+    get {_pictureFetchResult ?? Trawl_Photo_PictureFetchResult()}
+    set {_pictureFetchResult = newValue}
+  }
+  /// Returns true if `pictureFetchResult` has been explicitly set.
+  public var hasPictureFetchResult: Bool {self._pictureFetchResult != nil}
+  /// Clears the value of `pictureFetchResult`. Subsequent reads from it will return its default value.
+  public mutating func clearPictureFetchResult() {self._pictureFetchResult = nil}
+
+  public var fetchFailureMessage: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _pictureFetchResult: Trawl_Photo_PictureFetchResult? = nil
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "trawl.photo"
@@ -3628,6 +3663,75 @@ nonisolated extension Trawl_Photo_PhotoLocalDayListResponse: SwiftProtobuf.Messa
     if lhs.knownPlacesAreConfigured != rhs.knownPlacesAreConfigured {return false}
     if lhs.photosWithoutKnownCaptureLocalDayCount != rhs.photosWithoutKnownCaptureLocalDayCount {return false}
     if lhs.showAllPhotoDayStays != rhs.showAllPhotoDayStays {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Trawl_Photo_LocalOpenTrawlAppPhotoFetchRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".LocalOpenTrawlAppPhotoFetchRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}apple_photo_uuid\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.applePhotoUuid) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.applePhotoUuid.isEmpty {
+      try visitor.visitSingularStringField(value: self.applePhotoUuid, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Trawl_Photo_LocalOpenTrawlAppPhotoFetchRequest, rhs: Trawl_Photo_LocalOpenTrawlAppPhotoFetchRequest) -> Bool {
+    if lhs.applePhotoUuid != rhs.applePhotoUuid {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Trawl_Photo_LocalOpenTrawlAppPhotoFetchResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".LocalOpenTrawlAppPhotoFetchResponse"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}picture_fetch_result\0\u{3}fetch_failure_message\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._pictureFetchResult) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.fetchFailureMessage) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._pictureFetchResult {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if !self.fetchFailureMessage.isEmpty {
+      try visitor.visitSingularStringField(value: self.fetchFailureMessage, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Trawl_Photo_LocalOpenTrawlAppPhotoFetchResponse, rhs: Trawl_Photo_LocalOpenTrawlAppPhotoFetchResponse) -> Bool {
+    if lhs._pictureFetchResult != rhs._pictureFetchResult {return false}
+    if lhs.fetchFailureMessage != rhs.fetchFailureMessage {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

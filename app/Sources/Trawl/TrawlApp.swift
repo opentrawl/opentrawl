@@ -46,6 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     runtimeConfiguration: runtimeConfiguration,
     isRemoteArchiveMode: connectionStore.isRemote
   )
+  lazy var localPhotoFetchServer = LocalOpenTrawlAppPhotoFetchServer(
+    runtimeConfiguration: runtimeConfiguration
+  )
   lazy var client: any TrawlClient = connectionStore.switchableClient
   lazy var model = AppModel(
     client: client,
@@ -78,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    localPhotoFetchServer.stop()
     remoteArchiveServer.stopSynchronouslyForTermination()
   }
 
@@ -86,6 +90,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       connectionStore.isRemote
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in self?.observeRemoteArchiveServerMode() }
+    }
+    if isRemote {
+      localPhotoFetchServer.stop()
+    } else {
+      localPhotoFetchServer.start()
     }
     remoteArchiveServer.updateRemoteArchiveMode(isRemote)
   }
