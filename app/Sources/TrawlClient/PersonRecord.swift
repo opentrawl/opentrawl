@@ -75,7 +75,6 @@ public struct PersonRelationshipOrContextAnnotation: Sendable, Equatable {
 }
 
 public struct PersonRecord: Sendable, Equatable {
-  public let canonicalRecordReference: CanonicalArchiveRecordReference
   public let personDisplayName: String
   public let alternativePersonDisplayNames: [String]
   public let personContactMethodsInDisplayOrder: [PersonContactMethod]
@@ -83,33 +82,4 @@ public struct PersonRecord: Sendable, Equatable {
   public let personMessageCountsFromTrawlerArchives: [PersonMessageCountFromTrawlerArchive]
   public let messageCountInvolvingPersonAcrossTrawlers: UInt64
   public let personRelationshipOrContextAnnotation: PersonRelationshipOrContextAnnotation?
-
-  func containsAnchor(_ wantedAnchor: RecordAnchorIdentifier) -> Bool {
-    switch wantedAnchor {
-    case PersonRecordAnchorIdentifier.personDisplayName:
-      isNonBlank(personDisplayName)
-    case PersonRecordAnchorIdentifier.alternativePersonDisplayName:
-      !alternativePersonDisplayNames.isEmpty
-    case PersonRecordAnchorIdentifier.emailAddress:
-      containsContactMethod(.emailAddress)
-    case PersonRecordAnchorIdentifier.phoneNumber:
-      containsContactMethod(.phoneNumber)
-    case PersonRecordAnchorIdentifier.postalAddress:
-      containsContactMethod(.postalAddress)
-    case PersonRecordAnchorIdentifier.accountIdentifier:
-      containsContactMethod(.accountIdentifier)
-    case PersonRecordAnchorIdentifier.personRelationshipOrContextDescription:
-      personRelationshipOrContextAnnotation.map {
-        isNonBlank($0.personRelationshipOrContextDescription)
-      } == true
-    default:
-      false
-    }
-  }
-
-  private func containsContactMethod(_ wantedKind: PersonContactMethodKind) -> Bool {
-    personContactMethodsInDisplayOrder.contains {
-      $0.personContactMethodKind == wantedKind
-    }
-  }
 }

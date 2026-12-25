@@ -2,7 +2,6 @@ import Foundation
 
 public struct OpenRecord: Sendable, Equatable {
   public let recordTrawler: RegisteredTrawlerIdentity
-  public let canonicalRecordReference: CanonicalArchiveRecordReference
   public let openedRecordContent: OpenedRecordContent
 }
 
@@ -14,46 +13,6 @@ public enum OpenedRecordContent: Sendable, Equatable {
   case calendar(CalendarRecord)
   case note(OpenedNoteRecord)
   case trawlerSpecificRecordPresentation(TrawlerSpecificOpenedRecordPresentation)
-
-  func containsAnchor(_ wantedAnchor: RecordAnchorIdentifier) -> Bool {
-    switch self {
-    case .messageWithConversationContext(let openedMessage):
-      openedMessage.openedMessageRecordAnchor == wantedAnchor
-    case .person(let personRecord):
-      personRecord.containsAnchor(wantedAnchor)
-    case .note(let openedNoteRecord):
-      openedNoteRecord.noteDisplayNameAnchor == wantedAnchor
-        || openedNoteRecord.openedNoteBodyAnchor == wantedAnchor
-    case .trawlerSpecificRecordPresentation(let openedRecord):
-      openedRecord.detailPresentation.containsAnchor(wantedAnchor)
-    case .calendarEvent(let calendarEventRecord):
-      switch wantedAnchor.recordAnchorIdentifier {
-      case "summary":
-        true
-      case "description":
-        !calendarEventRecord.calendarEventDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-          .isEmpty
-      case "location":
-        calendarEventRecord.calendarEventLocation.map {
-          !$0.calendarEventLocationDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
-            .isEmpty
-            || !$0.calendarEventLocationAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-              .isEmpty
-        } ?? false
-      case "participant":
-        calendarEventRecord.calendarEventOrganizer != nil
-          || !calendarEventRecord.calendarEventAttendees.isEmpty
-      default:
-        false
-      }
-    case .calendar:
-      wantedAnchor.recordAnchorIdentifier == "summary"
-        || wantedAnchor.recordAnchorIdentifier == "calendar"
-    case .conversation:
-      wantedAnchor.recordAnchorIdentifier == "match"
-        || wantedAnchor.recordAnchorIdentifier == "conversation"
-    }
-  }
 }
 
 public enum OpenedNoteBody: Sendable, Equatable {
@@ -62,8 +21,6 @@ public enum OpenedNoteBody: Sendable, Equatable {
 }
 
 public struct OpenedNoteRecord: Sendable, Equatable {
-  public let canonicalNoteRecordReference: CanonicalArchiveRecordReference
-  public let canonicalOpenedNoteVersionRecordReference: CanonicalArchiveRecordReference
   public let noteDisplayName: String
   public let noteFolderDisplayName: String
   public let noteCreatedTime: Date?
@@ -72,8 +29,6 @@ public struct OpenedNoteRecord: Sendable, Equatable {
   public let recoveredNoteVersionCount: UInt64
   public let openedNoteBody: OpenedNoteBody
   public let specificRecoveredNoteVersionWasOpened: Bool
-  public let noteDisplayNameAnchor: RecordAnchorIdentifier
-  public let openedNoteBodyAnchor: RecordAnchorIdentifier
 }
 
 public enum ArchiveRecordAssociatedTimeForDisplay: Sendable, Equatable {
@@ -172,10 +127,8 @@ public struct OpenedMessageRecordWithConversationContext: Sendable, Equatable {
   public let conversationParticipantDisplayNames: [String]
   public let conversationContextMessageRecordsNewestFirst: [MessageRecord]
   public let openedMessageRecordReference: CanonicalArchiveRecordReference
-  public let openedMessageRecordAnchor: RecordAnchorIdentifier
   public let earlierConversationContextMessagesOmitted: Bool
   public let laterConversationContextMessagesOmitted: Bool
-  public let conversationRecordReference: CanonicalArchiveRecordReference
   public let conversationTrawlLink: GloballyRoutableTrawlLink
 }
 
@@ -195,7 +148,6 @@ public struct ConversationParticipantIdentityObservedByTrawlerArchive:
 }
 
 public struct ConversationRecord: Sendable, Equatable {
-  public let canonicalRecordReference: CanonicalArchiveRecordReference
   public let conversationDisplayName: String
   public let conversationParticipantIdentitiesObservedByTrawlerArchive:
     [ConversationParticipantIdentityObservedByTrawlerArchive]
@@ -254,7 +206,6 @@ public struct CalendarOwnerOrPurposeDescriptionStatedDate: Sendable, Equatable {
 }
 
 public struct CalendarRecord: Sendable, Equatable {
-  public let canonicalRecordReference: CanonicalArchiveRecordReference
   public let calendarDisplayName: String
   public let calendarAccountDisplayName: String
   public let calendarOwnerOrPurposeAnnotation: CalendarOwnerOrPurposeAnnotation?
@@ -262,7 +213,6 @@ public struct CalendarRecord: Sendable, Equatable {
 }
 
 public struct CalendarEventRecord: Sendable, Equatable {
-  public let canonicalRecordReference: CanonicalArchiveRecordReference
   public let calendarEventStartTime: ArchiveRecordAssociatedTimeForDisplay?
   public let calendarEventEndTime: ArchiveRecordAssociatedTimeForDisplay?
   public let calendarEventDisplayName: String
@@ -367,14 +317,6 @@ public struct TrawlerSpecificCommandDetailPresentation: Sendable, Equatable {
     self.body = body
     self.bodyAnchor = bodyAnchor
     self.detailFooterText = detailFooterText
-  }
-
-  func containsAnchor(_ wantedAnchor: RecordAnchorIdentifier) -> Bool {
-    detailDisplayNameAnchor == wantedAnchor
-      || bodyAnchor == wantedAnchor
-      || fieldsInDisplayOrder.contains {
-        $0.fieldAnchor == wantedAnchor
-      }
   }
 }
 

@@ -4,53 +4,26 @@ extension Trawl_Open_OpenRecord {
   fileprivate func decodedOpenRecord(
     requestedTrawlLink: GloballyRoutableTrawlLink
   ) throws -> OpenRecord {
-    let registeredTrawler = recordTrawler.decodedRegisteredTrawlerIdentity
-    let canonicalOpenedRecordReference =
-      canonicalRecordReference.decodedCanonicalArchiveRecordReference
-    guard
-      isCanonicalTrawlerRecordReference(
-        canonicalOpenedRecordReference,
-        registeredTrawler: registeredTrawler)
-    else {
-      throw TrawlClientError.invalidProtobuf
-    }
-
     let openedRecordContent: OpenedRecordContent
     switch typedOpenedRecord {
     case .openedMessageRecordWithConversationContext(let openedMessage):
       openedRecordContent = .messageWithConversationContext(
-        try openedMessage.decodedOpenedMessageRecordWithConversationContext(
-          canonicalOpenedRecordReference: canonicalOpenedRecordReference,
-          registeredTrawler: registeredTrawler))
+        try openedMessage.decodedOpenedMessageRecordWithConversationContext())
     case .conversationRecord(let conversationRecord):
-      openedRecordContent = .conversation(
-        try conversationRecord.decodedConversationRecord(
-          canonicalOpenedRecordReference: canonicalOpenedRecordReference,
-          registeredTrawler: registeredTrawler))
+      openedRecordContent = .conversation(conversationRecord.decodedConversationRecord())
     case .personRecord(let personRecord):
-      openedRecordContent = .person(
-        try personRecord.decodedPersonRecord(
-          canonicalOpenedRecordReference: canonicalOpenedRecordReference,
-          registeredTrawler: registeredTrawler))
+      openedRecordContent = .person(try personRecord.decodedPersonRecord())
     case .calendarEventRecord(let calendarEventRecord):
-      openedRecordContent = .calendarEvent(
-        try calendarEventRecord.decodedCalendarEventRecord(
-          canonicalOpenedRecordReference: canonicalOpenedRecordReference,
-          registeredTrawler: registeredTrawler))
+      openedRecordContent = .calendarEvent(try calendarEventRecord.decodedCalendarEventRecord())
     case .calendarRecord(let calendarRecord):
-      openedRecordContent = .calendar(
-        try calendarRecord.decodedCalendarRecord(
-          canonicalOpenedRecordReference: canonicalOpenedRecordReference,
-          registeredTrawler: registeredTrawler))
+      openedRecordContent = .calendar(try calendarRecord.decodedCalendarRecord())
     case .openedNoteRecord(let openedNoteRecord):
-      openedRecordContent = .note(
-        try openedNoteRecord.decodedOpenedNoteRecord(
-          canonicalOpenedRecordReference: canonicalOpenedRecordReference,
-          registeredTrawler: registeredTrawler))
+      openedRecordContent = .note(try openedNoteRecord.decodedOpenedNoteRecord())
     case .trawlerSpecificOpenedRecordPresentation(let trawlerSpecificOpenedRecordPresentation):
       openedRecordContent = .trawlerSpecificRecordPresentation(
         try trawlerSpecificOpenedRecordPresentation.decodedTrawlerSpecificOpenedRecordPresentation(
-          canonicalOpenedRecordReference: canonicalOpenedRecordReference,
+          canonicalOpenedRecordReference:
+            canonicalRecordReference.decodedCanonicalArchiveRecordReference,
           requestedTrawlLink: requestedTrawlLink))
     case .openedPhotoRecord, .openedEmailMessageRecord, nil:
       // The app transport projects Photos and Email through the shared detail presentation.
@@ -58,43 +31,17 @@ extension Trawl_Open_OpenRecord {
     }
 
     return OpenRecord(
-      recordTrawler: registeredTrawler,
-      canonicalRecordReference: canonicalOpenedRecordReference,
+      recordTrawler: recordTrawler.decodedRegisteredTrawlerIdentity,
       openedRecordContent: openedRecordContent)
   }
 }
 
 extension Trawl_Note_OpenedNoteRecord {
-  fileprivate func decodedOpenedNoteRecord(
-    canonicalOpenedRecordReference: CanonicalArchiveRecordReference,
-    registeredTrawler: RegisteredTrawlerIdentity
-  ) throws -> OpenedNoteRecord {
-    let canonicalNoteRecordReference =
-      canonicalNoteRecordReference.decodedCanonicalArchiveRecordReference
-    let canonicalOpenedNoteVersionRecordReference =
-      canonicalOpenedNoteVersionRecordReference.decodedCanonicalArchiveRecordReference
-    let expectedOpenedRecordReference =
-      specificRecoveredNoteVersionWasOpened
-      ? canonicalOpenedNoteVersionRecordReference : canonicalNoteRecordReference
-    let noteDisplayNameAnchor = noteDisplayNameAnchor.decodedRecordAnchorIdentifier
-    let openedNoteBodyAnchor = openedNoteBodyAnchor.decodedRecordAnchorIdentifier
-    guard
-      canonicalOpenedRecordReference == expectedOpenedRecordReference,
-      isCanonicalTrawlerRecordReference(
-        canonicalNoteRecordReference,
-        registeredTrawler: registeredTrawler),
-      isCanonicalTrawlerRecordReference(
-        canonicalOpenedNoteVersionRecordReference,
-        registeredTrawler: registeredTrawler),
-      isValidAnchorIdentifier(noteDisplayNameAnchor),
-      isValidAnchorIdentifier(openedNoteBodyAnchor),
-      let decodedOpenedNoteBody = decodedOpenedNoteBody()
-    else {
+  fileprivate func decodedOpenedNoteRecord() throws -> OpenedNoteRecord {
+    guard let decodedOpenedNoteBody = decodedOpenedNoteBody() else {
       throw TrawlClientError.invalidProtobuf
     }
     return OpenedNoteRecord(
-      canonicalNoteRecordReference: canonicalNoteRecordReference,
-      canonicalOpenedNoteVersionRecordReference: canonicalOpenedNoteVersionRecordReference,
       noteDisplayName: noteDisplayName,
       noteFolderDisplayName: noteFolderDisplayName,
       noteCreatedTime: hasNoteCreatedTime ? noteCreatedTime.date : nil,
@@ -102,9 +49,7 @@ extension Trawl_Note_OpenedNoteRecord {
       openedNoteVersionTime: hasOpenedNoteVersionTime ? openedNoteVersionTime.date : nil,
       recoveredNoteVersionCount: recoveredNoteVersionCount,
       openedNoteBody: decodedOpenedNoteBody,
-      specificRecoveredNoteVersionWasOpened: specificRecoveredNoteVersionWasOpened,
-      noteDisplayNameAnchor: noteDisplayNameAnchor,
-      openedNoteBodyAnchor: openedNoteBodyAnchor)
+      specificRecoveredNoteVersionWasOpened: specificRecoveredNoteVersionWasOpened)
   }
 
   private func decodedOpenedNoteBody() -> OpenedNoteBody? {
@@ -132,10 +77,7 @@ extension Trawl_Open_OpenResponse {
     let operationFailure =
       hasFailure ? try failure.decodedTrawlerOperationFailure() : nil
     guard
-      (operationOutcome == .complete && openedRecord != nil && operationFailure == nil
-        && isValidAnchorIdentifier(requestedRecordAnchor)
-        && openedRecord?.openedRecordContent.containsAnchor(
-          requestedRecordAnchor) == true)
+      (operationOutcome == .complete && openedRecord != nil && operationFailure == nil)
         || (operationOutcome == .failed && openedRecord == nil && operationFailure != nil)
     else {
       throw TrawlClientError.invalidProtobuf
@@ -173,22 +115,11 @@ extension Trawl_Presentation_ArchiveRecordAssociatedTimeForDisplay {
 }
 
 extension Trawl_Message_MessageRecord {
-  fileprivate func decodedMessageRecord(
-    registeredTrawler: RegisteredTrawlerIdentity
-  ) throws -> MessageRecord {
-    let canonicalMessageRecordReference =
-      canonicalRecordReference.decodedCanonicalArchiveRecordReference
-    guard
-      isCanonicalTrawlerRecordReference(
-        canonicalMessageRecordReference,
-        registeredTrawler: registeredTrawler)
-    else {
-      throw TrawlClientError.invalidProtobuf
-    }
-    return MessageRecord(
+  fileprivate func decodedMessageRecord() throws -> MessageRecord {
+    MessageRecord(
       messageTime:
         hasMessageTime ? messageTime.decodedArchiveRecordAssociatedTimeForDisplay() : nil,
-      canonicalRecordReference: canonicalMessageRecordReference,
+      canonicalRecordReference: canonicalRecordReference.decodedCanonicalArchiveRecordReference,
       peopleRelatedToMessage:
         peopleRelatedToMessage.map { $0.decodedPersonRelatedToArchiveRecord() },
       messageText: messageText,
@@ -241,69 +172,25 @@ extension Trawl_Message_MessageMediaContentKind {
 }
 
 extension Trawl_Message_OpenedMessageRecordWithConversationContext {
-  fileprivate func decodedOpenedMessageRecordWithConversationContext(
-    canonicalOpenedRecordReference: CanonicalArchiveRecordReference,
-    registeredTrawler: RegisteredTrawlerIdentity
-  ) throws -> OpenedMessageRecordWithConversationContext {
-    let canonicalOpenedMessageRecordReference =
-      openedMessageRecordReference.decodedCanonicalArchiveRecordReference
-    let openedMessageRecordAnchor =
-      openedMessageRecordAnchor.decodedRecordAnchorIdentifier
-    let canonicalConversationRecordReference =
-      conversationRecordReference.decodedCanonicalArchiveRecordReference
-    let conversationTrawlLink =
-      conversationTrawlLink.decodedGloballyRoutableTrawlLink
-    let conversationContextMessageRecords = try conversationContextMessageRecordsNewestFirst.map {
-      try $0.decodedMessageRecord(
-        registeredTrawler: registeredTrawler)
-    }
-    let openedMessageCount = conversationContextMessageRecords.count {
-      $0.canonicalRecordReference
-        == canonicalOpenedMessageRecordReference
-    }
-    guard
-      canonicalOpenedMessageRecordReference == canonicalOpenedRecordReference,
-      isValidAnchorIdentifier(openedMessageRecordAnchor),
-      isCanonicalTrawlerRecordReference(
-        canonicalConversationRecordReference,
-        registeredTrawler: registeredTrawler),
-      let conversationLinkRoute = parseGloballyRoutableTrawlLink(
-        conversationTrawlLink),
-      conversationLinkRoute.registeredTrawler == registeredTrawler,
-      openedMessageCount == 1
-    else {
-      throw TrawlClientError.invalidProtobuf
-    }
-    return OpenedMessageRecordWithConversationContext(
+  fileprivate func decodedOpenedMessageRecordWithConversationContext() throws
+    -> OpenedMessageRecordWithConversationContext
+  {
+    OpenedMessageRecordWithConversationContext(
       conversationDisplayName: conversationDisplayName,
       conversationParticipantDisplayNames: conversationParticipantDisplayNames,
-      conversationContextMessageRecordsNewestFirst: conversationContextMessageRecords,
-      openedMessageRecordReference: canonicalOpenedMessageRecordReference,
-      openedMessageRecordAnchor: openedMessageRecordAnchor,
+      conversationContextMessageRecordsNewestFirst:
+        try conversationContextMessageRecordsNewestFirst.map { try $0.decodedMessageRecord() },
+      openedMessageRecordReference:
+        openedMessageRecordReference.decodedCanonicalArchiveRecordReference,
       earlierConversationContextMessagesOmitted: earlierConversationContextMessagesOmitted,
       laterConversationContextMessagesOmitted: laterConversationContextMessagesOmitted,
-      conversationRecordReference: canonicalConversationRecordReference,
-      conversationTrawlLink: conversationTrawlLink)
+      conversationTrawlLink: conversationTrawlLink.decodedGloballyRoutableTrawlLink)
   }
 }
 
 extension Trawl_Conversation_ConversationRecord {
-  fileprivate func decodedConversationRecord(
-    canonicalOpenedRecordReference: CanonicalArchiveRecordReference,
-    registeredTrawler: RegisteredTrawlerIdentity
-  ) throws -> ConversationRecord {
-    let canonicalConversationRecordReference =
-      canonicalRecordReference.decodedCanonicalArchiveRecordReference
-    guard
-      canonicalConversationRecordReference == canonicalOpenedRecordReference,
-      isCanonicalTrawlerRecordReference(
-        canonicalConversationRecordReference,
-        registeredTrawler: registeredTrawler)
-    else {
-      throw TrawlClientError.invalidProtobuf
-    }
-    return ConversationRecord(
-      canonicalRecordReference: canonicalConversationRecordReference,
+  fileprivate func decodedConversationRecord() -> ConversationRecord {
+    ConversationRecord(
       conversationDisplayName: conversationDisplayName,
       conversationParticipantIdentitiesObservedByTrawlerArchive:
         conversationParticipantIdentitiesObservedByTrawlerArchive.map {
@@ -368,22 +255,8 @@ extension Trawl_CalendarEvent_CalendarEventAttendeeAttendanceStatus {
 }
 
 extension Trawl_Calendar_CalendarRecord {
-  fileprivate func decodedCalendarRecord(
-    canonicalOpenedRecordReference: CanonicalArchiveRecordReference,
-    registeredTrawler: RegisteredTrawlerIdentity
-  ) throws -> CalendarRecord {
-    let canonicalCalendarRecordReference =
-      canonicalRecordReference.decodedCanonicalArchiveRecordReference
-    guard
-      canonicalCalendarRecordReference == canonicalOpenedRecordReference,
-      isCanonicalTrawlerRecordReference(
-        canonicalCalendarRecordReference,
-        registeredTrawler: registeredTrawler)
-    else {
-      throw TrawlClientError.invalidProtobuf
-    }
-    return CalendarRecord(
-      canonicalRecordReference: canonicalCalendarRecordReference,
+  fileprivate func decodedCalendarRecord() throws -> CalendarRecord {
+    CalendarRecord(
       calendarDisplayName: calendarDisplayName,
       calendarAccountDisplayName: calendarAccountDisplayName,
       calendarOwnerOrPurposeAnnotation:
@@ -394,22 +267,8 @@ extension Trawl_Calendar_CalendarRecord {
 }
 
 extension Trawl_CalendarEvent_CalendarEventRecord {
-  fileprivate func decodedCalendarEventRecord(
-    canonicalOpenedRecordReference: CanonicalArchiveRecordReference,
-    registeredTrawler: RegisteredTrawlerIdentity
-  ) throws -> CalendarEventRecord {
-    let canonicalCalendarEventRecordReference =
-      canonicalRecordReference.decodedCanonicalArchiveRecordReference
-    guard
-      canonicalCalendarEventRecordReference == canonicalOpenedRecordReference,
-      isCanonicalTrawlerRecordReference(
-        canonicalCalendarEventRecordReference,
-        registeredTrawler: registeredTrawler)
-    else {
-      throw TrawlClientError.invalidProtobuf
-    }
-    return CalendarEventRecord(
-      canonicalRecordReference: canonicalCalendarEventRecordReference,
+  fileprivate func decodedCalendarEventRecord() throws -> CalendarEventRecord {
+    CalendarEventRecord(
       calendarEventStartTime:
         hasCalendarEventStartTime
         ? calendarEventStartTime.decodedArchiveRecordAssociatedTimeForDisplay() : nil,

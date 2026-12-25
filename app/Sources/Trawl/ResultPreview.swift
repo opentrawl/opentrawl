@@ -64,9 +64,7 @@ struct ResultPreview: View {
               case .calendar(let calendarRecord):
                 CalendarRecordView(calendarRecord: calendarRecord)
               case .note(let openedNoteRecord):
-                OpenedNoteRecordView(
-                  openedNoteRecord: openedNoteRecord,
-                  targetAnchor: response.requestedRecordAnchor)
+                OpenedNoteRecordView(openedNoteRecord: openedNoteRecord)
               case .trawlerSpecificRecordPresentation(let openedRecord):
                 TrawlerSpecificOpenedRecordPresentationView(
                   openedRecord: openedRecord,

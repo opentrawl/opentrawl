@@ -1,20 +1,5 @@
 import Foundation
 
-func isCanonicalTrawlerRecordReference(
-  _ recordReference: CanonicalArchiveRecordReference,
-  registeredTrawler: RegisteredTrawlerIdentity
-) -> Bool {
-  let canonicalArchiveRecordReference = recordReference.canonicalArchiveRecordReference
-  let registeredTrawlerIdentity = registeredTrawler.registeredTrawlerIdentity
-  return !registeredTrawlerIdentity.isEmpty
-    && canonicalArchiveRecordReference
-      == canonicalArchiveRecordReference.trimmingCharacters(in: .whitespacesAndNewlines)
-    && canonicalArchiveRecordReference.hasPrefix("\(registeredTrawlerIdentity):")
-    && canonicalArchiveRecordReference.dropFirst(registeredTrawlerIdentity.count + 1).contains {
-      !$0.isWhitespace
-    }
-}
-
 func isNonBlank(_ value: String) -> Bool {
   !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 }

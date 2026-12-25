@@ -35,10 +35,7 @@ extension Trawl_Person_PersonRelatedToArchiveRecord {
 
 extension Trawl_Person_PersonContactMethod {
   func decodedPersonContactMethod() throws -> PersonContactMethod {
-    guard isNonBlank(personContactMethodDisplayValue) else {
-      throw TrawlClientError.invalidProtobuf
-    }
-    return PersonContactMethod(
+    PersonContactMethod(
       personContactMethodKind: try personContactMethodKind.decodedPersonContactMethodKind(),
       personContactMethodLabel: personContactMethodLabel,
       personContactMethodDisplayValue: personContactMethodDisplayValue)
@@ -64,17 +61,9 @@ extension Trawl_Person_PersonMessageCountFromTrawlerArchive {
 }
 
 extension Trawl_Person_TrawlerContributingFactsToPersonRecord {
-  func decodedTrawlerContributingFactsToPersonRecord() throws
-    -> TrawlerContributingFactsToPersonRecord
-  {
-    let registeredTrawler = registeredTrawler.decodedRegisteredTrawlerIdentity
-    guard isNonBlank(registeredTrawler.registeredTrawlerIdentity),
-      isNonBlank(registeredTrawlerDisplayName)
-    else {
-      throw TrawlClientError.invalidProtobuf
-    }
-    return TrawlerContributingFactsToPersonRecord(
-      registeredTrawler: registeredTrawler,
+  func decodedTrawlerContributingFactsToPersonRecord() -> TrawlerContributingFactsToPersonRecord {
+    TrawlerContributingFactsToPersonRecord(
+      registeredTrawler: registeredTrawler.decodedRegisteredTrawlerIdentity,
       registeredTrawlerDisplayName: registeredTrawlerDisplayName)
   }
 }
@@ -111,30 +100,16 @@ extension Trawl_Person_PersonRelationshipOrContextAnnotation {
 }
 
 extension Trawl_Person_PersonRecord {
-  func decodedPersonRecord(
-    canonicalOpenedRecordReference: CanonicalArchiveRecordReference,
-    registeredTrawler: RegisteredTrawlerIdentity
-  ) throws -> PersonRecord {
-    let canonicalPersonRecordReference =
-      self.canonicalRecordReference.decodedCanonicalArchiveRecordReference
-    guard canonicalPersonRecordReference == canonicalOpenedRecordReference,
-      isCanonicalTrawlerRecordReference(
-        canonicalPersonRecordReference,
-        registeredTrawler: registeredTrawler),
-      isNonBlank(personDisplayName)
-    else {
-      throw TrawlClientError.invalidProtobuf
-    }
-    return PersonRecord(
-      canonicalRecordReference: canonicalPersonRecordReference,
+  func decodedPersonRecord() throws -> PersonRecord {
+    PersonRecord(
       personDisplayName: personDisplayName,
       alternativePersonDisplayNames: alternativePersonDisplayNames,
       personContactMethodsInDisplayOrder: try personContactMethodsInDisplayOrder.map {
         try $0.decodedPersonContactMethod()
       },
       trawlersContributingFactsToPersonRecord:
-        try trawlersContributingFactsToPersonRecord.map {
-          try $0.decodedTrawlerContributingFactsToPersonRecord()
+        trawlersContributingFactsToPersonRecord.map {
+          $0.decodedTrawlerContributingFactsToPersonRecord()
         },
       personMessageCountsFromTrawlerArchives:
         try personMessageCountsFromTrawlerArchives.map {
