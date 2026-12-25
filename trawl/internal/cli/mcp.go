@@ -154,10 +154,6 @@ type mcpHTTPErrorResponse struct {
 	Error string `json:"error"`
 }
 
-type mcpHealthzResponse struct {
-	Status string `json:"status"`
-}
-
 // mcpToolArguments holds every tool's arguments; each tool reads its own.
 type mcpToolArguments struct {
 	Query   string `json:"query"`
@@ -629,10 +625,6 @@ type agentMCPHTTPHandler struct {
 }
 
 func (handler *agentMCPHTTPHandler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
-	if request.URL.Path == "/healthz" {
-		writeMCPJSONBytes(response, http.StatusOK, mustMarshalMCPJSON(mcpHealthzResponse{Status: "ok"}))
-		return
-	}
 	if isRemoteMCPServerCardPath(request.URL.Path) {
 		handler.handleRemoteMCPServerCard(response, request)
 		return
@@ -647,24 +639,14 @@ func (handler *agentMCPHTTPHandler) ServeHTTP(response http.ResponseWriter, requ
 			writeMCPHTTPError(response, http.StatusForbidden, "request Origin is not allowed")
 			return
 		}
-		if request.Method == http.MethodDelete {
-			if _, ok := handler.authenticateRequest(response, request); !ok {
-				return
-			}
-			response.WriteHeader(http.StatusNoContent)
-			return
-		}
 		if request.Method != http.MethodPost {
-			response.Header().Set("Allow", "POST, DELETE")
+			response.Header().Set("Allow", http.MethodPost)
 			writeMCPHTTPError(response, http.StatusMethodNotAllowed, "MCP over HTTP takes POST; this server does not open server-sent event streams")
 			return
 		}
 		scope, ok := handler.authenticateRequest(response, request)
 		if !ok {
 			return
-		}
-		if protocolVersion := strings.TrimSpace(request.Header.Get("MCP-Protocol-Version")); protocolVersion != "" {
-			response.Header().Set("MCP-Protocol-Version", protocolVersion)
 		}
 		body, err := io.ReadAll(io.LimitReader(request.Body, mcpMaximumHTTPBodyByteCount))
 		if err != nil {
@@ -717,40 +699,7 @@ func (handler *agentMCPHTTPHandler) isAllowedMCPRequestOrigin(request *http.Requ
 			return true
 		}
 	}
-	// On the local HTTP listener only, also allow exact same-scheme, same-port
-	// loopback origins (e.g., localhost vs 127.0.0.1 on the same listen port).
-	if handler.surface == agentAccessTokenSurfaceRelay {
-		return false
-	}
-	expectedScheme := "http"
-	if request.TLS != nil {
-		expectedScheme = "https"
-	}
-	if !strings.EqualFold(parsedOrigin.Scheme, expectedScheme) {
-		return false
-	}
-	originHost := parsedOrigin.Hostname()
-	originIsLoopback := strings.EqualFold(originHost, "localhost")
-	if !originIsLoopback {
-		if ip := net.ParseIP(originHost); ip != nil && ip.IsLoopback() {
-			originIsLoopback = true
-		}
-	}
-	if !originIsLoopback {
-		return false
-	}
-	reqHost, reqPort, splitErr := net.SplitHostPort(request.Host)
-	if splitErr != nil {
-		reqHost = request.Host
-		reqPort = ""
-	}
-	reqIsLoopback := strings.EqualFold(reqHost, "localhost")
-	if !reqIsLoopback {
-		if ip := net.ParseIP(reqHost); ip != nil && ip.IsLoopback() {
-			reqIsLoopback = true
-		}
-	}
-	return reqIsLoopback && parsedOrigin.Port() == reqPort
+	return false
 }
 
 func (handler *agentMCPHTTPHandler) authenticateRequest(
@@ -789,7 +738,7 @@ func writeMCPHTTPError(response http.ResponseWriter, statusCode int, message str
 	writeMCPJSONBytes(response, statusCode, mustMarshalMCPJSON(mcpHTTPErrorResponse{Error: message}))
 }
 
-func mustMarshalMCPJSON[T mcpHealthzResponse | mcpHTTPErrorResponse | *mcpJSONRPCResponse](value T) []byte {
+func mustMarshalMCPJSON[T mcpHTTPErrorResponse | *mcpJSONRPCResponse](value T) []byte {
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)

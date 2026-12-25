@@ -104,7 +104,7 @@ func (handler *agentMCPHTTPHandler) handleRemoteMCPServerCard(response http.Resp
 			{
 				Type:                      "streamable-http",
 				URL:                       mcpURL,
-				SupportedProtocolVersions: []string{mcpDefaultProtocolVersion, "2026-07-28"},
+				SupportedProtocolVersions: []string{mcpDefaultProtocolVersion},
 			},
 		},
 		URL: mcpURL,
