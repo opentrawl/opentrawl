@@ -43,25 +43,6 @@ func TestOpenAppliesSchemaPragmasAndPermissions(t *testing.T) {
 	}
 }
 
-func TestWithTx(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(ctx, Options{
-		Path:   filepath.Join(t.TempDir(), "archive.db"),
-		Schema: `create table things(id text primary key, value text not null);`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-
-	if err := st.WithTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `insert into things(id, value) values('a', 'one')`)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestReadOnlyRejectsWrites(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "archive.db")

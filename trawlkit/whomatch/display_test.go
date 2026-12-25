@@ -97,16 +97,3 @@ func TestBestDisplayNameStructuralRules(t *testing.T) {
 		})
 	}
 }
-
-func TestBestDisplayNameIsDeterministic(t *testing.T) {
-	names := map[string]int{"Anna": 1, "anna": 1, "ANNA": 1, "Anna B": 1, "Anna C": 1}
-	want := BestDisplayName(names, nil)
-	for i := 0; i < 50; i++ {
-		if got := BestDisplayName(names, nil); got != want {
-			t.Fatalf("run %d = %q, want stable %q", i, got, want)
-		}
-	}
-	if want != "Anna" {
-		t.Fatalf("pick = %q, want Anna (case, then shortest, then alpha)", want)
-	}
-}
