@@ -281,7 +281,9 @@ person to the exact identifiers known by each relevant trawler before search.
 A trawler can explicitly declare that it also matches resolved display names.
 
 Every search word must match. Double quotes hold a phrase together, and `OR` in
-capitals accepts the words on either side.
+capitals accepts the words on either side. When every match fits in
+`--limit`, each gets its own row. When they do not, the rows of one email thread
+or one day of a chat collapse into its best match.
 
 Person matches carry the display name, useful alternative names, the value that
 matched the query, contributing trawlers, message count and link. The CLI uses

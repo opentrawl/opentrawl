@@ -97,7 +97,9 @@ func SearchUnifiedIndex(ctx context.Context, db *sql.DB, q UnifiedSearchQuery) (
 		}, nil
 	}
 
-	if q.CollapseThreads {
+	// Collapse a thread only to make room: when every match fits, a match
+	// hidden behind another in its thread could never be shown.
+	if q.CollapseThreads && totalRaw > uint64(limit) {
 		candidates = collapseCandidatesByConversation(candidates)
 	}
 	multiTrawler := len(q.Trawlers) != 1
