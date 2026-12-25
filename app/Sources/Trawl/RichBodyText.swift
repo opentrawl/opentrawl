@@ -60,7 +60,9 @@ enum RichBodyText {
     var claimedUpperBound = text.startIndex
 
     // 1. Markdown links: [Label](https://...)
-    let markdownPattern = /\[([^\]\n]{1,120})\]\((https?:\/\/[^\s\)]+)\)/
+    // An address may hold brackets in pairs, as many Wikipedia addresses do.
+    let markdownPattern =
+      /\[([^\]\n]{1,120})\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\)|\()+)\)/
     var markdownMatches: [(range: Range<String.Index>, label: String, url: URL)] = []
     for match in text.matches(of: markdownPattern) {
       let label = String(match.output.1).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -70,7 +72,7 @@ enum RichBodyText {
     }
 
     // 2. All http(s) URLs in text, skipping any already covered by markdown links.
-    let urlPattern = /https?:\/\/[^\s<>\]\)\"\']+/
+    let urlPattern = /https?:\/\/(?:[^\s<>\]()\"\']|\([^\s<>\]()\"\']*\)|\()+/
     var candidates: [LinkReplacement] = markdownMatches.map {
       LinkReplacement(replaceRange: $0.range, displayText: $0.label, url: $0.url)
     }
