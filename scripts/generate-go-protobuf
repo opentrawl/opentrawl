@@ -2,9 +2,13 @@
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-buf_executable="$repository_root/.devenv/profile/bin/buf"
+export PATH="$repository_root/.devenv/profile/bin:$PATH"
 
-(
-  cd "$repository_root/trawlkit/proto"
-  PATH="$(dirname "$buf_executable"):$PATH" "$buf_executable" generate --template buf.gen.yaml
-)
+cd "$repository_root"
+buf config ls-modules --format path |
+  while IFS= read -r proto_directory; do
+    (
+      cd "$proto_directory"
+      buf generate --template "$repository_root/trawlkit/proto/buf.gen.yaml" </dev/null
+    )
+  done
