@@ -17,6 +17,7 @@ import (
 
 const (
 	incomingFlag = 4
+	pinnedTag    = 1 << 10
 
 	resourceTypeCloudPhotoSize    = 1226791958
 	resourceTypeCloudDocumentSize = -2129249780
@@ -26,18 +27,20 @@ const (
 	resourceTypeLocalFileRef      = 1868491758
 )
 
+// mediaTags are Telegram's MessageTags. A photo or video carries its own tag
+// and the common one, so the exact ones come first.
 var mediaTags = []struct {
 	bit   uint32
 	label string
 }{
+	{1 << 8, "photo"},
+	{1 << 9, "video"},
 	{1 << 0, "photo_or_video"},
 	{1 << 1, "file"},
 	{1 << 2, "music"},
 	{1 << 3, "web_page"},
 	{1 << 4, "voice_or_instant_video"},
 	{1 << 7, "gif"},
-	{1 << 8, "photo"},
-	{1 << 9, "video"},
 }
 
 type Message struct {

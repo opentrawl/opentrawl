@@ -47,11 +47,12 @@ func messageMetadata(msg MessageRecord) (metadataType, title, url, rawJSON strin
 		case messageMetadataWebpage:
 			return "web_page", firstString(media, "ti", "title", "t", "tx"), firstString(media, "u", "du", "url"), metadataJSON(media)
 		case messageMetadataLocation:
-			return "location", firstString(media, "adr", "t", "title"), "", metadataJSON(media)
+			venue, _ := media["ve"].(map[string]any)
+			return "location", firstString(venue, "ti", "ad"), "", metadataJSON(media)
 		case messageMetadataPoll:
 			return "poll", firstString(media, "t", "title"), "", metadataJSON(media)
 		case messageMetadataServiceAction:
-			return "service_action", serviceActionTitle(media), "", metadataJSON(media)
+			return "service_action", "", "", metadataJSON(media)
 		}
 	}
 	if msg.MediaType == "web_page" {
@@ -74,24 +75,6 @@ func firstString(value map[string]any, keys ...string) string {
 func firstURL(text string) string {
 	match := urlPattern.FindString(text)
 	return strings.TrimRight(match, ".,;:")
-}
-
-func serviceActionTitle(value map[string]any) string {
-	for _, key := range []string{"d", "dr", "vc"} {
-		if _, ok := value[key]; ok {
-			return "call"
-		}
-	}
-	if _, ok := value["t"]; ok {
-		return "title_change"
-	}
-	if _, ok := value["m"]; ok {
-		return "member_change"
-	}
-	if _, ok := value["p"]; ok {
-		return "pin"
-	}
-	return "service_action"
 }
 
 func metadataJSON(value any) string {

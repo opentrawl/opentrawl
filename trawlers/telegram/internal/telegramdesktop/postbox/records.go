@@ -63,6 +63,7 @@ type MessageRecord struct {
 	MetadataJSON       string
 	EmbeddedMedia      []any
 	ReferencedMediaIDs []MediaRef
+	Pinned             bool
 }
 
 type PeerRecord struct {
@@ -275,6 +276,7 @@ func decodeMessageRecord(source Source, rawPeerRecords map[int64]PeerRecord, raw
 		MediaSize:          mediaSize,
 		EmbeddedMedia:      msg.EmbeddedMedia,
 		ReferencedMediaIDs: msg.ReferencedMediaIDs,
+		Pinned:             msg.Tags&pinnedTag != 0,
 	}, true
 }
 

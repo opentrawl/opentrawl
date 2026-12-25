@@ -620,6 +620,9 @@ func cloudMediaType(msg tg.NotEmptyMessage) string {
 	if !ok || value.Media == nil {
 		return ""
 	}
+	if doc, ok := cloudDocument(msg); ok {
+		return cloudDocumentMediaType(doc)
+	}
 	return strings.ToLower(strings.TrimPrefix(value.Media.TypeName(), "messageMedia"))
 }
 
@@ -641,6 +644,34 @@ func cloudDocument(msg tg.NotEmptyMessage) (*tg.Document, bool) {
 	return document.AsNotEmpty()
 }
 
+// cloudDocumentMediaType tells apart what Telegram sends as a document. A
+// sticker or GIF can also be described as a video, so those come first.
+func cloudDocumentMediaType(doc *tg.Document) string {
+	mediaType := "document"
+	for _, attribute := range doc.Attributes {
+		switch attribute := attribute.(type) {
+		case *tg.DocumentAttributeSticker:
+			return "sticker"
+		case *tg.DocumentAttributeAnimated:
+			mediaType = "gif"
+		case *tg.DocumentAttributeVideo:
+			if mediaType == "gif" {
+				continue
+			}
+			mediaType = "video"
+			if attribute.RoundMessage {
+				mediaType = "voice_or_instant_video"
+			}
+		case *tg.DocumentAttributeAudio:
+			mediaType = "music"
+			if attribute.Voice {
+				mediaType = "voice_or_instant_video"
+			}
+		}
+	}
+	return mediaType
+}
+
 func cloudMediaTitle(msg tg.NotEmptyMessage) string {
 	value, ok := msg.(*tg.Message)
 	if !ok || value.Media == nil {
@@ -656,6 +687,10 @@ func cloudMediaTitle(msg tg.NotEmptyMessage) string {
 			site, _ := page.GetSiteName()
 			return firstNonEmpty(title, site, page.URL)
 		}
+	case *tg.MessageMediaPoll:
+		return media.Poll.Question.Text
+	case *tg.MessageMediaVenue:
+		return firstNonEmpty(media.Title, media.Address)
 	}
 	return ""
 }

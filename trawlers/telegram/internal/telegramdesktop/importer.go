@@ -177,6 +177,7 @@ func importPostboxGo(ctx context.Context, sourcePath string, opts ImportOptions,
 			MetadataTitle: msg.MetadataTitle,
 			MetadataURL:   msg.MetadataURL,
 			MetadataJSON:  msg.MetadataJSON,
+			Pinned:        msg.Pinned,
 		})
 		chat := chats[msg.ChatID]
 		if chat == nil {

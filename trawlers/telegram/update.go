@@ -221,7 +221,6 @@ func preserveArchivedTelegramProjection(ctx context.Context, st *store.Store, me
 		next.Views = current.Views
 		next.Forwards = current.Forwards
 		next.RepliesCount = current.RepliesCount
-		next.Pinned = current.Pinned
 	}
 	return nil
 }

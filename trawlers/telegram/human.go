@@ -66,7 +66,9 @@ func projectTelegramMessageMediaForHumanPresentation(telegramMessage store.Messa
 		messageMediaHumanProjection.messageMediaContentKind = message.MessageMediaContentKind_MESSAGE_MEDIA_CONTENT_KIND_VOICE_OR_INSTANT_VIDEO
 	case "gif":
 		messageMediaHumanProjection.messageMediaContentKind = message.MessageMediaContentKind_MESSAGE_MEDIA_CONTENT_KIND_GIF
-	case "web_page":
+	case "sticker":
+		messageMediaHumanProjection.messageMediaContentKind = message.MessageMediaContentKind_MESSAGE_MEDIA_CONTENT_KIND_STICKER
+	case "web_page", "webpage":
 		messageMediaHumanProjection.messageMediaContentKind = message.MessageMediaContentKind_MESSAGE_MEDIA_CONTENT_KIND_LINK
 	default:
 		if providerMediaType == "" &&

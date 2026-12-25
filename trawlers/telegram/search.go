@@ -151,6 +151,9 @@ func telegramMessageSearchConversationName(message store.Message) string {
 
 func telegramMessageHumanMediaTitle(message store.Message) string {
 	mediaTitle := outputField(message.MediaTitle)
+	if mediaTitle == "" && (message.MetadataType == "poll" || message.MetadataType == "location") {
+		mediaTitle = outputField(message.MetadataTitle)
+	}
 	if mediaTitle == "" ||
 		strings.EqualFold(mediaTitle, outputField(message.MediaType)) ||
 		strings.Contains(mediaTitle, "://") ||
