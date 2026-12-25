@@ -67,13 +67,18 @@ func (r *Runtime) attachIndexedWeeklyHistoriesToStatus(
 		return
 	}
 	indexStore, err := unifiedindex.OpenUnifiedIndexReadOnly(ctx, stateRoot, false)
-	if err != nil || indexStore == nil {
+	if err != nil {
+		r.logInfo("weekly_counts_not_read", "error="+logQuote(err.Error()))
+		return
+	}
+	if indexStore == nil {
 		return
 	}
 	defer func() { _ = indexStore.Close() }()
 
 	histories, err := unifiedindex.ReadAllTrawlerWeeklyHistories(ctx, indexStore.DB())
-	if err != nil || len(histories) == 0 {
+	if err != nil {
+		r.logInfo("weekly_counts_not_read", "error="+logQuote(err.Error()))
 		return
 	}
 	for _, trawlerStatusResult := range response.GetTrawlerStatusResults() {

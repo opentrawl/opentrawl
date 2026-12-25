@@ -17,13 +17,15 @@ func (r *Runtime) appStatusResponse(
 	ctx context.Context,
 	registeredTrawlerManifestSnapshot registeredTrawlerManifestSnapshot,
 ) *federationcontract.FederatedTrawlerStatusOperation {
-	ctx, cancel := context.WithTimeout(ctx, appStatusTimeout)
+	statusCtx, cancel := context.WithTimeout(ctx, appStatusTimeout)
 	defer cancel()
 	response := federation.Status(
-		ctx,
+		statusCtx,
 		r.federationStatusTrawlers(registeredTrawlerManifestSnapshot.installedTrawlers),
 	)
 	response.KeepSourceAppsRunningForAutomaticUpdates = r.keepSourceAppsRunningForAutomaticUpdates()
+	// Not within statusCtx: on a busy Mac the trawlers can use up its time, and
+	// the overview would open without its charts and with other totals.
 	r.attachIndexedWeeklyHistoriesToStatus(ctx, response)
 	if registeredTrawlerManifestSnapshot.registeredTrawlerCatalogConstructionError == nil {
 		response.RegisteredTrawlerCatalog =
