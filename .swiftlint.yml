@@ -5,6 +5,9 @@ included:
   - app/Sources
   - app/Tests
   - helpers/trawl-embed/Sources
+  - ios/OpenTrawl
+  - ios/Packages/OpenTrawlMobileCore/Sources
+  - ios/Packages/OpenTrawlMobileCore/Tests
 
 excluded:
   - app/Sources/TrawlClient/Generated

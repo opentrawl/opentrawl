@@ -563,11 +563,12 @@ func (c *McpCmd) runHTTP(r *Runtime) error {
 			allowRemoteAppRoutes: true,
 		},
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
+		ReadTimeout:       90 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 	go func() {
 		<-serverCtx.Done()
+		service.stopBackgroundUpdates()
 		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancelShutdown()
 		_ = httpServer.Shutdown(shutdownCtx)
@@ -647,6 +648,10 @@ func (handler *agentMCPHTTPHandler) ServeHTTP(response http.ResponseWriter, requ
 		if !ok {
 			return
 		}
+		if !scope.allowsAnyReadSource() {
+			writeMCPHTTPError(response, http.StatusForbidden, "this token is write-only and cannot read archive sources")
+			return
+		}
 		body, err := io.ReadAll(io.LimitReader(request.Body, mcpMaximumHTTPBodyByteCount))
 		if err != nil {
 			writeMCPHTTPError(response, http.StatusBadRequest, err.Error())
@@ -669,10 +674,24 @@ func (handler *agentMCPHTTPHandler) ServeHTTP(response http.ResponseWriter, requ
 		if !ok {
 			return
 		}
+		if !scope.allowsAnyReadSource() {
+			writeMCPHTTPError(response, http.StatusForbidden, "this token is write-only and cannot read archive sources")
+			return
+		}
 		handler.handleRemoteAppRequest(response, request, scope)
+	case remoteAppIngestHealthPath:
+		if !handler.allowRemoteAppRoutes {
+			writeMCPHTTPError(response, http.StatusNotFound, "no such endpoint; use POST /mcp")
+			return
+		}
+		scope, ok := handler.authenticateRequest(response, request)
+		if !ok {
+			return
+		}
+		handler.handleRemoteAppIngestHealth(response, request, scope)
 	default:
 		if handler.allowRemoteAppRoutes {
-			writeMCPHTTPError(response, http.StatusNotFound, "no such endpoint; use POST /mcp or GET /app/status, /app/search, /app/open, /app/photo")
+			writeMCPHTTPError(response, http.StatusNotFound, "no such endpoint; use POST /mcp or GET /app/status, /app/search, /app/open, /app/photo or POST /app/ingest/health")
 			return
 		}
 		writeMCPHTTPError(response, http.StatusNotFound, "no such endpoint; use POST /mcp")

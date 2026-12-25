@@ -4,8 +4,10 @@ import PackageDescription
 
 let package = Package(
     name: "Trawl",
-    platforms: [.macOS("26.0")],
+    platforms: [.macOS("26.0"), .iOS("26.0")],
     products: [
+        .library(name: "TrawlClient", targets: ["TrawlClient"]),
+        .library(name: "TrawlSearchCore", targets: ["TrawlSearchCore"]),
         .executable(name: "Trawl", targets: ["Trawl"]),
     ],
     dependencies: [
@@ -25,11 +27,15 @@ let package = Package(
                 .product(name: "SwiftProtobuf", package: "swift-protobuf"),
             ]
         ),
+        .target(
+            name: "TrawlSearchCore",
+            dependencies: ["TrawlClient"]
+        ),
         .target(name: "PermissionGuide"),
         .systemLibrary(name: "TrawlCommandLine"),
         .target(
             name: "TrawlCore",
-            dependencies: ["PermissionGuide", "TrawlClient"]
+            dependencies: ["PermissionGuide", "TrawlClient", "TrawlSearchCore"]
         ),
         .executableTarget(
             name: "Trawl",

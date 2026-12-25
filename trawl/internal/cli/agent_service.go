@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/opentrawl/opentrawl/trawlkit"
@@ -14,20 +16,165 @@ import (
 )
 
 // agentArchiveService answers read-only agent and remote app requests for
-// trawl mcp. It finds the installed trawlers once, at start, and runs each
-// request restricted to the requesting token's allowed sources.
+// trawl mcp, and coalesces background archive updates after authenticated
+// device ingest batches are staged.
 type agentArchiveService struct {
 	stateRoot                                      string
 	registeredTrawlerManifestSnapshotAtServerStart registeredTrawlerManifestSnapshot
 	installedTrawlersDiscoveredAtServerStart       []InstalledTrawler
+	coalescedUpdateMutex                           sync.Mutex
+	coalescedUpdateCtx                             context.Context
+	coalescedUpdateCancel                          context.CancelFunc
+	coalescedUpdateStopped                         bool
+	coalescedUpdateTimers                          map[string]*time.Timer
+	coalescedUpdateRunning                         map[string]bool
+	coalescedUpdateRerun                           map[string]bool
 }
 
 func newAgentArchiveService(ctx context.Context, stateRoot string) *agentArchiveService {
 	snapshot := buildRegisteredTrawlerManifestSnapshotForContext(ctx, stateRoot)
+	updateCtx, updateCancel := context.WithCancel(context.Background())
 	return &agentArchiveService{
 		stateRoot: stateRoot,
 		registeredTrawlerManifestSnapshotAtServerStart: snapshot,
 		installedTrawlersDiscoveredAtServerStart:       snapshot.installedTrawlers,
+		coalescedUpdateCtx:                             updateCtx,
+		coalescedUpdateCancel:                          updateCancel,
+		coalescedUpdateTimers:                          map[string]*time.Timer{},
+		coalescedUpdateRunning:                         map[string]bool{},
+		coalescedUpdateRerun:                           map[string]bool{},
+	}
+}
+
+const (
+	remoteIngestUpdateCoalesceDelay     = 3 * time.Second
+	remoteIngestUpdateLockRetryDelay    = 15 * time.Second
+	remoteIngestUpdateLockMaxRetryCount = 60
+)
+
+// stopBackgroundUpdates cancels any pending debounced ingest timers and any
+// in-flight background update on server shutdown.
+func (service *agentArchiveService) stopBackgroundUpdates() {
+	service.coalescedUpdateMutex.Lock()
+	service.coalescedUpdateStopped = true
+	cancel := service.coalescedUpdateCancel
+	for id, timer := range service.coalescedUpdateTimers {
+		timer.Stop()
+		delete(service.coalescedUpdateTimers, id)
+	}
+	for id := range service.coalescedUpdateRerun {
+		delete(service.coalescedUpdateRerun, id)
+	}
+	service.coalescedUpdateMutex.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// scheduleCoalescedTrawlerUpdate debounces background archive updates after a
+// device stages one or more immutable ingest batches, so multi-chunk backfills
+// acknowledge quickly and then import and index in one clean pass.
+func (service *agentArchiveService) scheduleCoalescedTrawlerUpdate(trawlerIdentity string) {
+	service.coalescedUpdateMutex.Lock()
+	defer service.coalescedUpdateMutex.Unlock()
+	if service.coalescedUpdateStopped {
+		return
+	}
+	if service.coalescedUpdateCtx == nil {
+		service.coalescedUpdateCtx, service.coalescedUpdateCancel = context.WithCancel(context.Background())
+	}
+	if service.coalescedUpdateTimers == nil {
+		service.coalescedUpdateTimers = map[string]*time.Timer{}
+		service.coalescedUpdateRunning = map[string]bool{}
+		service.coalescedUpdateRerun = map[string]bool{}
+	}
+	if service.coalescedUpdateRunning[trawlerIdentity] {
+		service.coalescedUpdateRerun[trawlerIdentity] = true
+		return
+	}
+	if existing := service.coalescedUpdateTimers[trawlerIdentity]; existing != nil {
+		existing.Reset(remoteIngestUpdateCoalesceDelay)
+		return
+	}
+	service.coalescedUpdateTimers[trawlerIdentity] = time.AfterFunc(remoteIngestUpdateCoalesceDelay, func() {
+		service.runCoalescedTrawlerUpdate(trawlerIdentity)
+	})
+}
+
+func (service *agentArchiveService) runCoalescedTrawlerUpdate(trawlerIdentity string) {
+	service.coalescedUpdateMutex.Lock()
+	delete(service.coalescedUpdateTimers, trawlerIdentity)
+	if service.coalescedUpdateStopped {
+		service.coalescedUpdateMutex.Unlock()
+		return
+	}
+	if service.coalescedUpdateRunning[trawlerIdentity] {
+		service.coalescedUpdateRerun[trawlerIdentity] = true
+		service.coalescedUpdateMutex.Unlock()
+		return
+	}
+	parentCtx := service.coalescedUpdateCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	service.coalescedUpdateRunning[trawlerIdentity] = true
+	service.coalescedUpdateMutex.Unlock()
+
+	defer func() {
+		service.coalescedUpdateMutex.Lock()
+		delete(service.coalescedUpdateRunning, trawlerIdentity)
+		service.coalescedUpdateMutex.Unlock()
+	}()
+
+	for {
+		var lastErr error
+		for attempt := 0; attempt <= remoteIngestUpdateLockMaxRetryCount; attempt++ {
+			if parentCtx.Err() != nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(parentCtx, 10*time.Minute)
+			updateRuntime := &Runtime{
+				ctx:       ctx,
+				output:    render.NewTrawlCommandOutput(&bytes.Buffer{}, &bytes.Buffer{}, "trawl"),
+				root:      &CLI{},
+				now:       time.Now,
+				timeout:   registeredTrawlerCommandTimeout,
+				stateRoot: service.stateRoot,
+			}
+			_ = updateRuntime.startLogRun("ingest-update " + trawlerIdentity)
+			lastErr = (&UpdateCmd{Args: []string{trawlerIdentity}}).Run(updateRuntime)
+			_ = updateRuntime.finishLogRun(lastErr)
+			cancel()
+
+			if lastErr == nil || parentCtx.Err() != nil {
+				break
+			}
+			var alreadyRunning updateAlreadyRunningError
+			if errors.As(lastErr, &alreadyRunning) && attempt < remoteIngestUpdateLockMaxRetryCount {
+				timer := time.NewTimer(remoteIngestUpdateLockRetryDelay)
+				select {
+				case <-parentCtx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				continue
+			}
+			break
+		}
+
+		service.coalescedUpdateMutex.Lock()
+		if service.coalescedUpdateStopped {
+			service.coalescedUpdateMutex.Unlock()
+			return
+		}
+		if service.coalescedUpdateRerun[trawlerIdentity] {
+			service.coalescedUpdateRerun[trawlerIdentity] = false
+			service.coalescedUpdateMutex.Unlock()
+			continue
+		}
+		service.coalescedUpdateMutex.Unlock()
+		return
 	}
 }
 

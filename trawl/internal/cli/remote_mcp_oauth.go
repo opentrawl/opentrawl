@@ -798,6 +798,7 @@ func (server *remoteMCPOAuthServer) handleAuthorizationCodeGrant(response http.R
 		grant.ClientName,
 		false,
 		grant.AllowedSources,
+		nil,
 		server.surface,
 		now,
 		&accessExpiry,

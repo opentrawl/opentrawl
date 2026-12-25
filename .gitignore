@@ -8,3 +8,7 @@ dist/
 .dev/
 .devenv/
 .direnv/
+.stebe-out/
+.stebe-stage-*/
+ios/OpenTrawl.xcodeproj/project.xcworkspace/
+ios/Packages/OpenTrawlMobileCore/.build/

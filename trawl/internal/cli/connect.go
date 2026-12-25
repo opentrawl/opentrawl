@@ -416,7 +416,7 @@ func buildOrApplyAgentMCPConfiguration(
 		if connection.transport == "http" {
 			surface = agentAccessTokenSurfaceLocal
 		}
-		tokenRecord, bearerToken, tokenErr := createAgentAccessToken(stateRoot, agent.agentCommandName, allSourcesAllowed, allowedSourceIdentities, surface, time.Now(), nil)
+		tokenRecord, bearerToken, tokenErr := createAgentAccessToken(stateRoot, agent.agentCommandName, allSourcesAllowed, allowedSourceIdentities, nil, surface, time.Now(), nil)
 		if tokenErr != nil {
 			return render.AgentConnectionConfigurationPresentation{}, tokenErr
 		}

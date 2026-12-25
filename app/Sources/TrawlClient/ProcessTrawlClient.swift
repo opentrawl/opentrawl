@@ -1,3 +1,4 @@
+#if os(macOS)
 import Darwin
 @preconcurrency import Foundation
 import OSLog
@@ -489,3 +490,5 @@ private struct FrameRead: Sendable {
   let payload: Data?
   let error: TrawlClientError?
 }
+
+#endif

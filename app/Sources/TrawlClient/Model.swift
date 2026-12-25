@@ -35,6 +35,7 @@ public enum TrawlClientError: Error, Sendable, Equatable, LocalizedError {
   case remoteAuthenticationRequired
   case remoteSavedAccessTokenMissing(hostDisplayName: String)
   case remoteAccessDenied(String)
+  case remoteEndpointUnsupported(String)
   case remoteRequestRejected(String)
   case remotePhotoUnavailable(String)
   case remoteServerUnreachable(String)
@@ -62,6 +63,8 @@ public enum TrawlClientError: Error, Sendable, Equatable, LocalizedError {
       "The saved access token for \(hostDisplayName) is missing on this Mac. Open Change archive host to enter a token, or switch to This Mac."
     case .remoteAccessDenied(let detail):
       detail.isEmpty ? "This access token does not allow that source." : detail
+    case .remoteEndpointUnsupported(let detail):
+      detail.isEmpty ? "Update OpenTrawl on your archive Mac to enable Health sync." : detail
     case .remoteRequestRejected(let detail):
       detail.isEmpty ? "The remote archive rejected the request." : detail
     case .remotePhotoUnavailable(let detail):

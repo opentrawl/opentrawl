@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	health "github.com/opentrawl/opentrawl/trawlers/health"
+	healthcontract "github.com/opentrawl/opentrawl/trawlers/health/proto/trawl/health"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
@@ -20,7 +22,9 @@ const (
 	remoteAppSearchPath       = "/app/search"
 	remoteAppOpenPath         = "/app/open"
 	remoteAppPhotoPath        = "/app/photo"
+	remoteAppIngestHealthPath = "/app/ingest/health"
 	remoteAppProtobufMimeType = "application/x-protobuf"
+	remoteAppMaxIngestBytes   = 16 * 1024 * 1024
 )
 
 func (handler *agentMCPHTTPHandler) handleRemoteAppRequest(
@@ -434,4 +438,74 @@ func writeAppProtobufHTTPResponse(response http.ResponseWriter, message proto.Me
 	response.Header().Set("X-Content-Type-Options", "nosniff")
 	response.WriteHeader(http.StatusOK)
 	_, _ = response.Write(payload)
+}
+
+func (handler *agentMCPHTTPHandler) handleRemoteAppIngestHealth(
+	response http.ResponseWriter,
+	request *http.Request,
+	scope agentSourceScope,
+) {
+	if request.Method != http.MethodPost {
+		response.Header().Set("Allow", http.MethodPost)
+		writeMCPHTTPError(response, http.StatusMethodNotAllowed, "health ingest endpoint takes POST")
+		return
+	}
+	if !scope.allowsIngestSource("health") {
+		writeMCPHTTPError(response, http.StatusForbidden, "this access token is read-only and cannot ingest health batches")
+		return
+	}
+	contentType := strings.ToLower(strings.TrimSpace(strings.Split(request.Header.Get("Content-Type"), ";")[0]))
+	if contentType != remoteAppProtobufMimeType {
+		writeMCPHTTPError(response, http.StatusUnsupportedMediaType, "Content-Type must be application/x-protobuf")
+		return
+	}
+	limitedBody, err := io.ReadAll(io.LimitReader(request.Body, remoteAppMaxIngestBytes+1))
+	if err != nil {
+		writeMCPHTTPError(response, http.StatusBadRequest, "could not read request body")
+		return
+	}
+	if len(limitedBody) == 0 {
+		writeMCPHTTPError(response, http.StatusBadRequest, "health ingest batch is empty")
+		return
+	}
+	if len(limitedBody) > remoteAppMaxIngestBytes {
+		writeMCPHTTPError(response, http.StatusRequestEntityTooLarge, "health ingest batch exceeded 16 MiB limit")
+		return
+	}
+
+	batch := &healthcontract.HealthKitExportBatch{}
+	if err := proto.Unmarshal(limitedBody, batch); err != nil {
+		writeMCPHTTPError(response, http.StatusBadRequest, "health ingest payload is not a valid HealthKitExportBatch protobuf")
+		return
+	}
+
+	stateRoot, err := trawlkit.ResolveStateRoot(handler.service.stateRoot)
+	if err != nil {
+		writeMCPHTTPError(response, http.StatusInternalServerError, "archive state directory could not be resolved")
+		return
+	}
+	importsDir := health.HealthImportsDirectoryForStateRoot(stateRoot)
+	batchID, duplicate, err := health.StageHealthKitExportBatchBinaryImport(importsDir, batch)
+	if err != nil {
+		if errors.Is(err, health.ErrInvalidHealthKitBatch) {
+			writeMCPHTTPError(response, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeMCPHTTPError(response, http.StatusInternalServerError, "could not store health ingest batch on the archive Mac")
+		return
+	}
+	if !duplicate {
+		handler.service.scheduleCoalescedTrawlerUpdate("health")
+	}
+
+	writeAppProtobufHTTPResponse(response, &healthcontract.HealthKitExportBatchIngestResponse{
+		StagedImportBatchIdentifier:    batchID,
+		DuplicateBatchAlreadyReceived:  duplicate,
+		StagedSampleCount:              int64(len(batch.GetSamples())),
+		StagedWorkoutCount:             int64(len(batch.GetWorkouts())),
+		StagedSleepSessionCount:        int64(len(batch.GetSleepSessions())),
+		StagedDailyMetricCount:         int64(len(batch.GetDailyMetrics())),
+		StagedElectrocardiogramCount:   int64(len(batch.GetElectrocardiograms())),
+		StagedDeletedSampleCount:       int64(len(batch.GetDeletedHealthkitSampleUuids())),
+	})
 }

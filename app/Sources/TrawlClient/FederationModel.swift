@@ -44,6 +44,20 @@ public struct TrawlerBranding: Sendable, Equatable {
   public let iconNameInMacAppAssetCatalog: String
   public let bundleIdentifier: String
   public let artworkBundleIdentifier: String
+
+  public init(
+    symbolName: String,
+    accentColor: String,
+    iconNameInMacAppAssetCatalog: String = "",
+    bundleIdentifier: String = "",
+    artworkBundleIdentifier: String = ""
+  ) {
+    self.symbolName = symbolName
+    self.accentColor = accentColor
+    self.iconNameInMacAppAssetCatalog = iconNameInMacAppAssetCatalog
+    self.bundleIdentifier = bundleIdentifier
+    self.artworkBundleIdentifier = artworkBundleIdentifier
+  }
 }
 
 public enum SourceFreshnessDependency: Sendable, Equatable {
@@ -56,6 +70,18 @@ public struct RegisteredTrawlerManifest: Sendable, Equatable {
   public let registeredTrawlerDisplayName: String
   public let trawlerBranding: TrawlerBranding?
   public let sourceFreshnessDependency: SourceFreshnessDependency
+
+  public init(
+    registeredTrawler: RegisteredTrawlerIdentity,
+    registeredTrawlerDisplayName: String,
+    trawlerBranding: TrawlerBranding? = nil,
+    sourceFreshnessDependency: SourceFreshnessDependency = .none
+  ) {
+    self.registeredTrawler = registeredTrawler
+    self.registeredTrawlerDisplayName = registeredTrawlerDisplayName
+    self.trawlerBranding = trawlerBranding
+    self.sourceFreshnessDependency = sourceFreshnessDependency
+  }
 }
 
 public enum RegisteredTrawlerReleaseState: Sendable, Equatable {
@@ -79,6 +105,10 @@ public struct RegisteredTrawlerCatalogEntry: Sendable, Equatable, Identifiable {
 
 public struct ArchiveContentCountAfterLastSuccessfullyCompletedUpdate: Sendable, Equatable {
   public let archiveContentCount: UInt64
+
+  public init(archiveContentCount: UInt64) {
+    self.archiveContentCount = archiveContentCount
+  }
 }
 
 public enum SourceAppSyncLiveness: Sendable, Equatable {
@@ -115,6 +145,14 @@ public struct ArchiveWeeklyRecordCount: Sendable, Equatable, Identifiable {
 public struct ArchiveWeeklyHistory: Sendable, Equatable {
   public let weeklyRecordCountsInChronologicalOrder: [ArchiveWeeklyRecordCount]
   public let undatedRecordCount: UInt64
+
+  public init(
+    weeklyRecordCountsInChronologicalOrder: [ArchiveWeeklyRecordCount],
+    undatedRecordCount: UInt64 = 0
+  ) {
+    self.weeklyRecordCountsInChronologicalOrder = weeklyRecordCountsInChronologicalOrder
+    self.undatedRecordCount = undatedRecordCount
+  }
 }
 
 public struct TrawlerStatus: Sendable, Equatable, Identifiable {
@@ -177,6 +215,20 @@ public struct FederatedTrawlerStatusOperation: Sendable, Equatable {
   public let outcome: OperationOutcome
   public let registeredTrawlerCatalog: [RegisteredTrawlerCatalogEntry]
   public let keepSourceAppsRunningForAutomaticUpdates: Bool
+
+  public init(
+    trawlerStatuses: [TrawlerStatus],
+    operationFailures: [TrawlerOperationFailure] = [],
+    outcome: OperationOutcome = .complete,
+    registeredTrawlerCatalog: [RegisteredTrawlerCatalogEntry] = [],
+    keepSourceAppsRunningForAutomaticUpdates: Bool = false
+  ) {
+    self.trawlerStatuses = trawlerStatuses
+    self.operationFailures = operationFailures
+    self.outcome = outcome
+    self.registeredTrawlerCatalog = registeredTrawlerCatalog
+    self.keepSourceAppsRunningForAutomaticUpdates = keepSourceAppsRunningForAutomaticUpdates
+  }
 }
 
 public struct SearchMatchTextFragment: Sendable, Equatable, Identifiable {
@@ -298,4 +350,22 @@ public struct FederatedTrawlerSearchOperation: Sendable, Equatable {
   public let outcome: OperationOutcome
   public let resultLimit: UInt32
   public let moreSearchMatchesExist: Bool
+
+  public init(
+    trawlerSearchResults: [TrawlerSearchResult] = [],
+    searchMatchesInDisplayOrder: [SearchMatch] = [],
+    operationFailures: [TrawlerOperationFailure] = [],
+    trawlersSkippedFromOperation: [TrawlerSkippedFromOperation] = [],
+    outcome: OperationOutcome = .complete,
+    resultLimit: UInt32 = 50,
+    moreSearchMatchesExist: Bool = false
+  ) {
+    self.trawlerSearchResults = trawlerSearchResults
+    self.searchMatchesInDisplayOrder = searchMatchesInDisplayOrder
+    self.operationFailures = operationFailures
+    self.trawlersSkippedFromOperation = trawlersSkippedFromOperation
+    self.outcome = outcome
+    self.resultLimit = resultLimit
+    self.moreSearchMatchesExist = moreSearchMatchesExist
+  }
 }

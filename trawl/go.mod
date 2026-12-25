@@ -48,6 +48,7 @@ require (
 	github.com/mattn/go-sqlite3 v1.14.47 // indirect
 	github.com/mholt/acmez/v3 v3.1.7 // indirect
 	github.com/miekg/dns v1.1.73 // indirect
+	github.com/muktihari/fit v0.28.7 // indirect
 	github.com/ncruces/go-strftime v1.0.0 // indirect
 	github.com/ogen-go/ogen v1.22.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
@@ -110,6 +111,7 @@ require (
 	github.com/opentrawl/opentrawl/calendar v0.0.0
 	github.com/opentrawl/opentrawl/gmail v0.0.0
 	github.com/opentrawl/opentrawl/trawlers/contacts v0.0.0
+	github.com/opentrawl/opentrawl/trawlers/health v0.0.0
 	github.com/opentrawl/opentrawl/trawlers/imessage v0.0.0
 	github.com/opentrawl/opentrawl/trawlers/mail v0.0.0
 	github.com/opentrawl/opentrawl/trawlers/money v0.0.0
@@ -144,3 +146,5 @@ replace github.com/opentrawl/opentrawl/calendar => ../trawlers/calendar
 replace github.com/opentrawl/opentrawl/twitter => ../trawlers/twitter
 
 replace github.com/opentrawl/opentrawl/trawlers/mail => ../trawlers/mail
+
+replace github.com/opentrawl/opentrawl/trawlers/health => ../trawlers/health

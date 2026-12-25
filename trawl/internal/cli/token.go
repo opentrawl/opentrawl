@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -10,14 +11,15 @@ import (
 
 // TokenCmd manages the scoped access tokens agents use with trawl mcp.
 type TokenCmd struct {
-	Create TokenCreateCmd `cmd:"" help:"Create a read-only token for one agent, limited to chosen sources"`
+	Create TokenCreateCmd `cmd:"" help:"Create a scoped token for one agent or device, limited to chosen sources"`
 	List   TokenListCmd   `cmd:"" default:"withargs" help:"List tokens, newest first"`
 	Revoke TokenRevokeCmd `cmd:"" help:"Revoke a token so agents using it are refused"`
 }
 
 type TokenCreateCmd struct {
-	Agent   string `arg:"" name:"agent" help:"Name of the agent that will use the token"`
-	Sources string `name:"sources" default:"all" placeholder:"TRAWLERS" help:"Sources the token may read, separated by commas, or all"`
+	Agent   string `arg:"" name:"agent" help:"Name of the agent or device that will use the token"`
+	Sources string `name:"sources" default:"all" placeholder:"TRAWLERS" help:"Sources the token may read, separated by commas, all, or none (for write-only ingest tokens)"`
+	Ingest  string `name:"ingest" default:"" placeholder:"TRAWLERS" help:"Optional comma-separated local sources this device token may push batches into (for example health); default is read-only"`
 	Relay   bool   `name:"relay" hidden:"" help:"Allow this manual token on the public --relay HTTPS endpoint (default: local and Tailscale only)"`
 }
 
@@ -27,11 +29,34 @@ type TokenRevokeCmd struct {
 	Token string `arg:"" name:"token-id" help:"Token id from trawl token list, such as tok_1a2b3c4d"`
 }
 
+var supportedRemoteIngestSourceIdentities = []string{"health"}
+
+func resolveAllowedIngestSources(raw string) ([]string, error) {
+	names := splitTrawlerCSV(raw)
+	if len(names) == 0 {
+		return nil, nil
+	}
+	var allowed []string
+	for _, name := range names {
+		normalized := strings.ToLower(strings.TrimSpace(name))
+		if !slices.Contains(supportedRemoteIngestSourceIdentities, normalized) {
+			return nil, render.AgentAccessCommandIsWrong("Remote ingest is not supported for source " + name + "; supported ingest sources: " + strings.Join(supportedRemoteIngestSourceIdentities, ", "))
+		}
+		allowed = append(allowed, normalized)
+	}
+	slices.Sort(allowed)
+	return slices.Compact(allowed), nil
+}
+
 func agentAccessTokenRowPresentation(token agentAccessTokenRecord) render.AgentAccessTokenRowPresentation {
+	sourcesText := allowedSourcesDisplayText(token.AllSourcesAllowed, token.AllowedSources)
+	if len(token.AllowedIngestSources) > 0 {
+		sourcesText += " (ingest: " + strings.Join(token.AllowedIngestSources, ", ") + ")"
+	}
 	return render.AgentAccessTokenRowPresentation{
 		AgentAccessTokenIdentifier: string(token.AgentAccessTokenIdentifier),
 		AgentName:                  token.AgentName,
-		AllowedSourcesText:         allowedSourcesDisplayText(token.AllSourcesAllowed, token.AllowedSources),
+		AllowedSourcesText:         sourcesText,
 		CreatedDate:                token.CreatedTime.Local().Format("2006-01-02"),
 		AgentAccessTokenRevoked:    token.RevokedTime != nil,
 	}
@@ -41,15 +66,37 @@ func (c *TokenCreateCmd) Run(r *Runtime) error {
 	if strings.TrimSpace(c.Agent) == "" {
 		return render.AgentAccessCommandIsWrong("Name the agent, such as trawl token create claude-code")
 	}
+	allowedIngestSourceIdentities, err := resolveAllowedIngestSources(c.Ingest)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(c.Sources) == "" {
+		return render.AgentAccessCommandIsWrong("Pass --sources=all, --sources=none, or a comma-separated list of sources")
+	}
 	allSourcesAllowed, allowedSourceIdentities, err := r.resolveAllowedSources(discoverInstalledTrawlers(r.ctx), c.Sources)
 	if err != nil {
 		return err
 	}
+	if !allSourcesAllowed && len(allowedSourceIdentities) == 0 && len(allowedIngestSourceIdentities) == 0 {
+		return render.AgentAccessCommandIsWrong("--sources=none requires --ingest=<sources> so the token has at least one permission")
+	}
 	surface := agentAccessTokenSurfaceLocal
 	if c.Relay {
+		if len(allowedIngestSourceIdentities) > 0 {
+			return render.AgentAccessCommandIsWrong("--ingest tokens are restricted to local and Tailscale servers and cannot be combined with --relay")
+		}
 		surface = agentAccessTokenSurfaceRelay
 	}
-	token, bearerToken, err := createAgentAccessToken(r.stateRoot, c.Agent, allSourcesAllowed, allowedSourceIdentities, surface, time.Now(), nil)
+	token, bearerToken, err := createAgentAccessToken(
+		r.stateRoot,
+		c.Agent,
+		allSourcesAllowed,
+		allowedSourceIdentities,
+		allowedIngestSourceIdentities,
+		surface,
+		time.Now(),
+		nil,
+	)
 	if err != nil {
 		return render.AgentAccessOperationFailed("Cannot save the token: " + err.Error())
 	}

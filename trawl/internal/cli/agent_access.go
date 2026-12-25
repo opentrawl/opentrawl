@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/opentrawl/opentrawl/trawlkit/render"
 )
 
 // AgentAccessTokenIdentifier names a token in lists and revocation. It is not
@@ -43,6 +45,7 @@ type agentAccessTokenRecord struct {
 	AllowedSurface             agentAccessTokenSurface    `json:"allowed_surface,omitempty"`
 	AllSourcesAllowed          bool                       `json:"all_sources_allowed"`
 	AllowedSources             []string                   `json:"allowed_sources"`
+	AllowedIngestSources       []string                   `json:"allowed_ingest_sources,omitempty"`
 	CreatedTime                time.Time                  `json:"created_time"`
 	ExpiresTime                *time.Time                 `json:"expires_time,omitempty"`
 	RevokedTime                *time.Time                 `json:"revoked_time,omitempty"`
@@ -62,6 +65,7 @@ const (
 	agentAccessStoreLockFileName   = ".store.lock"
 	agentAccessBearerTokenPrefix   = "otk_"
 	agentAccessAllSourcesKeyword   = "all"
+	agentAccessNoSourcesKeyword    = "none"
 	agentAccessTokenEnvironmentKey = "OPENTRAWL_ACCESS_TOKEN"
 )
 
@@ -147,11 +151,20 @@ func bearerTokenSHA256Hex(bearerToken string) string {
 }
 
 // resolveAllowedSources reads a comma-separated source list, as typed by a
-// person, into the identities of installed trawlers. "all" or an empty list
-// allows every source.
+// person, into the identities of installed trawlers. "all" allows every source;
+// "none" grants zero read access (for write-only ingest tokens).
 func (r *Runtime) resolveAllowedSources(installedTrawlers []InstalledTrawler, allowedSourcesText string) (allSourcesAllowed bool, allowedSourceIdentities []string, err error) {
+	if strings.TrimSpace(allowedSourcesText) == "" {
+		return true, nil, nil
+	}
 	names := splitTrawlerCSV(allowedSourcesText)
-	if len(names) == 0 || slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, agentAccessAllSourcesKeyword) }) {
+	if len(names) == 0 {
+		return false, nil, render.AgentAccessCommandIsWrong("Pass --sources=all, --sources=none, or a comma-separated list of sources")
+	}
+	if len(names) == 1 && strings.EqualFold(names[0], agentAccessNoSourcesKeyword) {
+		return false, nil, nil
+	}
+	if slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, agentAccessAllSourcesKeyword) }) {
 		return true, nil, nil
 	}
 	allowedTrawlers, err := r.selectInstalledTrawlers(installedTrawlers, names)
@@ -169,6 +182,7 @@ func createAgentAccessToken(
 	stateRoot, agentName string,
 	allSourcesAllowed bool,
 	allowedSourceIdentities []string,
+	allowedIngestSourceIdentities []string,
 	surface agentAccessTokenSurface,
 	now time.Time,
 	expiresTime *time.Time,
@@ -201,6 +215,7 @@ func createAgentAccessToken(
 			AllowedSurface:             surface,
 			AllSourcesAllowed:          allSourcesAllowed,
 			AllowedSources:             allowedSourceIdentities,
+			AllowedIngestSources:       allowedIngestSourceIdentities,
 			CreatedTime:                now.UTC(),
 			ExpiresTime:                expiresUTC,
 		}
@@ -331,34 +346,63 @@ func findActiveAgentAccessToken(stateRoot, bearerToken string) (agentAccessToken
 }
 
 func (token agentAccessTokenRecord) agentSourceScope() agentSourceScope {
-	return newAgentSourceScope(token.AgentName, token.AllSourcesAllowed, token.AllowedSources)
+	return newAgentSourceScopeWithIngest(
+		token.AgentName,
+		token.AllSourcesAllowed,
+		token.AllowedSources,
+		token.AllowedIngestSources,
+	)
 }
 
 func allowedSourcesDisplayText(allSourcesAllowed bool, allowedSourceIdentities []string) string {
 	if allSourcesAllowed {
 		return agentAccessAllSourcesKeyword
 	}
+	if len(allowedSourceIdentities) == 0 {
+		return agentAccessNoSourcesKeyword
+	}
 	return strings.Join(allowedSourceIdentities, ", ")
 }
 
-// agentSourceScope is what one agent may read. Every agent MCP request runs
-// with one, and trawler discovery returns only the sources it allows.
+// agentSourceScope is what one agent or device token may read (and, when
+// explicitly granted on a local device token, ingest). Read-only agent tokens
+// never carry allowedIngestSourceIdentities.
 type agentSourceScope struct {
-	agentName               string
-	allSourcesAllowed       bool
-	allowedSourceIdentities map[string]struct{}
+	agentName                     string
+	allSourcesAllowed             bool
+	allowedSourceIdentities       map[string]struct{}
+	allowedIngestSourceIdentities map[string]struct{}
 }
 
 func newAgentSourceScope(agentName string, allSourcesAllowed bool, allowedSources []string) agentSourceScope {
+	return newAgentSourceScopeWithIngest(agentName, allSourcesAllowed, allowedSources, nil)
+}
+
+func newAgentSourceScopeWithIngest(
+	agentName string,
+	allSourcesAllowed bool,
+	allowedSources []string,
+	allowedIngestSources []string,
+) agentSourceScope {
 	scope := agentSourceScope{
-		agentName:               agentName,
-		allSourcesAllowed:       allSourcesAllowed,
-		allowedSourceIdentities: map[string]struct{}{},
+		agentName:                     agentName,
+		allSourcesAllowed:             allSourcesAllowed,
+		allowedSourceIdentities:       map[string]struct{}{},
+		allowedIngestSourceIdentities: map[string]struct{}{},
 	}
 	for _, source := range allowedSources {
 		scope.allowedSourceIdentities[strings.ToLower(strings.TrimSpace(source))] = struct{}{}
 	}
+	for _, source := range allowedIngestSources {
+		if trimmed := strings.ToLower(strings.TrimSpace(source)); trimmed != "" {
+			scope.allowedIngestSourceIdentities[trimmed] = struct{}{}
+		}
+	}
 	return scope
+}
+
+func (scope agentSourceScope) allowsAnyReadSource() bool {
+	return scope.allSourcesAllowed || len(scope.allowedSourceIdentities) > 0
 }
 
 func (scope agentSourceScope) allowsSource(trawlerIdentity string) bool {
@@ -366,6 +410,11 @@ func (scope agentSourceScope) allowsSource(trawlerIdentity string) bool {
 		return true
 	}
 	_, allowed := scope.allowedSourceIdentities[strings.ToLower(strings.TrimSpace(trawlerIdentity))]
+	return allowed
+}
+
+func (scope agentSourceScope) allowsIngestSource(trawlerIdentity string) bool {
+	_, allowed := scope.allowedIngestSourceIdentities[strings.ToLower(strings.TrimSpace(trawlerIdentity))]
 	return allowed
 }
 

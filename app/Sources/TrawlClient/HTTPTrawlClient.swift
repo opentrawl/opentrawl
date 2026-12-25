@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SwiftProtobuf
 
@@ -47,9 +48,14 @@ public struct RemoteArchiveEndpointConfiguration: Sendable, Equatable {
       return false
     }
     let host = Self.normalizedHost(for: serverBaseURL)
+    #if os(macOS)
     return Self.isLoopbackHost(host)
       || Self.isTailscaleMagicDNSHost(host)
       || Self.isTailscaleCGNATIPv4(host)
+    #else
+    return Self.isLoopbackHost(host)
+      || Self.isTailscaleMagicDNSHost(host)
+    #endif
   }
 
   static func normalizedHost(for url: URL) -> String {
@@ -110,7 +116,7 @@ public struct RemoteArchiveEndpointConfiguration: Sendable, Equatable {
     components.fragment = nil
 
     var path = components.path
-    for suffix in ["/mcp", "/app/status", "/app/search", "/app/open", "/app/photo", "/healthz"] {
+    for suffix in ["/mcp", "/app/status", "/app/search", "/app/open", "/app/photo", "/app/ingest/health", "/healthz"] {
       if path.hasSuffix(suffix) {
         path = String(path.dropLast(suffix.count))
         break
@@ -144,6 +150,7 @@ public struct RemoteArchiveEndpointConfiguration: Sendable, Equatable {
   }
 }
 
+#if os(macOS)
 private final class LocalTailscalePeerCache: @unchecked Sendable {
   static let shared = LocalTailscalePeerCache()
 
@@ -252,6 +259,7 @@ private final class LocalTailscalePeerCache: @unchecked Sendable {
     return hosts
   }
 }
+#endif
 
 public struct HTTPTrawlClient: TrawlClient {
   static let defaultStatusTimeout: TimeInterval = 15
@@ -268,11 +276,19 @@ public struct HTTPTrawlClient: TrawlClient {
     configuration: RemoteArchiveEndpointConfiguration,
     session: URLSession? = nil
   ) {
+    #if os(macOS)
     self.init(
       configuration: configuration,
       session: session,
       activeTailscalePeerHostsProvider: { LocalTailscalePeerCache.shared.activePeerHosts() }
     )
+    #else
+    self.init(
+      configuration: configuration,
+      session: session,
+      activeTailscalePeerHostsProvider: { [] }
+    )
+    #endif
   }
 
   init(
@@ -403,6 +419,85 @@ public struct HTTPTrawlClient: TrawlClient {
     return data
   }
 
+  public func ingestHealthBatch(
+    _ batch: Trawl_Health_HealthKitExportBatch
+  ) async throws -> Trawl_Health_HealthKitExportBatchIngestResponse {
+    guard !configuration.bearerToken.isEmpty else {
+      throw TrawlClientError.remoteAuthenticationRequired
+    }
+    guard isVerifiedTransport(for: configuration.serverBaseURL) else {
+      throw TrawlClientError.remoteInsecureTransportRejected
+    }
+    guard var components = URLComponents(url: configuration.serverBaseURL, resolvingAgainstBaseURL: false) else {
+      throw TrawlClientError.remoteServerURLInvalid
+    }
+    components.path = components.path + "/app/ingest/health"
+    guard let requestURL = components.url else {
+      throw TrawlClientError.remoteServerURLInvalid
+    }
+
+    let payload: Data
+    do {
+      payload = try batch.serializedData()
+    } catch {
+      throw TrawlClientError.invalidProtobuf
+    }
+
+    var request = URLRequest(url: requestURL)
+    request.httpMethod = "POST"
+    request.timeoutInterval = Self.defaultPhotoTimeout
+    request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    request.setValue("Bearer \(configuration.bearerToken)", forHTTPHeaderField: "Authorization")
+    request.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")
+    request.setValue("application/x-protobuf", forHTTPHeaderField: "Accept")
+    request.httpBody = payload
+
+    let data: Data
+    let urlResponse: URLResponse
+    do {
+      (data, urlResponse) = try await session.data(for: request)
+    } catch is CancellationError {
+      throw TrawlClientError.cancelled
+    } catch let error as URLError {
+      switch error.code {
+      case .cancelled:
+        throw TrawlClientError.cancelled
+      case .timedOut:
+        throw TrawlClientError.timedOut
+      default:
+        throw TrawlClientError.remoteServerUnreachable(error.localizedDescription)
+      }
+    } catch {
+      throw TrawlClientError.remoteServerUnreachable(error.localizedDescription)
+    }
+
+    guard let httpResponse = urlResponse as? HTTPURLResponse else {
+      throw TrawlClientError.invalidFrame
+    }
+    switch httpResponse.statusCode {
+    case 200:
+      break
+    case 401:
+      throw TrawlClientError.remoteAuthenticationRequired
+    case 403:
+      throw TrawlClientError.remoteAccessDenied(Self.decodedServerErrorMessage(from: data))
+    case 404, 405:
+      throw TrawlClientError.remoteEndpointUnsupported(Self.decodedServerErrorMessage(from: data))
+    case 400, 413, 415:
+      throw TrawlClientError.remoteRequestRejected(Self.decodedServerErrorMessage(from: data))
+    default:
+      let detail = Self.decodedServerErrorMessage(from: data)
+      let message = detail.isEmpty ? "HTTP \(httpResponse.statusCode)" : detail
+      throw TrawlClientError.remoteServerUnreachable(message)
+    }
+
+    do {
+      return try Trawl_Health_HealthKitExportBatchIngestResponse(serializedBytes: data)
+    } catch {
+      throw TrawlClientError.invalidProtobuf
+    }
+  }
+
   private func fetchProtobuf<Message: SwiftProtobuf.Message>(
     path: String,
     queryItems: [URLQueryItem],
@@ -434,12 +529,54 @@ public struct HTTPTrawlClient: TrawlClient {
     if RemoteArchiveEndpointConfiguration.isLoopbackHost(host) {
       return true
     }
+    #if os(macOS)
     // Plain HTTP to a Tailscale MagicDNS name or CGNAT IP is only permitted
     // when the local Tailscale daemon confirms the host is an active peer on
     // this device's WireGuard tailnet.
     let activePeers = activeTailscalePeerHostsProvider()
     return activePeers.contains(host)
+    #else
+    // On iOS, ATS blocks raw IP cleartext and cellular carriers use 100.64/10
+    // CGNAT. Permit plain HTTP only to *.ts.net MagicDNS hosts when an active
+    // utun tunnel interface holds a Tailscale 100.64.0.0/10 address.
+    guard host.hasSuffix(".ts.net") else {
+      return false
+    }
+    return Self.hasActiveTailscaleTunnelInterface()
+    #endif
   }
+
+  #if !os(macOS)
+  private static func hasActiveTailscaleTunnelInterface() -> Bool {
+    var ifaddrPointer: UnsafeMutablePointer<ifaddrs>?
+    guard Darwin.getifaddrs(&ifaddrPointer) == 0, let first = ifaddrPointer else {
+      return false
+    }
+    defer { Darwin.freeifaddrs(first) }
+    var cursor: UnsafeMutablePointer<ifaddrs>? = first
+    while let entry = cursor {
+      let flags = Int32(entry.pointee.ifa_flags)
+      let isUpAndRunning = (flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING)
+      if isUpAndRunning,
+         let namePointer = entry.pointee.ifa_name,
+         let addrPointer = entry.pointee.ifa_addr,
+         addrPointer.pointee.sa_family == UInt8(AF_INET) {
+        let interfaceName = String(cString: namePointer)
+        if interfaceName.hasPrefix("utun") {
+          let sockAddrIn = addrPointer.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+          let ipv4 = UInt32(bigEndian: sockAddrIn.sin_addr.s_addr)
+          let firstOctet = (ipv4 >> 24) & 0xFF
+          let secondOctet = (ipv4 >> 16) & 0xFF
+          if firstOctet == 100 && (64...127).contains(secondOctet) {
+            return true
+          }
+        }
+      }
+      cursor = entry.pointee.ifa_next
+    }
+    return false
+  }
+  #endif
 
   private func fetchAuthenticatedGET(
     path: String,

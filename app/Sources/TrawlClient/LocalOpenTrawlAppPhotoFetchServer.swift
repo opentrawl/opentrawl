@@ -1,3 +1,4 @@
+#if os(macOS)
 import Darwin
 import Foundation
 import OSLog
@@ -342,3 +343,5 @@ public final class LocalOpenTrawlAppPhotoFetchServer: @unchecked Sendable {
     }
   }
 }
+
+#endif

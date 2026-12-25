@@ -76,7 +76,9 @@ public struct ArchiveTimelineTimeAxis: Sendable, Equatable {
     for history in histories {
       for bucket in history.weeklyRecordCountsInChronologicalOrder where bucket.recordCount > 0 {
         let weekStart = bucket.utcWeekStartTime
-        if weekStart >= axisFloor, weekStart <= referenceDate {
+        if weekStart.timeIntervalSinceReferenceDate >= axisFloor.timeIntervalSinceReferenceDate,
+          weekStart.timeIntervalSinceReferenceDate <= referenceDate.timeIntervalSinceReferenceDate
+        {
           countsByWeek[weekStart, default: 0] &+= bucket.recordCount
         }
       }
@@ -103,7 +105,9 @@ public struct ArchiveTimelineTimeAxis: Sendable, Equatable {
   /// Maps a date on or before `referenceDate` into [0, 1] using square-root
   /// recency so recent years breathe while decades of history stay readable.
   public func datedNormalizedPosition(for date: Date) -> Double {
-    if date >= referenceDate { return 1.0 }
+    if date.timeIntervalSinceReferenceDate >= referenceDate.timeIntervalSinceReferenceDate {
+      return 1.0
+    }
     let ageSeconds = referenceDate.timeIntervalSince(date)
     let ageFraction = min(max(ageSeconds / datedSpanSeconds, 0.0), 1.0)
     return 1.0 - sqrt(ageFraction)
@@ -175,8 +179,8 @@ public struct ArchiveTimelineTimeAxis: Sendable, Equatable {
     // older ticks on narrow windows.
     for year in stride(from: endYear, through: startYear, by: -1) {
       guard let janFirst = Self.utcMonthStart(year: year, month: 1),
-        janFirst >= earliestAxisDate,
-        janFirst <= referenceDate
+        janFirst.timeIntervalSinceReferenceDate >= earliestAxisDate.timeIntervalSinceReferenceDate,
+        janFirst.timeIntervalSinceReferenceDate <= referenceDate.timeIntervalSinceReferenceDate
       else {
         continue
       }

@@ -61,6 +61,13 @@ fi
     --path trawl/semantic/semantic.proto
 )
 
+(
+  cd "$repository_root/trawlers/health/proto"
+  export PATH="$(dirname "$protoc_gen_swift_executable"):$PATH"
+  buf generate --output "$generated_repository_root/trawlers/health/proto" --template buf.gen.swift.yaml \
+    --path trawl/health/health.proto
+)
+
 if [[ "$generated_repository_root" != "$repository_root" ]]; then
   for generated_directory in \
     app/Sources/TrawlClient/Generated \
