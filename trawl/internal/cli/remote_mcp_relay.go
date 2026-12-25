@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base32"
 	"encoding/hex"
 	"errors"
@@ -40,9 +41,12 @@ const (
 )
 
 type remoteMCPRelayLaunchOptions struct {
-	StateRoot          string
-	RelayServerAddress string
-	RelayBaseDomain    string
+	StateRoot           string
+	RelayServerAddress  string
+	RelayBaseDomain     string
+	RelayTrustedCAFile  string
+	ACMEDirectoryURL    string
+	ACMETrustedRootsPEM string
 }
 
 type activeRemoteMCPRelayTunnel struct {
@@ -136,6 +140,20 @@ func startRemoteMCPRelayTunnel(
 	}
 	localPort := rawLoopbackListener.Addr().(*net.TCPAddr).Port
 
+	var trustedRoots *x509.CertPool
+	if pemPath := strings.TrimSpace(options.ACMETrustedRootsPEM); pemPath != "" {
+		pemBytes, readErr := os.ReadFile(pemPath)
+		if readErr != nil {
+			_ = rawLoopbackListener.Close()
+			return nil, readErr
+		}
+		trustedRoots = x509.NewCertPool()
+		if !trustedRoots.AppendCertsFromPEM(pemBytes) {
+			_ = rawLoopbackListener.Close()
+			return nil, errors.New("no valid PEM certificates in " + pemPath)
+		}
+	}
+
 	tlsStorageDir := filepath.Join(options.StateRoot, agentAccessDirectoryName, remoteMCPRelayTLSDirectoryName)
 	if err := os.MkdirAll(tlsStorageDir, 0o700); err != nil {
 		_ = rawLoopbackListener.Close()
@@ -154,14 +172,19 @@ func startRemoteMCPRelayTunnel(
 		Logger:  zap.NewNop(),
 	})
 
+	acmeDirectory := strings.TrimSpace(options.ACMEDirectoryURL)
+	if acmeDirectory == "" {
+		acmeDirectory = certmagic.LetsEncryptProductionCA
+	}
 	certConfig.Issuers = []certmagic.Issuer{certmagic.NewACMEIssuer(certConfig, certmagic.ACMEIssuer{
-		CA:                      certmagic.LetsEncryptProductionCA,
+		CA:                      acmeDirectory,
 		Email:                   remoteMCPRelayACMEContactEmail,
 		Agreed:                  true,
 		DisableHTTPChallenge:    true,
 		DisableTLSALPNChallenge: false,
 		ListenHost:              "127.0.0.1",
 		AltTLSALPNPort:          localPort,
+		TrustedRoots:            trustedRoots,
 		Logger:                  zap.NewNop(),
 	})}
 
@@ -187,6 +210,7 @@ func startRemoteMCPRelayTunnel(
 	// Connect stock embedded frpc over verified TLS to frps and claim the key-bound HTTPS SNI domain.
 	loginFailExit := true
 	tlsEnable := true
+	trustedCAFile := strings.TrimSpace(options.RelayTrustedCAFile)
 	commonConfig := &v1.ClientCommonConfig{
 		ServerAddr:    serverHost,
 		ServerPort:    serverPort,
@@ -199,8 +223,9 @@ func startRemoteMCPRelayTunnel(
 			TLS: v1.TLSClientConfig{
 				Enable: &tlsEnable,
 				TLSConfig: v1.TLSConfig{
-					UseSystemCa: true,
-					ServerName:  serverHost,
+					UseSystemCa:   trustedCAFile == "",
+					TrustedCaFile: trustedCAFile,
+					ServerName:    serverHost,
 				},
 			},
 		},

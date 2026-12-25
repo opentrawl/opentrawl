@@ -36,6 +36,9 @@ type McpCmd struct {
 	PairWindow  time.Duration `name:"pair-window" hidden:"" default:"5m" help:"How long the one-time OAuth pairing window stays open"`
 	RelayServer string        `name:"relay-server" hidden:"" default:"relay.mcp.opentrawl.sh:7000" placeholder:"HOST:PORT" help:"Relay frps control address for --relay"`
 	RelayDomain string        `name:"relay-domain" hidden:"" default:"mcp.opentrawl.sh" placeholder:"DOMAIN" help:"Base relay domain for --relay"`
+	RelayCAFile string        `name:"relay-ca-file" hidden:"" help:"PEM CA bundle for verifying the relay control server certificate"`
+	ACMECA      string        `name:"acme-ca" hidden:"" help:"Override ACME directory URL for testing --relay"`
+	ACMECARoots string        `name:"acme-ca-roots" hidden:"" help:"PEM root CA bundle for --acme-ca"`
 }
 
 const (
@@ -418,9 +421,12 @@ func (c *McpCmd) runRelay(r *Runtime) error {
 	defer stopSignals()
 
 	tunnel, err := startRemoteMCPRelayTunnel(tunnelCtx, remoteMCPRelayLaunchOptions{
-		StateRoot:          r.stateRoot,
-		RelayServerAddress: c.RelayServer,
-		RelayBaseDomain:    c.RelayDomain,
+		StateRoot:           r.stateRoot,
+		RelayServerAddress:  c.RelayServer,
+		RelayBaseDomain:     c.RelayDomain,
+		RelayTrustedCAFile:  c.RelayCAFile,
+		ACMEDirectoryURL:    c.ACMECA,
+		ACMETrustedRootsPEM: c.ACMECARoots,
 	}, handler)
 	if err != nil {
 		return render.AgentAccessOperationFailed("Cannot start remote MCP relay: " + err.Error())
