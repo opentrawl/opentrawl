@@ -99,6 +99,7 @@ func (r *Runtime) readPersonMessageCountsFromTrawlers(
 	candidates []personMatchCandidate,
 ) []*federationcontract.TrawlerOperationFailure {
 	var failures []*federationcontract.TrawlerOperationFailure
+	failedTrawlerIdentities := map[string]bool{}
 	for candidateIndex := range candidates {
 		candidate := &candidates[candidateIndex]
 		for _, installedTrawler := range installedTrawlers {
@@ -106,6 +107,9 @@ func (r *Runtime) readPersonMessageCountsFromTrawlers(
 				continue
 			}
 			trawlerIdentity := installedTrawlerIdentityText(installedTrawler)
+			if failedTrawlerIdentities[trawlerIdentity] {
+				continue
+			}
 			facts := personMatchFactsForTrawlerFromFacts(candidate.PersonMatchFactsFromTrawlers, trawlerIdentity)
 			if len(facts.GetExactPersonFilterIdentifiersObservedByTrawlerArchive()) == 0 {
 				continue
@@ -113,6 +117,7 @@ func (r *Runtime) readPersonMessageCountsFromTrawlers(
 			messageCount, err := r.trawlerExecutor().CountPersonMessages(r.ctx, installedTrawler.Trawler,
 				&person.ExactPersonMessageCountRequest{ExactPersonFilterIdentifiers: facts.GetExactPersonFilterIdentifiersObservedByTrawlerArchive()})
 			if err != nil {
+				failedTrawlerIdentities[trawlerIdentity] = true
 				failures = append(failures, federation.FailureForError(installedTrawler.RegisteredTrawlerManifest,
 					federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_WHO, err))
 				continue

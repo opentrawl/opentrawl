@@ -163,9 +163,8 @@ func (r *Runtime) federationOpenTrawlers(installedTrawlers []InstalledTrawler) [
 					return nil, federation.FailureForError(manifest, federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN,
 						errors.New("opened person reference must resolve to one person"))
 				}
-				if failures := r.readPersonMessageCountsFromTrawlers(installedTrawlers, openedPersonCandidates); len(failures) > 0 {
-					return nil, failures[0]
-				}
+				// A source that cannot answer keeps the count Contacts stored.
+				r.logFederationOutcomes(r.readPersonMessageCountsFromTrawlers(installedTrawlers, openedPersonCandidates), nil)
 				openedPersonRecord.MessageCountInvolvingPersonAcrossTrawlers = uint64(openedPersonCandidates[0].MessageCountInvolvingPerson)
 				openedPersonRecord.PersonMessageCountsFromTrawlerArchives = personMessageCountsWithTrawlerDisplayNames(
 					openedPersonCandidates[0].PersonMessageCountsFromTrawlerArchives,
