@@ -47,6 +47,8 @@ create table if not exists profiles (
 create index if not exists idx_tweets_created_at on tweets(created_at);
 create index if not exists idx_tweets_in_reply_to on tweets(in_reply_to_id);
 create index if not exists idx_tweets_conversation_id on tweets(conversation_id);
+create index if not exists idx_tweets_metrics_fetched_at on tweets(metrics_fetched_at);
+create index if not exists idx_tweet_roles_first_seen_at on tweet_roles(first_seen_at);
 create index if not exists idx_tweet_roles_role on tweet_roles(role, tweet_id);
 create index if not exists idx_profiles_handle on profiles(handle);
 
