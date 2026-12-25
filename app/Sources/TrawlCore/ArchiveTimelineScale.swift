@@ -31,18 +31,9 @@ public enum ArchiveTimelineIntensityScale {
   }
 }
 
-extension ArchiveWeeklyHistory {
-  public var totalMeasuredRecordCount: UInt64 {
-    weeklyRecordCountsInChronologicalOrder.reduce(undatedRecordCount) { sum, bucket in
-      sum &+ bucket.recordCount
-    }
-  }
-}
-
 public struct ArchiveTimelineTimeAxis: Sendable, Equatable {
   public let referenceDate: Date
   public let earliestAxisDate: Date
-  public let latestFutureDate: Date
 
   /// Earliest year plotted on the primary sqrt-recency span so extreme
   /// historical timestamps cannot compress decades of archive history into a
@@ -51,8 +42,7 @@ public struct ArchiveTimelineTimeAxis: Sendable, Equatable {
 
   public init(
     referenceDate: Date = Date(),
-    earliestDatedRecordTime: Date?,
-    latestFutureRecordTime: Date? = nil
+    earliestDatedRecordTime: Date?
   ) {
     self.referenceDate = referenceDate
     var utcCalendar = Calendar(identifier: .gregorian)
@@ -70,18 +60,7 @@ public struct ArchiveTimelineTimeAxis: Sendable, Equatable {
     } else {
       self.earliestAxisDate = oneYearBeforeReference
     }
-
-    let oneYearAfterReference =
-      utcCalendar.date(byAdding: .year, value: 1, to: referenceDate)
-      ?? referenceDate.addingTimeInterval(365 * 86_400)
-    if let latestFuture = latestFutureRecordTime, latestFuture > oneYearAfterReference {
-      self.latestFutureDate = latestFuture
-    } else {
-      self.latestFutureDate = oneYearAfterReference
-    }
   }
-
-  public static let weekDurationSeconds: TimeInterval = 7 * 86_400
 
   public static func build(
     from histories: [ArchiveWeeklyHistory],
@@ -94,17 +73,10 @@ public struct ArchiveTimelineTimeAxis: Sendable, Equatable {
       ?? Date(timeIntervalSince1970: 631_152_000)
 
     var countsByWeek: [Date: UInt64] = [:]
-    var latestFuture: Date?
     for history in histories {
       for bucket in history.weeklyRecordCountsInChronologicalOrder where bucket.recordCount > 0 {
         let weekStart = bucket.utcWeekStartTime
-        if weekStart > referenceDate {
-          if let currentLatest = latestFuture {
-            if weekStart > currentLatest { latestFuture = weekStart }
-          } else {
-            latestFuture = weekStart
-          }
-        } else if weekStart >= axisFloor {
+        if weekStart >= axisFloor, weekStart <= referenceDate {
           countsByWeek[weekStart, default: 0] &+= bucket.recordCount
         }
       }
@@ -120,32 +92,12 @@ public struct ArchiveTimelineTimeAxis: Sendable, Equatable {
 
     return ArchiveTimelineTimeAxis(
       referenceDate: referenceDate,
-      earliestDatedRecordTime: earliestDenseWeek,
-      latestFutureRecordTime: latestFuture
+      earliestDatedRecordTime: earliestDenseWeek
     )
-  }
-
-  /// Aligns any timestamp to its Monday 00:00:00 UTC week start (matching
-  /// SQLite's `date(..., 'weekday 0', '-6 days')`).
-  public static func utcWeekStartUnixSeconds(for date: Date) -> Int64 {
-    let unix = Int64(floor(date.timeIntervalSince1970))
-    let mondayEpochOffset: Int64 = 345_600 // 1970-01-05T00:00:00Z (Monday)
-    let weekSeconds: Int64 = 604_800
-    let shifted = unix - mondayEpochOffset
-    let remainder = ((shifted % weekSeconds) + weekSeconds) % weekSeconds
-    return (shifted - remainder) + mondayEpochOffset
   }
 
   public var datedSpanSeconds: TimeInterval {
     max(referenceDate.timeIntervalSince(earliestAxisDate), 30 * 86_400)
-  }
-
-  public var futureSpanSeconds: TimeInterval {
-    max(latestFutureDate.timeIntervalSince(referenceDate), 30 * 86_400)
-  }
-
-  public func isFuture(_ date: Date) -> Bool {
-    date > referenceDate
   }
 
   /// Maps a date on or before `referenceDate` into [0, 1] using square-root
@@ -161,12 +113,6 @@ public struct ArchiveTimelineTimeAxis: Sendable, Equatable {
     let clamped = min(max(position, 0.0), 1.0)
     let ageFraction = (1.0 - clamped) * (1.0 - clamped)
     return referenceDate.addingTimeInterval(-ageFraction * datedSpanSeconds)
-  }
-
-  public func futureNormalizedPosition(for date: Date) -> Double {
-    guard date > referenceDate else { return 0.0 }
-    let aheadSeconds = date.timeIntervalSince(referenceDate)
-    return min(max(aheadSeconds / futureSpanSeconds, 0.0), 1.0)
   }
 
   public static func inclusiveEndOfDay(
@@ -240,110 +186,6 @@ public struct ArchiveTimelineTimeAxis: Sendable, Equatable {
     var utcCalendar = Calendar(identifier: .gregorian)
     utcCalendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
     return utcCalendar.date(from: DateComponents(year: year, month: month, day: 1))
-  }
-
-  public static func utcMonthEndExclusive(year: Int, month: Int) -> Date? {
-    guard let start = utcMonthStart(year: year, month: month) else { return nil }
-    var utcCalendar = Calendar(identifier: .gregorian)
-    utcCalendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
-    return utcCalendar.date(byAdding: .month, value: 1, to: start)
-  }
-}
-
-public enum ArchiveTimelineMatchRegion: Sendable, Equatable {
-  case undated
-  case dated
-  case future
-}
-
-public struct ArchiveTimelineMatchMarkerPlacement: Sendable, Equatable {
-  public let matchIdentifier: SearchMatchIdentifier
-  public let region: ArchiveTimelineMatchRegion
-  public let exactX: Double
-  public let verticalStackOffset: Double
-
-  public init(
-    matchIdentifier: SearchMatchIdentifier,
-    region: ArchiveTimelineMatchRegion,
-    exactX: Double,
-    verticalStackOffset: Double
-  ) {
-    self.matchIdentifier = matchIdentifier
-    self.region = region
-    self.exactX = exactX
-    self.verticalStackOffset = verticalStackOffset
-  }
-}
-
-public enum ArchiveTimelineMatchMarkerLayout {
-  /// Places search matches at their exact horizontal date without sideways
-  /// displacement. Coincident matches within `clusterThreshold` points stack
-  /// vertically around the lane midline.
-  public static func placements(
-    for matches: [SearchMatch],
-    axis: ArchiveTimelineTimeAxis,
-    undatedCenterX: Double,
-    datedMinX: Double,
-    datedWidth: Double,
-    futureMinX: Double,
-    futureWidth: Double,
-    clusterThreshold: Double = 4.0,
-    verticalStep: Double = 3.5
-  ) -> [ArchiveTimelineMatchMarkerPlacement] {
-    guard !matches.isEmpty else { return [] }
-    struct RawPoint {
-      let id: SearchMatchIdentifier
-      let region: ArchiveTimelineMatchRegion
-      let x: Double
-    }
-    let rawPoints: [RawPoint] = matches.map { match in
-      guard let time = match.time else {
-        return RawPoint(id: match.id, region: .undated, x: undatedCenterX)
-      }
-      if axis.isFuture(time) {
-        let u = axis.futureNormalizedPosition(for: time)
-        return RawPoint(id: match.id, region: .future, x: futureMinX + u * futureWidth)
-      }
-      let u = axis.datedNormalizedPosition(for: time)
-      return RawPoint(id: match.id, region: .dated, x: datedMinX + u * datedWidth)
-    }
-
-    let sorted = rawPoints.sorted { lhs, rhs in
-      if lhs.x != rhs.x { return lhs.x < rhs.x }
-      return lhs.id.trawlLink.globallyRoutableTrawlLink < rhs.id.trawlLink.globallyRoutableTrawlLink
-    }
-
-    var clusters: [[RawPoint]] = []
-    for point in sorted {
-      if var last = clusters.last,
-        let anchor = last.first,
-        anchor.region == point.region,
-        abs(point.x - anchor.x) <= clusterThreshold
-      {
-        last.append(point)
-        clusters[clusters.count - 1] = last
-      } else {
-        clusters.append([point])
-      }
-    }
-
-    var result: [ArchiveTimelineMatchMarkerPlacement] = []
-    result.reserveCapacity(sorted.count)
-    for cluster in clusters {
-      let visibleCount = min(cluster.count, 3)
-      for (index, point) in cluster.enumerated() {
-        let slot = index % visibleCount
-        let centered = Double(slot) - Double(visibleCount - 1) / 2.0
-        result.append(
-          ArchiveTimelineMatchMarkerPlacement(
-            matchIdentifier: point.id,
-            region: point.region,
-            exactX: point.x,
-            verticalStackOffset: centered * verticalStep
-          ))
-      }
-    }
-    return result
   }
 }
 
