@@ -25,33 +25,11 @@ func (t *BeeperTrawler) Search(
 	}
 
 	filter := beeperstore.BeeperMessageQueryFilter{
-		Query: strings.TrimSpace(query.Text),
-		Limit: query.Limit,
-	}
-	if !query.After.IsZero() {
-		after := query.After
-		filter.After = &after
-	}
-	if !query.Before.IsZero() {
-		before := query.Before
-		filter.Before = &before
-	}
-
-	if resolved := query.PersonFilter.ResolvedPersonFilter(); resolved != nil {
-		filter.PersonFilter = trawlkit.NewResolvedSearchPersonFilter(
-			resolved.PersonFilterText,
-			resolved.ExactPersonFilterIdentifiers,
-		)
-	} else if unresolved := query.PersonFilter.UnresolvedPersonFilterText(); unresolved != "" {
-		resolution, whoErr := st.ResolveWho(ctx, unresolved)
-		if whoErr != nil {
-			return nil, whoErr
-		}
-		filter.PersonFilter = trawlkit.NewUnresolvedSearchPersonFilter(unresolved)
-		if len(resolution.Candidates) == 1 && !resolution.OnlyCloseSpellingMatch() {
-			filter.ResolvedParticipantIDs = resolution.Candidates[0].Identifiers
-			filter.ResolvedParticipantNames = []string{resolution.Candidates[0].DisplayName}
-		}
+		Query:        query.Text,
+		PersonFilter: query.PersonFilter,
+		Limit:        query.Limit,
+		After:        query.After,
+		Before:       query.Before,
 	}
 
 	total, err := st.CountSearchMessages(ctx, filter)
@@ -126,12 +104,12 @@ func (t *BeeperTrawler) Who(
 	if err != nil {
 		return nil, archiveFailure(fmt.Errorf("open beeper archive: %w", err))
 	}
-	resolution, err := st.ResolveWho(ctx, personQuery)
+	matchedPeople, err := st.ResolveWho(ctx, personQuery)
 	if err != nil {
 		return nil, err
 	}
-	candidates := make([]*person.TrawlerPersonMatchCandidate, 0, len(resolution.Candidates))
-	for _, candidate := range resolution.Candidates {
+	candidates := make([]*person.TrawlerPersonMatchCandidate, 0, len(matchedPeople))
+	for _, candidate := range matchedPeople {
 		item := &person.TrawlerPersonMatchCandidate{
 			PersonDisplayName: candidate.DisplayName,
 			PersonMatchFactsFromTrawlers: []*person.PersonMatchFactsFromTrawler{{
@@ -161,11 +139,13 @@ func (t *BeeperTrawler) CountPersonMessages(
 	if err != nil {
 		return nil, archiveFailure(fmt.Errorf("open beeper archive: %w", err))
 	}
-	count, err := st.CountPersonMessages(ctx, request.GetExactPersonFilterIdentifiers())
+	count, err := st.CountSearchMessages(ctx, beeperstore.BeeperMessageQueryFilter{
+		PersonFilter: trawlkit.NewResolvedSearchPersonFilter("", request.GetExactPersonFilterIdentifiers()),
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &person.ExactPersonMessageCountResponse{MessageCountInvolvingPerson: count}, nil
+	return &person.ExactPersonMessageCountResponse{MessageCountInvolvingPerson: uint64(count)}, nil
 }
 
 // PeopleSnapshot exports observed Beeper contacts for OpenTrawl's cross-source People graph.

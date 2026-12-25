@@ -70,8 +70,8 @@ func (t *BeeperTrawler) openBeeperMessage(
 		}
 	}
 
-	contextRecords := make([]*message.MessageRecord, 0, len(window.Messages))
-	for _, msg := range window.Messages {
+	contextRecords := make([]*message.MessageRecord, 0, 2*beeperOpenMessageWindowEachSide+1)
+	for _, msg := range window.MessagesNewestFirst() {
 		contextRecords = append(contextRecords, projectBeeperMessageRecord(msg))
 	}
 

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	"github.com/opentrawl/opentrawl/trawlkit/whomatch"
 )
 
@@ -22,12 +21,24 @@ type rawBeeperPersonAggregate struct {
 }
 
 // ResolveWho matches a human query against archived Beeper participants and senders.
-func (s *BeeperArchiveStore) ResolveWho(ctx context.Context, query string) (BeeperWhoResolution, error) {
+func (s *BeeperArchiveStore) ResolveWho(ctx context.Context, query string) ([]BeeperWhoCandidate, error) {
 	allPeople, err := s.loadAllObservedPeople(ctx)
 	if err != nil {
-		return BeeperWhoResolution{}, err
+		return nil, err
 	}
-	return matchPeopleWithWhomatch(allPeople, query), nil
+	matches := whomatch.RankAndSortMatches(query, allPeople, func(candidate BeeperWhoCandidate) whomatch.Candidate {
+		return whomatch.Candidate{
+			Who:         candidate.DisplayName,
+			Identifiers: candidate.Identifiers,
+			LastSeen:    candidate.LastSeen,
+			Messages:    int64(candidate.MessageCount),
+		}
+	})
+	candidates := make([]BeeperWhoCandidate, 0, len(matches))
+	for _, match := range matches {
+		candidates = append(candidates, match.Item)
+	}
+	return candidates, nil
 }
 
 // PeopleSnapshotCandidates returns all observed non-self Beeper people for
@@ -47,43 +58,6 @@ func (s *BeeperArchiveStore) PeopleSnapshotCandidates(ctx context.Context) ([]Be
 		return strings.ToLower(allPeople[i].DisplayName) < strings.ToLower(allPeople[j].DisplayName)
 	})
 	return allPeople, nil
-}
-
-// CountPersonMessages counts archived Beeper messages involving any of the
-// supplied exact person filter identifiers.
-func (s *BeeperArchiveStore) CountPersonMessages(ctx context.Context, identifiers []*person.ExactPersonFilterIdentifier) (uint64, error) {
-	var exactIDs []string
-	for _, ident := range identifiers {
-		if value := strings.TrimSpace(ident.GetExactPersonFilterIdentifier()); value != "" {
-			exactIDs = append(exactIDs, value)
-		}
-	}
-	exactIDs = uniqueLowerStrings(exactIDs)
-	if len(exactIDs) == 0 {
-		return 0, nil
-	}
-	var clauses []string
-	var args []any
-	for _, id := range exactIDs {
-		clauses = append(clauses, `(
-			lower(m.sender_id) = lower(?) or
-			exists (
-				select 1 from beeper_chat_participants p
-				where p.chat_id = m.chat_id
-				  and (lower(p.user_id) = lower(?) or lower(p.username) = lower(?) or lower(p.phone_number) = lower(?) or lower(p.email) = lower(?))
-			)
-		)`)
-		args = append(args, id, id, id, id, id)
-	}
-	var count int64
-	query := "select count(*) from beeper_messages m where " + strings.Join(clauses, " or ")
-	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
-		return 0, err
-	}
-	if count < 0 {
-		return 0, nil
-	}
-	return uint64(count), nil
 }
 
 func (s *BeeperArchiveStore) loadAllObservedPeople(ctx context.Context) ([]BeeperWhoCandidate, error) {
@@ -241,52 +215,4 @@ group by m.sender_id
 		})
 	}
 	return out, nil
-}
-
-func matchPeopleWithWhomatch(allPeople []BeeperWhoCandidate, query string) BeeperWhoResolution {
-	trimmed := strings.TrimSpace(query)
-	if trimmed == "" || len(allPeople) == 0 {
-		return BeeperWhoResolution{}
-	}
-
-	var bestRank whomatch.Rank
-	var matched []BeeperWhoCandidate
-	for _, personCandidate := range allPeople {
-		aliases := make([]string, 0, 1+len(personCandidate.Identifiers))
-		aliases = append(aliases, personCandidate.DisplayName)
-		aliases = append(aliases, personCandidate.Identifiers...)
-		rank, ok := whomatch.MatchRank(trimmed, aliases)
-		if !ok {
-			continue
-		}
-		personCandidate.MatchRank = rank
-		if rank.BetterThan(bestRank) {
-			bestRank = rank
-		}
-		matched = append(matched, personCandidate)
-	}
-	if len(matched) == 0 {
-		return BeeperWhoResolution{}
-	}
-
-	// Keep candidates at the highest matched rank tier.
-	filtered := make([]BeeperWhoCandidate, 0, len(matched))
-	for _, candidate := range matched {
-		if candidate.MatchRank == bestRank {
-			filtered = append(filtered, candidate)
-		}
-	}
-	sort.Slice(filtered, func(i, j int) bool {
-		if filtered[i].MessageCount != filtered[j].MessageCount {
-			return filtered[i].MessageCount > filtered[j].MessageCount
-		}
-		if !filtered[i].LastSeen.Equal(filtered[j].LastSeen) {
-			return filtered[i].LastSeen.After(filtered[j].LastSeen)
-		}
-		return strings.ToLower(filtered[i].DisplayName) < strings.ToLower(filtered[j].DisplayName)
-	})
-	return BeeperWhoResolution{
-		Candidates: filtered,
-		MatchRank:  bestRank,
-	}
 }

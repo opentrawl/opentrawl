@@ -202,86 +202,43 @@ where m.message_id = ?
 }
 
 // MessageWindow returns up to eachSide earlier and later messages around target
-// in the same conversation, returned newest-first as required by OpenRecord.
-func (s *BeeperArchiveStore) MessageWindow(ctx context.Context, target BeeperArchivedMessage, eachSide int) (BeeperMessageContextWindow, error) {
-	if eachSide <= 0 {
-		eachSide = 10
-	}
-	targetTS := unixOrZero(target.Timestamp)
+// in the same conversation.
+func (s *BeeperArchiveStore) MessageWindow(ctx context.Context, target BeeperArchivedMessage, eachSide int) (ckstore.SurroundingMessageContextWindow[BeeperArchivedMessage], error) {
+	return ckstore.ReadSurroundingMessageContextWindow(ctx, target, eachSide,
+		func(ctx context.Context, limit int) ([]BeeperArchivedMessage, error) {
+			return s.neighbouringMessages(ctx, target, limit, true)
+		},
+		func(ctx context.Context, limit int) ([]BeeperArchivedMessage, error) {
+			return s.neighbouringMessages(ctx, target, limit, false)
+		},
+	)
+}
 
-	beforeRows, err := s.db.QueryContext(ctx, `
+func (s *BeeperArchiveStore) neighbouringMessages(ctx context.Context, target BeeperArchivedMessage, limit int, earlier bool) ([]BeeperArchivedMessage, error) {
+	where, orderBy := ckstore.SQLKeysetBeforeAfterClause("m.timestamp_unix", "m.rowid", earlier)
+	targetTime := unixOrZero(target.Timestamp)
+	rows, err := s.db.QueryContext(ctx, `
 select `+beeperMessageSelectFields+`, '', ''
 from beeper_messages m
 left join beeper_chats c on c.chat_id = m.chat_id
-where m.chat_id = ?
-  and (m.timestamp_unix < ? or (m.timestamp_unix = ? and m.rowid < ?))
-order by m.timestamp_unix desc, m.rowid desc
+where m.chat_id = ? and `+where+`
+order by `+orderBy+`
 limit ?
-`, target.ChatID, targetTS, targetTS, target.RowID, eachSide+1)
+`, target.ChatID, targetTime, targetTime, target.RowID, limit)
 	if err != nil {
-		return BeeperMessageContextWindow{}, err
+		return nil, err
 	}
-	defer func() { _ = beforeRows.Close() }()
+	defer func() { _ = rows.Close() }()
 
-	var before []BeeperArchivedMessage
-	for beforeRows.Next() {
-		msg, _, _, scanErr := scanBeeperMessageWithSnippets(beforeRows)
-		if scanErr != nil {
-			return BeeperMessageContextWindow{}, scanErr
+	var messages []BeeperArchivedMessage
+	for rows.Next() {
+		msg, _, _, err := scanBeeperMessageWithSnippets(rows)
+		if err != nil {
+			return nil, err
 		}
-		before = append(before, msg)
+		messages = append(messages, msg)
 	}
-	if err := beforeRows.Err(); err != nil {
-		return BeeperMessageContextWindow{}, err
-	}
-	beforeTruncated := len(before) > eachSide
-	if beforeTruncated {
-		before = before[:eachSide]
-	}
-
-	afterRows, err := s.db.QueryContext(ctx, `
-select `+beeperMessageSelectFields+`, '', ''
-from beeper_messages m
-left join beeper_chats c on c.chat_id = m.chat_id
-where m.chat_id = ?
-  and (m.timestamp_unix > ? or (m.timestamp_unix = ? and m.rowid > ?))
-order by m.timestamp_unix asc, m.rowid asc
-limit ?
-`, target.ChatID, targetTS, targetTS, target.RowID, eachSide+1)
-	if err != nil {
-		return BeeperMessageContextWindow{}, err
-	}
-	defer func() { _ = afterRows.Close() }()
-
-	var afterAsc []BeeperArchivedMessage
-	for afterRows.Next() {
-		msg, _, _, scanErr := scanBeeperMessageWithSnippets(afterRows)
-		if scanErr != nil {
-			return BeeperMessageContextWindow{}, scanErr
-		}
-		afterAsc = append(afterAsc, msg)
-	}
-	if err := afterRows.Err(); err != nil {
-		return BeeperMessageContextWindow{}, err
-	}
-	afterTruncated := len(afterAsc) > eachSide
-	if afterTruncated {
-		afterAsc = afterAsc[:eachSide]
-	}
-
-	// Newest first: reversed afterAsc -> target -> before (already desc).
-	combined := make([]BeeperArchivedMessage, 0, len(afterAsc)+1+len(before))
-	for i := len(afterAsc) - 1; i >= 0; i-- {
-		combined = append(combined, afterAsc[i])
-	}
-	combined = append(combined, target)
-	combined = append(combined, before...)
-
-	return BeeperMessageContextWindow{
-		Messages:        combined,
-		BeforeTruncated: beforeTruncated,
-		AfterTruncated:  afterTruncated,
-	}, nil
+	return messages, rows.Err()
 }
 
 // ConversationParticipantIdentities returns observed non-self participants for one chat.
@@ -343,11 +300,11 @@ func buildBeeperMessageWhereClause(filter BeeperMessageQueryFilter) (string, []a
 		parts = append(parts, "lower(coalesce(nullif(m.network, ''), c.network, '')) = lower(?)")
 		args = append(args, trimmedNet)
 	}
-	if filter.After != nil && !filter.After.IsZero() {
+	if !filter.After.IsZero() {
 		parts = append(parts, "m.timestamp_unix >= ?")
 		args = append(args, filter.After.UTC().Unix())
 	}
-	if filter.Before != nil && !filter.Before.IsZero() {
+	if !filter.Before.IsZero() {
 		parts = append(parts, "m.timestamp_unix <= ?")
 		args = append(args, filter.Before.UTC().Unix())
 	}
@@ -364,7 +321,7 @@ func buildBeeperMessageWhereClause(filter BeeperMessageQueryFilter) (string, []a
 		args = append(args, like, like)
 	}
 
-	if personClause, personArgs := buildBeeperPersonFilterClause(filter); personClause != "" {
+	if personClause, personArgs := buildBeeperPersonFilterClause(filter.PersonFilter); personClause != "" {
 		parts = append(parts, personClause)
 		args = append(args, personArgs...)
 	}
@@ -372,16 +329,15 @@ func buildBeeperMessageWhereClause(filter BeeperMessageQueryFilter) (string, []a
 	return strings.Join(parts, " and "), args, useFTS, nil
 }
 
-func buildBeeperPersonFilterClause(filter BeeperMessageQueryFilter) (string, []any) {
+func buildBeeperPersonFilterClause(personFilter trawlkit.SearchPersonFilter) (string, []any) {
 	var exactIDs []string
-	if resolved := filter.PersonFilter.ResolvedPersonFilter(); resolved != nil {
+	if resolved := personFilter.ResolvedPersonFilter(); resolved != nil {
 		for _, ident := range resolved.ExactPersonFilterIdentifiers {
 			if value := strings.TrimSpace(ident.GetExactPersonFilterIdentifier()); value != "" {
 				exactIDs = append(exactIDs, value)
 			}
 		}
 	}
-	exactIDs = append(exactIDs, filter.ResolvedParticipantIDs...)
 
 	var clauses []string
 	var args []any
@@ -396,19 +352,8 @@ func buildBeeperPersonFilterClause(filter BeeperMessageQueryFilter) (string, []a
 		)`)
 		args = append(args, id, id, id, id, id)
 	}
-	for _, name := range uniqueLowerStrings(filter.ResolvedParticipantNames) {
-		clauses = append(clauses, `(
-			lower(m.sender_name) = lower(?) or
-			lower(coalesce(c.title, '')) = lower(?) or
-			exists (
-				select 1 from beeper_chat_participants p
-				where p.chat_id = m.chat_id and lower(p.full_name) = lower(?)
-			)
-		)`)
-		args = append(args, name, name, name)
-	}
 	if len(clauses) == 0 {
-		if filter.PersonFilter.ResolvedPersonFilter() != nil || filter.PersonFilter.UnresolvedPersonFilterText() != "" {
+		if personFilter.ResolvedPersonFilter() != nil || personFilter.UnresolvedPersonFilterText() != "" {
 			return "1 = 0", nil
 		}
 		return "", nil

@@ -12,7 +12,6 @@ import (
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
 	"github.com/opentrawl/opentrawl/trawlkit/state"
 	ckstore "github.com/opentrawl/opentrawl/trawlkit/store"
-	"github.com/opentrawl/opentrawl/trawlkit/whomatch"
 
 	// C SQLite via cgo with FTS5 enabled, matching trawlkit/store.
 	_ "github.com/mattn/go-sqlite3"
@@ -161,25 +160,16 @@ type BeeperConversationParticipantIdentity struct {
 
 // BeeperMessageQueryFilter filters Beeper messages during search or list queries.
 type BeeperMessageQueryFilter struct {
-	Query                    string
-	ChatID                   string
-	Network                  string
-	Sender                   string
-	PersonFilter             trawlkit.SearchPersonFilter
-	ResolvedParticipantIDs   []string
-	ResolvedParticipantNames []string
-	Limit                    int
-	After                    *time.Time
-	Before                   *time.Time
-	IsSender                 *bool
-	HasMedia                 bool
-}
-
-// BeeperMessageContextWindow holds messages surrounding an opened message.
-type BeeperMessageContextWindow struct {
-	Messages        []BeeperArchivedMessage
-	BeforeTruncated bool
-	AfterTruncated  bool
+	Query        string
+	ChatID       string
+	Network      string
+	Sender       string
+	PersonFilter trawlkit.SearchPersonFilter
+	Limit        int
+	After        time.Time
+	Before       time.Time
+	IsSender     *bool
+	HasMedia     bool
 }
 
 // BeeperWhoCandidate summarizes one resolved person across Beeper conversations.
@@ -192,18 +182,6 @@ type BeeperWhoCandidate struct {
 	Emails       []string
 	LastSeen     time.Time
 	MessageCount int
-	MatchRank    whomatch.Rank
-}
-
-// BeeperWhoResolution holds candidate people resolved for a query.
-type BeeperWhoResolution struct {
-	Candidates []BeeperWhoCandidate
-	MatchRank  whomatch.Rank
-}
-
-// OnlyCloseSpellingMatch reports whether every candidate matched only via fuzzy spelling.
-func (r BeeperWhoResolution) OnlyCloseSpellingMatch() bool {
-	return len(r.Candidates) > 0 && r.MatchRank == whomatch.RankCloseSpelling
 }
 
 // BeeperMessageRef formats the canonical record reference for one Beeper message.

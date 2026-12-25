@@ -122,6 +122,8 @@ func (t *BeeperTrawler) ListMessages(
 		Network:  strings.TrimSpace(t.messageFlags.network),
 		Sender:   strings.TrimSpace(t.messageFlags.sender),
 		Limit:    query.MaximumReturnedMessageCount,
+		After:    query.After,
+		Before:   query.Before,
 		HasMedia: t.messageFlags.hasMedia,
 	}
 	if t.messageFlags.fromMe {
@@ -132,15 +134,6 @@ func (t *BeeperTrawler) ListMessages(
 		v := false
 		filter.IsSender = &v
 	}
-	if !query.After.IsZero() {
-		after := query.After
-		filter.After = &after
-	}
-	if !query.Before.IsZero() {
-		before := query.Before
-		filter.Before = &before
-	}
-
 	st, err := beeperstore.UseExisting(req.OpenedTrawlerArchiveStore, req.TrawlerArchivePaths.TrawlerArchivePath)
 	if err != nil {
 		return nil, archiveFailure(err)
