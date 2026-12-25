@@ -637,7 +637,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginConversations(
 		ResultLimit:                      uint32(max(query.Limit, 0)),
 		IncludeAllConversations:          query.All,
 		UnreadOnly:                       query.Unread,
-		ResolvedPersonConversationFilter: query.PersonConversationFilterResolvedAcrossTrawlerArchives,
+		ResolvedPersonConversationFilter: p.personConversationFilterForThisPlugin(query.PersonConversationFilterResolvedAcrossTrawlerArchives),
 	}
 	outcome, err := p.invokeReadOnlyOperation(ctx, opts, &plugincontract.PluginInvocationRequest{
 		Operation: &plugincontract.PluginInvocationRequest_Conversations{Conversations: convReq},
@@ -665,6 +665,25 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginConversations(
 		return nil, nil, err
 	}
 	return response, refs, nil
+}
+
+// personConversationFilterForThisPlugin leaves out the person's name and their
+// identifiers in every other source. The filter stays set when this plugin
+// does not know the person: without one the plugin lists every conversation.
+func (p *ExternalPluginTrawler) personConversationFilterForThisPlugin(
+	filter *person.PersonConversationFilterResolvedAcrossTrawlerArchives,
+) *person.PersonConversationFilterResolvedAcrossTrawlerArchives {
+	if filter == nil {
+		return nil
+	}
+	pluginIdentity := trawlkit.RegisteredTrawlerIdentityText(p.manifest.GetRegisteredTrawlerManifest().GetRegisteredTrawler())
+	filterForThisPlugin := &person.PersonConversationFilterResolvedAcrossTrawlerArchives{}
+	for _, facts := range filter.GetPersonMatchFactsFromTrawlers() {
+		if strings.EqualFold(trawlkit.RegisteredTrawlerIdentityText(facts.GetRegisteredTrawler()), pluginIdentity) {
+			filterForThisPlugin.PersonMatchFactsFromTrawlers = append(filterForThisPlugin.PersonMatchFactsFromTrawlers, facts)
+		}
+	}
+	return filterForThisPlugin
 }
 
 func (p *ExternalPluginTrawler) ExecuteExternalPluginMessages(
