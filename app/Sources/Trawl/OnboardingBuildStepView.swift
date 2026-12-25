@@ -54,6 +54,11 @@ struct BuildStep: View {
     appModel.needsFullDiskAccessRecovery
   }
 
+  /// The build was stopped, or it copied nothing.
+  private var canRetryBuild: Bool {
+    !appModel.isUpdating && !canFinishSetup && !appModel.displayedTrawlers.isEmpty
+  }
+
   private var archiveIsReady: Bool {
     canFinishSetup && !appModel.isUpdating
   }
@@ -88,8 +93,10 @@ struct BuildStep: View {
     } actions: {
       OnboardingActionRow(
         backAction: onBack,
-        secondaryTitle: appModel.isUpdating ? OperationalCopy.SharedAction.cancel : nil,
-        secondaryAction: appModel.isUpdating ? onStop : nil,
+        secondaryTitle: appModel.isUpdating
+          ? OperationalCopy.SharedAction.cancel
+          : canRetryBuild ? OperationalCopy.SharedAction.retry : nil,
+        secondaryAction: appModel.isUpdating ? onStop : canRetryBuild ? onRetryInitialLoad : nil,
         primaryTitle: HumanCopy.ArchiveBuild.startSearchingAction,
         primaryAction: onFinish,
         primaryDisabled: !canFinishSetup

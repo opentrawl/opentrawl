@@ -82,6 +82,13 @@ public final class AppModel {
       .map(\.id)
   }
 
+  /// The apps that no update has copied or failed to copy since OpenTrawl opened.
+  public func trawlersNotYetUpdated(
+    among registeredTrawlers: [RegisteredTrawlerIdentity]
+  ) -> [RegisteredTrawlerIdentity] {
+    registeredTrawlers.filter { updateProgress[$0] == nil }
+  }
+
   public func catalogEntry(
     for registeredTrawler: RegisteredTrawlerIdentity
   ) -> RegisteredTrawlerCatalogEntry? {
@@ -358,8 +365,13 @@ public final class AppModel {
     guard !registeredTrawlers.isEmpty else { return }
     // The first round is due immediately so the archive updates on launch.
     // After a recent successful update, such as the onboarding build that
-    // just finished, the loop instead waits out the rest of the hour.
+    // just finished, the loop instead waits out the rest of the hour. Apps
+    // turned on since then were not in that update, so they start now.
     var delay = initialAutomaticUpdateDelay
+    let notYetUpdated = trawlersNotYetUpdated(among: registeredTrawlers)
+    if delay > .zero, !notYetUpdated.isEmpty {
+      await updateNow(registeredTrawlers: notYetUpdated)
+    }
     while true {
       do {
         try await Task.sleep(for: delay)

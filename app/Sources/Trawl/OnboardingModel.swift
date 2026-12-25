@@ -302,19 +302,21 @@ final class OnboardingModel {
     flowState = .building(needsInitialUpdateResume: false)
     saveCheckpoint(.building)
     guard !registeredTrawlers.isEmpty else { return }
-    updateTask = Task { @MainActor [weak self, weak appModel] in
-      guard let self, let appModel else { return }
-      await appModel.updateNow(registeredTrawlers: registeredTrawlers)
-      guard !Task.isCancelled else { return }
-      self.updateTask = nil
-    }
+    startUpdate(appModel: appModel, registeredTrawlers: registeredTrawlers)
   }
 
   func retry(appModel: AppModel, registeredTrawler: RegisteredTrawlerIdentity) {
     guard case .building = flowState else { return }
+    startUpdate(appModel: appModel, registeredTrawlers: [registeredTrawler])
+  }
+
+  private func startUpdate(
+    appModel: AppModel,
+    registeredTrawlers: [RegisteredTrawlerIdentity]
+  ) {
     updateTask = Task { @MainActor [weak self, weak appModel] in
       guard let self, let appModel else { return }
-      await appModel.updateNow(registeredTrawlers: [registeredTrawler])
+      await appModel.updateNow(registeredTrawlers: registeredTrawlers)
       guard !Task.isCancelled else { return }
       self.updateTask = nil
     }
@@ -425,6 +427,10 @@ final class OnboardingModel {
   ) {
     if archiveBuildHasStarted {
       returnToBuilding()
+      let notYetUpdated = appModel.trawlersNotYetUpdated(among: registeredTrawlers())
+      if !notYetUpdated.isEmpty {
+        startUpdate(appModel: appModel, registeredTrawlers: notYetUpdated)
+      }
       return
     }
     let currentRegisteredTrawlers = registeredTrawlers()
@@ -434,11 +440,12 @@ final class OnboardingModel {
       return
     }
 
+    let requestedStage = stage
     permissionTask?.cancel()
     permissionTask = Task { @MainActor [weak self, weak appModel] in
       guard let self, let appModel else { return }
       await appModel.refresh()
-      guard !Task.isCancelled, case .permission = self.flowState else { return }
+      guard !Task.isCancelled, self.stage == requestedStage else { return }
       self.startInitialUpdate(
         appModel: appModel, registeredTrawlers: registeredTrawlers())
     }
