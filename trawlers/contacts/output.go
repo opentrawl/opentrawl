@@ -90,15 +90,13 @@ func personRelationshipOrContextAnnotationForProduct(
 
 func personMessageCountsForHumanOutput(contactPerson model.Person) []*person.PersonMessageCountFromTrawlerArchive {
 	messageCounts := make([]*person.PersonMessageCountFromTrawlerArchive, 0, len(contactPerson.Sources))
-	for registeredTrawlerIdentity, source := range contactPerson.Sources {
+	for sourceName, source := range contactPerson.Sources {
 		if source.MessageCountInvolvingPersonInSourceArchive == 0 {
 			continue
 		}
 		messageCounts = append(messageCounts, &person.PersonMessageCountFromTrawlerArchive{
-			RegisteredTrawler: trawlkit.NewRegisteredTrawlerIdentity(registeredTrawlerIdentity),
-			RegisteredTrawlerDisplayName: personSourceTrawlerDisplayName(
-				registeredTrawlerIdentity,
-			),
+			RegisteredTrawler:                           trawlkit.NewRegisteredTrawlerIdentity(registeredTrawlerIdentityForContactsArchiveContributor(sourceName)),
+			RegisteredTrawlerDisplayName:                personSourceTrawlerDisplayName(sourceName),
 			MessageCountInvolvingPersonInTrawlerArchive: source.MessageCountInvolvingPersonInSourceArchive,
 		})
 	}
@@ -116,10 +114,10 @@ func personMessageCountsForHumanOutput(contactPerson model.Person) []*person.Per
 
 func trawlersContributingFactsToPersonRecord(contactPerson model.Person) []*person.TrawlerContributingFactsToPersonRecord {
 	contributingTrawlers := make([]*person.TrawlerContributingFactsToPersonRecord, 0, len(contactPerson.Sources))
-	for registeredTrawlerIdentity := range contactPerson.Sources {
+	for sourceName := range contactPerson.Sources {
 		contributingTrawlers = append(contributingTrawlers, &person.TrawlerContributingFactsToPersonRecord{
-			RegisteredTrawler:            trawlkit.NewRegisteredTrawlerIdentity(registeredTrawlerIdentity),
-			RegisteredTrawlerDisplayName: personSourceTrawlerDisplayName(registeredTrawlerIdentity),
+			RegisteredTrawler:            trawlkit.NewRegisteredTrawlerIdentity(registeredTrawlerIdentityForContactsArchiveContributor(sourceName)),
+			RegisteredTrawlerDisplayName: personSourceTrawlerDisplayName(sourceName),
 		})
 	}
 	sort.SliceStable(contributingTrawlers, func(left, right int) bool {
@@ -323,6 +321,12 @@ func personSourceTrawlerDisplayName(sourceName string) string {
 		return "WhatsApp"
 	case "calendar":
 		return "Calendar"
+	case "gmail":
+		return "Gmail"
+	case "mail":
+		return "Mail"
+	case "twitter":
+		return "Twitter"
 	default:
 		return sourceName
 	}

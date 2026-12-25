@@ -293,19 +293,7 @@ func contactSearchResultDigitalContainerNames(archiveSearchResult archive.Search
 }
 
 func contactSearchResultAccountProviderDisplayName(accountProviderName string) string {
-	accountProviderName = strings.TrimSpace(accountProviderName)
-	switch strings.ToLower(accountProviderName) {
-	case "apple":
-		accountProviderName = "Apple"
-	case "google":
-		accountProviderName = "Google"
-	case "imessage":
-		accountProviderName = "iMessage"
-	case "telegram":
-		accountProviderName = "Telegram"
-	case "whatsapp":
-		accountProviderName = "WhatsApp"
-	}
+	accountProviderName = personSourceTrawlerDisplayName(accountProviderName)
 	if !model.PersonDisplayNameIsSuitableForHumanPresentation(accountProviderName, nil) {
 		return ""
 	}

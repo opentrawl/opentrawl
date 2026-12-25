@@ -65,14 +65,6 @@ func (c *OpenCmd) execute(r *Runtime) (*open.OpenResponse, []InstalledTrawler, e
 	return response, installedTrawlers, nil
 }
 
-func contactSourceAllowedByAgentScope(scope agentSourceScope, rawSourceIdentity string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(rawSourceIdentity))
-	if normalized == "apple" {
-		normalized = "contacts"
-	}
-	return scope.allowsSource(normalized)
-}
-
 func filterOpenedPersonRecordForAgentScope(
 	scope agentSourceScope,
 	record *person.PersonRecord,
@@ -87,7 +79,7 @@ func filterOpenedPersonRecordForAgentScope(
 		if contributor == nil {
 			continue
 		}
-		if contactSourceAllowedByAgentScope(scope, trawlkit.RegisteredTrawlerIdentityText(contributor.GetRegisteredTrawler())) {
+		if scope.allowsSource(trawlkit.RegisteredTrawlerIdentityText(contributor.GetRegisteredTrawler())) {
 			allowedContributors = append(allowedContributors, contributor)
 		}
 	}
@@ -102,7 +94,7 @@ func filterOpenedPersonRecordForAgentScope(
 		if count == nil {
 			continue
 		}
-		if !contactSourceAllowedByAgentScope(scope, trawlkit.RegisteredTrawlerIdentityText(count.GetRegisteredTrawler())) {
+		if !scope.allowsSource(trawlkit.RegisteredTrawlerIdentityText(count.GetRegisteredTrawler())) {
 			continue
 		}
 		allowedCounts = append(allowedCounts, count)

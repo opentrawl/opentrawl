@@ -101,9 +101,6 @@ func personMessageCountsMatchingInstalledTrawlerManifestIdentities(
 			continue
 		}
 		id := strings.ToLower(strings.TrimSpace(trawlkit.RegisteredTrawlerIdentityText(count.GetRegisteredTrawler())))
-		if id == "apple" {
-			id = "contacts"
-		}
 		if _, allowed := allowedIdentities[id]; !allowed {
 			continue
 		}
