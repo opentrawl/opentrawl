@@ -10,29 +10,18 @@ import (
 	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/archive"
 	"github.com/opentrawl/opentrawl/trawlers/imessage/internal/messages"
 	"github.com/opentrawl/opentrawl/trawlkit"
-	cklog "github.com/opentrawl/opentrawl/trawlkit/log"
 	update "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 )
 
-const heartbeatEvery = 30 * time.Second
-
 func (c *Crawler) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*update.TrawlerArchiveUpdateReport, error) {
-	progress := logProgress(req, "update_progress", "messages", 0)
-	if err := reportProgress(req, progress, "messages", 0, 0, "update started"); err != nil {
-		return nil, err
-	}
-	var result archive.UpdateResult
-	err := withHeartbeat(ctx, func() error {
-		return reportProgress(req, progress, "messages", 0, 0, "update still running")
-	}, func() error {
-		var updateErr error
-		result, updateErr = archive.UpdateInto(ctx, req.OpenedTrawlerArchiveStore, archive.UpdateOptions{
-			ArchivePath:           req.TrawlerArchivePaths.TrawlerArchivePath,
-			SourcePath:            messages.DefaultChatDBPath(),
-			UseDefaultAddressBook: true,
-		})
-		return updateErr
+	req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: "messages", Message: "update started"})
+	stopProgressEveryThirtySeconds := reportProgressEveryThirtySeconds(req)
+	result, err := archive.UpdateInto(ctx, req.OpenedTrawlerArchiveStore, archive.UpdateOptions{
+		ArchivePath:           req.TrawlerArchivePaths.TrawlerArchivePath,
+		SourcePath:            messages.DefaultChatDBPath(),
+		UseDefaultAddressBook: true,
 	})
+	stopProgressEveryThirtySeconds()
 	if err != nil {
 		if errors.Is(err, archive.ErrArchiveUpdate) {
 			return nil, archiveErr(err)
@@ -40,44 +29,31 @@ func (c *Crawler) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecut
 		return nil, sourceErr(err)
 	}
 	logUpdateTimings(req, result)
-	if err := reportProgress(req, progress, "messages", int64(result.Messages), int64(result.Messages), "update complete"); err != nil {
-		return nil, err
-	}
+	req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: "messages", Done: int64(result.Messages), Total: int64(result.Messages), Message: "update complete"})
 	return &update.TrawlerArchiveUpdateReport{}, nil
 }
 
-func logProgress(req *trawlkit.TrawlerCommandExecutionRequest, event, unit string, total int64) *cklog.Progress {
-	if req == nil || req.TrawlerCommandLog == nil {
-		return nil
-	}
-	return req.TrawlerCommandLog.Progress(cklog.ProgressOptions{Event: event, Unit: unit, Total: total})
-}
-
-func reportProgress(req *trawlkit.TrawlerCommandExecutionRequest, progress *cklog.Progress, phase string, done, total int64, message string) error {
-	if req.ReportTrawlerCommandProgress != nil {
-		req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: phase, Done: done, Total: total, Message: message})
-	}
-	return progress.Report(done, message)
-}
-
-func withHeartbeat(ctx context.Context, progress func() error, fn func() error) error {
-	doneCh := make(chan error, 1)
+// reportProgressEveryThirtySeconds shows that a long update still runs. The
+// returned function stops the reports and waits until the last one is sent.
+func reportProgressEveryThirtySeconds(req *trawlkit.TrawlerCommandExecutionRequest) func() {
+	done := make(chan struct{})
+	stopped := make(chan struct{})
 	go func() {
-		doneCh <- fn()
-	}()
-	ticker := time.NewTicker(heartbeatEvery)
-	defer ticker.Stop()
-	for {
-		select {
-		case err := <-doneCh:
-			return err
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-			if err := progress(); err != nil {
-				return err
+		defer close(stopped)
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: "messages", Message: "update still running"})
+			case <-done:
+				return
 			}
 		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
 	}
 }
 
