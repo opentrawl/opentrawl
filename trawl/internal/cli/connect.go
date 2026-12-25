@@ -101,6 +101,10 @@ func (c *ConnectCmd) Run(r *Runtime) error {
 	if err != nil {
 		return err
 	}
+	allSourcesAllowed, allowedSourceIdentities, err := r.resolveAllowedSources(discoverInstalledTrawlers(r.ctx), c.Sources)
+	if err != nil {
+		return err
+	}
 	includeSkill := c.Skill || includeSkillByTarget
 
 	trawlExecutable := resolveTrawlExecutableForMCPConfig()
@@ -109,7 +113,7 @@ func (c *ConnectCmd) Run(r *Runtime) error {
 
 	facts := []render.FieldValueRow{
 		{FieldLabel: "transport", FieldValue: c.Transport},
-		{FieldLabel: "sources", FieldValue: c.Sources},
+		{FieldLabel: "sources", FieldValue: allowedSourcesDisplayText(allSourcesAllowed, allowedSourceIdentities)},
 		{FieldLabel: "mode", FieldValue: connectModeLabel(c.Write)},
 	}
 	if c.Transport == "stdio" {
@@ -177,7 +181,8 @@ func (c *ConnectCmd) Run(r *Runtime) error {
 			agent,
 			detectedByName[agent.agentCommandName],
 			configPath,
-			c.Sources,
+			allSourcesAllowed,
+			allowedSourceIdentities,
 			agentMCPConnection{
 				transport:       c.Transport,
 				httpEntryType:   httpEntryType,
@@ -383,7 +388,8 @@ func buildOrApplyAgentMCPConfiguration(
 	agent connectableAgent,
 	detected bool,
 	configPath string,
-	sources string,
+	allSourcesAllowed bool,
+	allowedSourceIdentities []string,
 	connection agentMCPConnection,
 	write bool,
 ) (render.AgentConnectionConfigurationPresentation, error) {
@@ -401,7 +407,7 @@ func buildOrApplyAgentMCPConfiguration(
 	tokenID := ""
 	displayConnection := connection
 	if write {
-		tokenRecord, bearerToken, tokenErr := createAgentAccessToken(stateRoot, agent.agentCommandName, sources, time.Now())
+		tokenRecord, bearerToken, tokenErr := createAgentAccessToken(stateRoot, agent.agentCommandName, allSourcesAllowed, allowedSourceIdentities, agentAccessTokenSurfaceLocal, time.Now(), nil)
 		if tokenErr != nil {
 			return render.AgentConnectionConfigurationPresentation{}, tokenErr
 		}

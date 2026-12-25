@@ -31,7 +31,7 @@ func agentAccessTokenRowPresentation(token agentAccessTokenRecord) render.AgentA
 	return render.AgentAccessTokenRowPresentation{
 		AgentAccessTokenIdentifier: string(token.AgentAccessTokenIdentifier),
 		AgentName:                  token.AgentName,
-		AllowedSourcesText:         token.allowedSourcesDisplayText(),
+		AllowedSourcesText:         allowedSourcesDisplayText(token.AllSourcesAllowed, token.AllowedSources),
 		CreatedDate:                token.CreatedTime.Local().Format("2006-01-02"),
 		AgentAccessTokenRevoked:    token.RevokedTime != nil,
 	}
@@ -41,18 +41,15 @@ func (c *TokenCreateCmd) Run(r *Runtime) error {
 	if strings.TrimSpace(c.Agent) == "" {
 		return render.AgentAccessCommandIsWrong("Name the agent, such as trawl token create claude-code")
 	}
-	allSources, requestedSources := parseAllowedSourcesList(c.Sources)
-	if !allSources {
-		installed := discoverInstalledTrawlers(r.ctx)
-		if _, err := r.selectInstalledTrawlers(installed, requestedSources); err != nil {
-			return err
-		}
+	allSourcesAllowed, allowedSourceIdentities, err := r.resolveAllowedSources(discoverInstalledTrawlers(r.ctx), c.Sources)
+	if err != nil {
+		return err
 	}
 	surface := agentAccessTokenSurfaceLocal
 	if c.Relay {
 		surface = agentAccessTokenSurfaceRelay
 	}
-	token, bearerToken, err := createAgentAccessTokenForSurface(r.stateRoot, c.Agent, c.Sources, surface, time.Now())
+	token, bearerToken, err := createAgentAccessToken(r.stateRoot, c.Agent, allSourcesAllowed, allowedSourceIdentities, surface, time.Now(), nil)
 	if err != nil {
 		return render.AgentAccessOperationFailed("Cannot save the token: " + err.Error())
 	}

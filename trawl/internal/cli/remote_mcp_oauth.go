@@ -115,13 +115,13 @@ type remoteMCPOAuthPendingConsent struct {
 }
 
 type remoteMCPOAuthAuthorizationCode struct {
-	ClientIdentifier   string
-	ClientName         string
-	RedirectURI        string
-	CodeChallenge      string
-	ResourceURI        string
-	AllowedSourcesText string
-	ExpiresTime        time.Time
+	ClientIdentifier string
+	ClientName       string
+	RedirectURI      string
+	CodeChallenge    string
+	ResourceURI      string
+	AllowedSources   []string
+	ExpiresTime      time.Time
 }
 
 type remoteMCPOAuthPairingWindowState string
@@ -691,9 +691,6 @@ func (server *remoteMCPOAuthServer) handleAuthorizePost(response http.ResponseWr
 		delete(server.pendingClients, pending.ClientIdentifier)
 	}
 
-	// Persist the exact consented source list so newly installed sources later
-	// are never silently exposed without fresh user consent.
-	allowedSourcesText := strings.Join(allowedSources, ",")
 	authCodeBytes := make([]byte, 32)
 	if _, err := rand.Read(authCodeBytes); err != nil {
 		server.mu.Unlock()
@@ -701,14 +698,16 @@ func (server *remoteMCPOAuthServer) handleAuthorizePost(response http.ResponseWr
 		return
 	}
 	authCode := base64.RawURLEncoding.EncodeToString(authCodeBytes)
+	// AllowedSources is the exact consented list, so newly installed sources
+	// are never silently exposed without fresh user consent.
 	server.authorizationCodes[authCode] = remoteMCPOAuthAuthorizationCode{
-		ClientIdentifier:   pending.ClientIdentifier,
-		ClientName:         pending.ClientName,
-		RedirectURI:        pending.RedirectURI,
-		CodeChallenge:      pending.CodeChallenge,
-		ResourceURI:        pending.ResourceURI,
-		AllowedSourcesText: allowedSourcesText,
-		ExpiresTime:        now.Add(remoteMCPOAuthAuthorizationCodeLifetime),
+		ClientIdentifier: pending.ClientIdentifier,
+		ClientName:       pending.ClientName,
+		RedirectURI:      pending.RedirectURI,
+		CodeChallenge:    pending.CodeChallenge,
+		ResourceURI:      pending.ResourceURI,
+		AllowedSources:   allowedSources,
+		ExpiresTime:      now.Add(remoteMCPOAuthAuthorizationCodeLifetime),
 	}
 	server.mu.Unlock()
 
@@ -794,10 +793,11 @@ func (server *remoteMCPOAuthServer) handleAuthorizationCodeGrant(response http.R
 	}
 
 	accessExpiry := now.Add(remoteMCPOAuthAccessTokenLifetime)
-	tokenRecord, accessToken, err := createScopedAgentAccessToken(
+	tokenRecord, accessToken, err := createAgentAccessToken(
 		server.stateRoot,
 		grant.ClientName,
-		grant.AllowedSourcesText,
+		false,
+		grant.AllowedSources,
 		server.surface,
 		now,
 		&accessExpiry,

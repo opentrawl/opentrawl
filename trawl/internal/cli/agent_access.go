@@ -12,7 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -143,50 +143,33 @@ func bearerTokenSHA256Hex(bearerToken string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// parseAllowedSourcesList reads a comma-separated source list; "all" or an
-// empty list allows every source.
-func parseAllowedSourcesList(allowedSourcesText string) (bool, []string) {
-	seen := map[string]struct{}{}
-	var sources []string
-	for _, source := range strings.Split(allowedSourcesText, ",") {
-		source = strings.ToLower(strings.TrimSpace(source))
-		if source == agentAccessAllSourcesKeyword {
-			return true, nil
-		}
-		if source == "" {
-			continue
-		}
-		if _, duplicate := seen[source]; duplicate {
-			continue
-		}
-		seen[source] = struct{}{}
-		sources = append(sources, source)
+// resolveAllowedSources reads a comma-separated source list, as typed by a
+// person, into the identities of installed trawlers. "all" or an empty list
+// allows every source.
+func (r *Runtime) resolveAllowedSources(installedTrawlers []InstalledTrawler, allowedSourcesText string) (allSourcesAllowed bool, allowedSourceIdentities []string, err error) {
+	names := splitTrawlerCSV(allowedSourcesText)
+	if len(names) == 0 || slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, agentAccessAllSourcesKeyword) }) {
+		return true, nil, nil
 	}
-	sort.Strings(sources)
-	return len(sources) == 0, sources
+	allowedTrawlers, err := r.selectInstalledTrawlers(installedTrawlers, names)
+	if err != nil {
+		return false, nil, err
+	}
+	for _, trawler := range allowedTrawlers {
+		allowedSourceIdentities = append(allowedSourceIdentities, installedTrawlerIdentityText(trawler))
+	}
+	slices.Sort(allowedSourceIdentities)
+	return false, slices.Compact(allowedSourceIdentities), nil
 }
 
-func createAgentAccessToken(stateRoot, agentName, allowedSourcesText string, now time.Time) (agentAccessTokenRecord, string, error) {
-	return createScopedAgentAccessToken(stateRoot, agentName, allowedSourcesText, agentAccessTokenSurfaceLocal, now, nil)
-}
-
-func createAgentAccessTokenForSurface(
-	stateRoot, agentName, allowedSourcesText string,
-	surface agentAccessTokenSurface,
-	now time.Time,
-) (agentAccessTokenRecord, string, error) {
-	return createScopedAgentAccessToken(stateRoot, agentName, allowedSourcesText, surface, now, nil)
-}
-
-func createScopedAgentAccessToken(
-	stateRoot, agentName, allowedSourcesText string,
+func createAgentAccessToken(
+	stateRoot, agentName string,
+	allSourcesAllowed bool,
+	allowedSourceIdentities []string,
 	surface agentAccessTokenSurface,
 	now time.Time,
 	expiresTime *time.Time,
 ) (agentAccessTokenRecord, string, error) {
-	if surface == "" {
-		surface = agentAccessTokenSurfaceLocal
-	}
 	var createdRecord agentAccessTokenRecord
 	var createdBearer string
 	err := withAgentAccessStoreLock(stateRoot, func() error {
@@ -203,7 +186,6 @@ func createScopedAgentAccessToken(
 		if _, err := rand.Read(identifierBytes); err != nil {
 			return err
 		}
-		allSources, sources := parseAllowedSourcesList(allowedSourcesText)
 		var expiresUTC *time.Time
 		if expiresTime != nil {
 			utc := expiresTime.UTC()
@@ -214,8 +196,8 @@ func createScopedAgentAccessToken(
 			AgentName:                  strings.TrimSpace(agentName),
 			BearerTokenSHA256:          bearerTokenSHA256Hex(bearerToken),
 			AllowedSurface:             surface,
-			AllSourcesAllowed:          allSources,
-			AllowedSources:             sources,
+			AllSourcesAllowed:          allSourcesAllowed,
+			AllowedSources:             allowedSourceIdentities,
 			CreatedTime:                now.UTC(),
 			ExpiresTime:                expiresUTC,
 		}
@@ -349,11 +331,11 @@ func (token agentAccessTokenRecord) agentSourceScope() agentSourceScope {
 	return newAgentSourceScope(token.AgentName, token.AllSourcesAllowed, token.AllowedSources)
 }
 
-func (token agentAccessTokenRecord) allowedSourcesDisplayText() string {
-	if token.AllSourcesAllowed {
+func allowedSourcesDisplayText(allSourcesAllowed bool, allowedSourceIdentities []string) string {
+	if allSourcesAllowed {
 		return agentAccessAllSourcesKeyword
 	}
-	return strings.Join(token.AllowedSources, ", ")
+	return strings.Join(allowedSourceIdentities, ", ")
 }
 
 // agentSourceScope is what one agent may read. Every agent MCP request runs

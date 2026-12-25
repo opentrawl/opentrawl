@@ -370,6 +370,7 @@ func (c *McpCmd) Run(r *Runtime) error {
 }
 
 func (c *McpCmd) runStdio(r *Runtime) error {
+	service := newAgentArchiveService(r.ctx, r.stateRoot)
 	bearerToken := strings.TrimSpace(os.Getenv(agentAccessTokenEnvironmentKey))
 	var resolveScope mcpScopeResolver
 	if bearerToken != "" {
@@ -384,13 +385,15 @@ func (c *McpCmd) runStdio(r *Runtime) error {
 			return token.agentSourceScope(), nil
 		}
 	} else {
-		allSources, sources := parseAllowedSourcesList(c.Sources)
-		fixedScope := newAgentSourceScope("stdio", allSources, sources)
+		allSourcesAllowed, allowedSourceIdentities, err := r.resolveAllowedSources(service.installedTrawlersDiscoveredAtServerStart, c.Sources)
+		if err != nil {
+			return err
+		}
+		fixedScope := newAgentSourceScope("stdio", allSourcesAllowed, allowedSourceIdentities)
 		resolveScope = func() (agentSourceScope, error) {
 			return fixedScope, nil
 		}
 	}
-	service := newAgentArchiveService(r.ctx, r.stateRoot)
 	return serveMCPOverLines(r.ctx, service, resolveScope, os.Stdin, r.machineReadableProtocolOutputStream)
 }
 
