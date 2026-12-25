@@ -25,7 +25,7 @@ preferences; other platforms display the ISO currency code and exact decimal.
 
 ## Import contract
 
-The schema is [money.proto](../../trawlkit/proto/trawl/money/money.proto).
+The schema is [money.proto](proto/trawl/money/money.proto).
 An agent or provider adapter writes a completed directory under the Money
 archive's `imports/` directory. It contains `import.txtpb`, a protobuf text
 `trawl.money.MoneyImport`, and `originals/`, containing unchanged downloads.

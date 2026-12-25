@@ -35,9 +35,7 @@ The CLI uses normal text output. List and search results are bounded. Human
 output uses stable links for follow-up commands. Canonical provider record
 references remain internal typed and storage values.
 
-Recovered versions are source evidence, not edits made by OpenTrawl. A missing
-or unreadable WAL is reported honestly rather than silently treated as a
-complete history.
+Recovered versions are source evidence, not edits made by OpenTrawl.
 
 ## Privacy
 

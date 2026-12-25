@@ -45,9 +45,8 @@ Canonical provider record references remain internal typed and storage values.
 `open` returns one bounded event with people, time, location, calendar and
 recurrence state.
 
-During an update, Calendar contributes participants with a display name and phone
-number to the shared People index. Participant email addresses remain
-searchable even when they cannot identify a person there.
+During an update, Calendar contributes participants who have a name and an email
+address, phone number or account of their own to the shared People index.
 
 ## Limits and privacy
 
@@ -55,5 +54,4 @@ Recurrence rules are not expanded into a separate series explanation. The
 archive stores the event rows and recurrence flag exposed by Calendar.
 
 All reads and writes are local. Read commands do not refresh the archive or
-change Calendar. Public examples and tests use synthetic events and temporary
-databases.
+change Calendar.

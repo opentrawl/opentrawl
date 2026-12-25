@@ -15,7 +15,8 @@ the database to a temporary private snapshot before reading it; it never writes
 to Messages.
 
 The archive is `~/.opentrawl/imessage/imessage.db`. It contains private message
-text, participants, chat metadata and attachment references. Keep it local.
+text, participants, chat metadata and whether a message had attachments, but not
+the attachments. Keep it local.
 
 ## Commands
 
@@ -31,12 +32,10 @@ The CLI uses normal text output. List commands are bounded and state how to
 request more rows. Root `search` accepts `--who`, `--after` and `--before`;
 one of those or search words is required.
 
-`open` returns the matched message with a bounded window from its chat. Contact
-export is intentionally narrow: display name and phone numbers only.
+`open` returns the matched message with a bounded window from its chat.
 
 ## Privacy and development
 
-Never publish output from a real Messages database. Public examples and tests
-use synthetic names, identifiers and temporary SQLite files.
+Never publish output from a real Messages database.
 
 Build from the monorepo root with `scripts/dev-bin`.

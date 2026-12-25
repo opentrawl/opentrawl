@@ -23,8 +23,7 @@ a temporary snapshot. The archive is
 
 By default, media rows point to files in the WhatsApp container. Set
 `copy_media = true` in `~/.opentrawl/whatsapp/config.toml` to copy referenced
-files beside the archive. Missing files are reported but do not fail the
-import.
+files beside the archive. Files that are missing are skipped.
 
 ## Commands
 
@@ -46,5 +45,4 @@ explicitly to refresh it.
 ## Privacy
 
 The archive contains private conversations and media paths. Keep it out of
-commits, shared logs and public backups. Tests use temporary snapshots and
-synthetic data.
+commits, shared logs and public backups.

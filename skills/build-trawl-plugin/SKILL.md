@@ -18,7 +18,8 @@ Read these files in `github.com/opentrawl/opentrawl` before writing code so your
 - [`trawlkit/pluginruntime/plugin_executable_server.go`](../../trawlkit/pluginruntime/plugin_executable_server.go): `pluginruntime.ServePluginExecutable` entrypoint and invocation dispatch.
 - Reference implementations in this repo:
   - [`trawlers/notes/crawler.go`](../../trawlers/notes/crawler.go) for an offline local-file source.
-  - [`trawlers/twitter/crawler.go`](../../trawlers/twitter/crawler.go) for a networked source with declared hosts and brokered Keychain secrets.
+  - [`trawlers/twitter/crawler.go`](../../trawlers/twitter/crawler.go) for a networked source with declared hosts.
+  - [`plugins/trawl-beeper`](../../plugins/trawl-beeper) for a complete standalone plugin with its own `main.go`, `go.mod` and a brokered Keychain secret. Its `go.mod` replaces `trawlkit` with the copy in this repository; leave that line out of yours.
 
 ## Pin `trawlkit` to the installed app's commit
 

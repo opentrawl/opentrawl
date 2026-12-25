@@ -33,18 +33,18 @@ as the small typed list or detail presentation that every client understands.
 The presentation contract for a trawler-specific command is deliberately
 small. It can describe a list with named columns and rows, or a detail with a
 name, named fields and an optional text body. A value can be text, an unsigned
-count, a time or calendar date, or a globally routable link. It never carries
-an `Any`, a type URL and byte payload, JSON or a generic map.
+count, a time or calendar date, an amount of money, or a globally routable link.
+It never carries an `Any`, a type URL and byte payload, JSON or a generic map.
 
 ## Shared mechanics
 
 TrawlKit organizes provider-neutral mechanics by concern so every trawler, CLI command, and index layer imports one canonical implementation:
 
-- **`archivetime`** — RFC3339 / fixed-nanosecond UTC formatting and parsing, and `InclusiveTimeRange` inclusive date/time bounds (in-memory, Unix SQL, and chronological RFC3339 SQL).
+- **`archivetime`** — RFC3339 / fixed-nanosecond UTC formatting and parsing, and `InclusiveTimeRange` inclusive date/time bounds (Unix SQL and chronological RFC3339 SQL).
 - **`flags`** — Shared CLI flag and user-entered date/time parsing (`--after`, `--before`, `--limit`).
 - **`store`** — SQLite archive storage hygiene, WAL management, FTS5 tokenizing/quoting/East-Asian character-pair helpers, FTS5 marked snippets, and symmetric surrounding chat context windows (`ReadSurroundingMessageContextWindow`, `SQLKeysetBeforeAfterClause`).
 - **`cache`** — Safe read-only copies and snapshots of live application databases.
-- **`state`** & **`config`** — Durable sync cursor/state storage and state-root configuration paths.
+- **`state`** & **`config`** — Stored update state, and reading and writing TOML settings.
 - **`shortref`** — Globally routable links and compact per-trawler short references.
 - **`unifiedindex`** & **`semantic`** — Cross-archive unified SQLite FTS5 index, weekly record counts per source, and hybrid semantic search.
 - **`whomatch`**, **`openrecord`**, **`mailparse`** — Person resolution matching, opened-record validation, and RFC5322 email decoding.

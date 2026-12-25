@@ -50,8 +50,7 @@ Google and removes the Keychain item and the Secure Enclave key.
 - When Google no longer keeps the history (HTTP 404), the mailbox is listed
   again. Messages already archived are not fetched again; their labels come
   from Gmail's per-label listings.
-- Requests are paced at one every 210 ms with five concurrent fetches, and
-  retried on rate limits and server errors.
+- Requests are paced, and retried on rate limits and server errors.
 
 ## Storage
 

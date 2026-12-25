@@ -11,10 +11,9 @@ own local archive:
 ~/.opentrawl/contacts/contacts.db
 ```
 
-The SQLite archive groups source identities from Apple Contacts and messaging
+The SQLite archive groups source identities from Apple Contacts and other
 archives without flattening their original records. Strong identifiers such as
-phone numbers, email addresses and source accounts connect identities. The
-grouping link can be changed without deleting the source records, and existing
+phone numbers, email addresses and source accounts connect identities. Existing
 user annotations survive later updates.
 
 ## Update
