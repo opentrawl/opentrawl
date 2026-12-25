@@ -27,7 +27,7 @@ func (s *Store) ExportArchiveIndexChanges(
 	var parserRevisionOfLastMessage string
 	if err := s.store.DB().QueryRowContext(
 		ctx,
-		`select coalesce(max(rowid), 0), sum(case when deleted_from_source_at = '' then 1 else 0 end), count(*),
+		`select coalesce(max(rowid), 0), coalesce(sum(case when deleted_from_source_at = '' then 1 else 0 end), 0), count(*),
 		        coalesce((select email_parser_revision from messages order by rowid desc limit 1), '') from messages`,
 	).Scan(&maxRowID, &activeCount, &totalCount, &parserRevisionOfLastMessage); err != nil {
 		return fmt.Errorf("read gmail index cursor state: %w", err)

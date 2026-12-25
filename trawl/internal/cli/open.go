@@ -228,37 +228,8 @@ func (r *Runtime) renderOpenResponse(response *open.OpenResponse) error {
 	if response.GetRecord() == nil {
 		return fmt.Errorf("open response has no record")
 	}
-	renderContext, err := r.openResponseRenderContext(response)
-	if err != nil {
-		return err
-	}
-	if err := r.output.WriteOpenedRecord(response, renderContext); err != nil {
+	if err := r.output.WriteOpenedRecord(response); err != nil {
 		return err
 	}
 	return outcomeExit(response.GetOutcome())
-}
-
-func (r *Runtime) openResponseRenderContext(
-	response *open.OpenResponse,
-) (render.OpenResponseRenderContext, error) {
-	openedRecord := response.GetRecord()
-	if openedRecord == nil || openedRecord.GetTrawlerSpecificOpenedRecordPresentation() == nil {
-		return render.OpenResponseRenderContext{}, nil
-	}
-	registeredTrawlerIdentity := trawlkit.RegisteredTrawlerIdentityText(openedRecord.GetRecordTrawler())
-	installedTrawler, found := findInstalledTrawler(discoverInstalledTrawlers(r.ctx), registeredTrawlerIdentity)
-	if !found || installedTrawler.Trawler == nil {
-		return render.OpenResponseRenderContext{}, nil
-	}
-	actionBuilder, providesActions := installedTrawler.Trawler.(trawlkit.TrawlerSpecificOpenedRecordPresentationActionBuilder)
-	if !providesActions {
-		return render.OpenResponseRenderContext{}, nil
-	}
-	actions, err := actionBuilder.BuildTrawlerSpecificOpenedRecordPresentationActions(openedRecord)
-	if err != nil {
-		return render.OpenResponseRenderContext{}, err
-	}
-	return render.OpenResponseRenderContext{
-		TrawlerSpecificOpenedRecordPresentationActions: actions,
-	}, nil
 }

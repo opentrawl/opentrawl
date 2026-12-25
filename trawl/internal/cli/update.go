@@ -99,8 +99,7 @@ func (r *Runtime) updateTrawler(
 	if err != nil {
 		r.logTrawlerDone(trawler, "update", started, err)
 		r.indexRecordsArchivedByFailedUpdate(ctx, trawler)
-		failureError := err
-		return nil, federation.FailureForError(trawler.RegisteredTrawlerManifest, failureError)
+		return nil, federation.FailureForError(trawler.RegisteredTrawlerManifest, err)
 	}
 	r.logTrawlerDone(trawler, "update", started, nil)
 	return &federationcontract.TrawlerArchiveUpdateResult{

@@ -15,10 +15,6 @@ func trawlerCommandRenderContext(
 	response *command.TrawlerCommandResponse,
 ) render.TrawlerCommandRenderContext {
 	renderContext := render.TrawlerCommandRenderContext{}
-	if command.bespoke != nil && command.bespoke.BuildTrawlerSpecificCommandActions != nil {
-		renderContext.TrawlerSpecificCommandActions =
-			command.bespoke.BuildTrawlerSpecificCommandActions(response)
-	}
 	returnedRowCount, totalMatchingRowCount, totalMatchingRowCountIsLowerBound, moreMatchingRowsExist :=
 		trawlerCommandResponseRowCounts(response)
 	if !moreMatchingRowsExist {

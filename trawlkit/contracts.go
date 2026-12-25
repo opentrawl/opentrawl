@@ -11,7 +11,6 @@ import (
 	search "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/search"
 	status "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/status"
 	update "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
-	"github.com/opentrawl/opentrawl/trawlkit/render"
 )
 
 type Trawler interface {
@@ -89,12 +88,6 @@ type ArchiveIndexChangeExporter interface {
 		sinceOpaqueCursor string,
 		emit func(*indexcontract.ArchiveIndexChangeBatch) error,
 	) error
-}
-
-type TrawlerSpecificOpenedRecordPresentationActionBuilder interface {
-	BuildTrawlerSpecificOpenedRecordPresentationActions(
-		openedRecord *open.OpenRecord,
-	) (render.TrawlerSpecificCommandActions, error)
 }
 
 type PeopleSnapshotProvider interface {

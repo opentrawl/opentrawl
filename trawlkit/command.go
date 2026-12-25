@@ -7,7 +7,6 @@ import (
 
 	command "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/command"
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
-	"github.com/opentrawl/opentrawl/trawlkit/render"
 )
 
 type TrawlerCommand struct {
@@ -26,7 +25,6 @@ type TrawlerCommand struct {
 	TrawlerCommandArchiveAccessWithoutWrites func(positionalArguments []string) (TrawlerCommandArchiveAccess, bool)
 	TrawlerCommandMaximumExecutionTime       time.Duration
 	ExecuteTrawlerCommand                    func(ctx context.Context, req *TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error)
-	BuildTrawlerSpecificCommandActions       func(response *command.TrawlerCommandResponse) render.TrawlerSpecificCommandActions
 }
 
 type TrawlerCommandDiscoveryPlacement int

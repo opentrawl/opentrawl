@@ -11,7 +11,6 @@ func writeTrawlerSpecificCommandListPresentation(
 	writer io.Writer,
 	listPresentation *presentation.TrawlerSpecificCommandListPresentation,
 	globallyRoutableTrawlLinksByCanonicalRecordReference GloballyRoutableTrawlLinksByCanonicalArchiveRecordReference,
-	listRowActionsInDisplayOrder []*TrawlCommandAction,
 ) error {
 	if listPresentation == nil {
 		return nil
@@ -53,7 +52,6 @@ func writeTrawlerSpecificCommandListPresentation(
 				section.GetColumnDisplayNamesInOrder(),
 				section.GetRowsInDisplayOrder(),
 				globallyRoutableTrawlLinksByCanonicalRecordReference,
-				nil,
 			); err != nil {
 				return err
 			}
@@ -69,7 +67,6 @@ func writeTrawlerSpecificCommandListPresentation(
 			listPresentation.GetColumnDisplayNamesInOrder(),
 			listPresentation.GetRowsInDisplayOrder(),
 			globallyRoutableTrawlLinksByCanonicalRecordReference,
-			listRowActionsInDisplayOrder,
 		); err != nil {
 			return err
 		}
@@ -91,34 +88,23 @@ func writeTrawlerSpecificCommandListPresentation(
 
 func writeTrawlerSpecificTable(
 	writer io.Writer,
-	rawColumnDisplayNames []string,
+	columnDisplayNames []string,
 	rawRows []*presentation.TrawlerSpecificCommandListPresentationRow,
 	globallyRoutableTrawlLinksByCanonicalRecordReference GloballyRoutableTrawlLinksByCanonicalArchiveRecordReference,
-	listRowActionsInDisplayOrder []*TrawlCommandAction,
 ) error {
-	columnDisplayNames := append([]string(nil), rawColumnDisplayNames...)
-	actionColumnIndex := -1
-	for _, action := range listRowActionsInDisplayOrder {
-		if action != nil && strings.TrimSpace(action.TrawlCommandActionDisplayName) != "" {
-			actionColumnIndex = len(columnDisplayNames)
-			columnDisplayNames = append(columnDisplayNames, action.TrawlCommandActionDisplayName)
-			break
-		}
-	}
 	displayedValuesByRow := make([][]string, 0, len(rawRows))
 	columnHasDisplayedValue := make([]bool, len(columnDisplayNames))
 	columnContainsGloballyRoutableTrawlLink := make([]bool, len(columnDisplayNames))
-	columnContainsTrawlCommandAction := make([]bool, len(columnDisplayNames))
 	columnContainsArchiveRecordAssociatedTime := make([]bool, len(columnDisplayNames))
 	columnContainsExactMonetaryAmount := make([]bool, len(columnDisplayNames))
 	columnContainsUnsignedCount := make([]bool, len(columnDisplayNames))
-	for rowIndex, row := range rawRows {
+	for _, row := range rawRows {
 		if row == nil {
 			continue
 		}
 		values := make([]string, len(columnDisplayNames))
 		for columnIndex, value := range row.GetColumnValuesInDisplayOrder() {
-			if columnIndex >= len(rawColumnDisplayNames) {
+			if columnIndex >= len(columnDisplayNames) {
 				break
 			}
 			displayedValue := presentationValueFromTrawlerSpecificCommand(
@@ -141,19 +127,6 @@ func writeTrawlerSpecificTable(
 				columnContainsUnsignedCount[columnIndex] ||
 					presentationValueIsUnsignedCount(value)
 		}
-		if actionColumnIndex >= 0 && rowIndex < len(listRowActionsInDisplayOrder) {
-			action := listRowActionsInDisplayOrder[rowIndex]
-			if nextCommand := nextCommandForTrawlCommandAction(
-				action,
-				globallyRoutableTrawlLinksByCanonicalRecordReference,
-			); !nextCommand.isEmpty() {
-				values[actionColumnIndex] = formatTrawlCommandLine(writer, nextCommand.trawlCommandArgumentsAfterInvocation)
-			}
-			columnHasDisplayedValue[actionColumnIndex] =
-				columnHasDisplayedValue[actionColumnIndex] || values[actionColumnIndex] != ""
-			columnContainsTrawlCommandAction[actionColumnIndex] =
-				columnContainsTrawlCommandAction[actionColumnIndex] || action != nil
-		}
 		displayedValuesByRow = append(displayedValuesByRow, values)
 	}
 	displayedColumnIndexes := make([]int, 0, len(columnDisplayNames))
@@ -169,9 +142,6 @@ func writeTrawlerSpecificTable(
 		}
 		if columnContainsGloballyRoutableTrawlLink[columnIndex] {
 			column.Header = columnHeaderLink
-			column.NeverTruncateCellValues = true
-		}
-		if columnContainsTrawlCommandAction[columnIndex] {
 			column.NeverTruncateCellValues = true
 		}
 		if columnContainsArchiveRecordAssociatedTime[columnIndex] {
@@ -242,7 +212,6 @@ func writeTrawlerSpecificCommandDetailPresentation(
 	writer io.Writer,
 	detailPresentation *presentation.TrawlerSpecificCommandDetailPresentation,
 	globallyRoutableTrawlLinksByCanonicalRecordReference GloballyRoutableTrawlLinksByCanonicalArchiveRecordReference,
-	detailActionsInDisplayOrder []*TrawlCommandAction,
 	openedRecordIsShownByThisDetail bool,
 ) error {
 	if detailPresentation == nil {
@@ -270,17 +239,10 @@ func writeTrawlerSpecificCommandDetailPresentation(
 		}
 		fields = append(fields, cardField{label: fieldDisplayName, value: value})
 	}
-	nextCommands := make([]NextCommand, 0, len(detailActionsInDisplayOrder)+len(detailPresentation.GetNextCommandsInDisplayOrder())+1)
-	for _, action := range detailActionsInDisplayOrder {
-		nextCommands = append(nextCommands, nextCommandForTrawlCommandAction(
-			action,
-			globallyRoutableTrawlLinksByCanonicalRecordReference,
-		))
-	}
-	nextCommands = append(nextCommands, DeclarativeNextCommandsForHumanOutput(
+	nextCommands := DeclarativeNextCommandsForHumanOutput(
 		detailPresentation.GetNextCommandsInDisplayOrder(),
 		globallyRoutableTrawlLinksByCanonicalRecordReference,
-	)...)
+	)
 	body := strings.TrimSpace(detailPresentation.GetBodyText())
 	if body == "" {
 		body = strings.TrimSpace(detailPresentation.GetBodyUnavailableExplanation())

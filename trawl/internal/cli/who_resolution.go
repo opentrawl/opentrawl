@@ -97,7 +97,6 @@ func (r *Runtime) addHolderOfHandle(resolution *federatedWhoResolution, trawlers
 		if result.Err != nil {
 			resolution.OperationFailures = append(resolution.OperationFailures, federation.FailureForError(
 				trawler.RegisteredTrawlerManifest,
-				federationcontract.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_WHO,
 				result.Err,
 			))
 			continue

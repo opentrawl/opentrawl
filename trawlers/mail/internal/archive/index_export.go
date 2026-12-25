@@ -27,7 +27,7 @@ func (s *Store) ExportArchiveIndexChanges(
 	var messagesWithOlderParseCount int64
 	if err := s.store.DB().QueryRowContext(
 		ctx,
-		`select coalesce(max(id), 0), sum(case when deleted_from_source_at = '' then 1 else 0 end), count(*),
+		`select coalesce(max(id), 0), coalesce(sum(case when deleted_from_source_at = '' then 1 else 0 end), 0), count(*),
 		        coalesce(sum(email_parser_revision <> ?), 0) from messages`,
 		mailparse.EmailParserRevision,
 	).Scan(&maxID, &activeCount, &totalCount, &messagesWithOlderParseCount); err != nil {

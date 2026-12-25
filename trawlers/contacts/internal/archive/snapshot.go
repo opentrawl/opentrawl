@@ -218,7 +218,7 @@ func (s *Store) joinArchivedContactsToPeopleWhoShareAnIdentifier(
 	identityKeysOfRow := make([]map[string]bool, len(rows))
 	peopleByIdentityKey := map[string]map[string]bool{}
 	for index, row := range rows {
-		identityKeysOfRow[index] = sourceContactIdentityKeys(row.Contact)
+		identityKeysOfRow[index] = sourceContactIdentityKeys(row.Contact, policy)
 		for key := range identityKeysOfRow[index] {
 			if peopleByIdentityKey[key] == nil {
 				peopleByIdentityKey[key] = map[string]bool{}

@@ -14,16 +14,9 @@ import (
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
 )
 
-type OpenResponseRenderContext struct {
-	TrawlerSpecificOpenedRecordPresentationActions TrawlerSpecificCommandActions
-}
-
 // WriteOpenedRecord writes one opened record and the commands that go
 // deeper.
-func (output TrawlCommandOutput) WriteOpenedRecord(
-	response *open.OpenResponse,
-	context OpenResponseRenderContext,
-) error {
+func (output TrawlCommandOutput) WriteOpenedRecord(response *open.OpenResponse) error {
 	writer := output.standardOutput
 	if response == nil {
 		return fmt.Errorf("open response is missing")
@@ -107,7 +100,6 @@ func (output TrawlCommandOutput) WriteOpenedRecord(
 			writer,
 			trawlerSpecificOpenedRecordPresentation.GetDetailPresentation(),
 			globallyRoutableTrawlLinksByCanonicalRecordReference,
-			context.TrawlerSpecificOpenedRecordPresentationActions.DetailActionsInDisplayOrder,
 			true,
 		)
 	default:
