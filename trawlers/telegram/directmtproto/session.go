@@ -24,6 +24,10 @@ import (
 
 const SessionFilename = "mtproto-session.json"
 
+// ErrNoApplicationCredentials reports a build without Telegram's application
+// hash on a Mac that has none of its own.
+var ErrNoApplicationCredentials = errors.New("set Telegram api_id and api_hash in opentrawl-app-credentials.toml in the Telegram archive directory")
+
 // TwoStepVerificationPasswordRequiredError reports that Telegram requires the
 // account's Two-Step Verification password to finish signing in.
 type TwoStepVerificationPasswordRequiredError struct {
@@ -113,7 +117,7 @@ func telegramDirectCredentials(sessionPath string, options ClientOptions) (teleg
 		credentials.APIHash = environmentAPIHash
 	}
 	if credentials.APIID <= 0 || credentials.APIHash == "" {
-		return credentials, errors.New("set Telegram api_id and api_hash in opentrawl-app-credentials.toml in the Telegram archive directory")
+		return credentials, ErrNoApplicationCredentials
 	}
 	return credentials, nil
 }
@@ -206,9 +210,6 @@ func StartPhoneLogin(ctx context.Context, sessionPath, phone string, options Cli
 func CompletePhoneLogin(ctx context.Context, sessionPath, phone, phoneCodeHash, code, password2FA string, options ClientOptions) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := os.Stat(sessionPath + ".pending"); err != nil {
-		return err
-	}
 	client, err := newClient(sessionPath+".pending", options, nil)
 	if err != nil {
 		return err

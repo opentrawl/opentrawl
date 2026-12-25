@@ -71,6 +71,12 @@ func TrawlerIsAlreadyConnected(trawlerDisplayName string) CommandFailure {
 	return archiveOrOperationFailed(trawlerDisplayName + " is already connected.")
 }
 
+// AccountProviderSignInIsNotWaiting is for a step of a sign-in that has not
+// been started, and names the command that starts it.
+func AccountProviderSignInIsNotWaiting(accountProviderDisplayName string, trawlCommandThatStartsSignIn string) CommandFailure {
+	return archiveOrOperationFailed("No " + accountProviderDisplayName + " sign-in is waiting. Start one with " + trawlCommandThatStartsSignIn + ".")
+}
+
 func AccountProviderSignInWasCancelled(accountProviderDisplayName string) CommandFailure {
 	return archiveOrOperationFailed(accountProviderDisplayName + " sign-in was cancelled.")
 }

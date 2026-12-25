@@ -18,8 +18,8 @@ import (
 )
 
 type telegramConnectFlags struct {
-	phone, code, password, passwordFile, phoneCodeHash string
-	qr                                                 bool
+	phone, code, password, passwordFile string
+	qr                                  bool
 }
 
 func (c *Crawler) bindConnectFlags(flags *flag.FlagSet) {
@@ -28,7 +28,6 @@ func (c *Crawler) bindConnectFlags(flags *flag.FlagSet) {
 	flags.StringVar(&c.connect.code, "code", "", "Code from Telegram")
 	flags.StringVar(&c.connect.password, "password", "", "Telegram two-step verification password")
 	flags.StringVar(&c.connect.passwordFile, "password-file", "", "Read the Telegram two-step verification password from `FILE`")
-	flags.StringVar(&c.connect.phoneCodeHash, "phone-code-hash", "", "Use this pending Telegram phone-code hash")
 	flags.BoolVar(&c.connect.qr, "qr", false, "Sign in with a Telegram QR code")
 }
 
@@ -53,6 +52,9 @@ func resolveTelegramConnectPassword(flags telegramConnectFlags) (string, error) 
 func mapTelegramConnectError(err error) error {
 	if passwordHint, required := directmtproto.TwoStepVerificationPasswordHint(err); required {
 		return render.AccountProviderTwoStepVerificationPasswordRequired("Telegram", passwordHint)
+	}
+	if errors.Is(err, directmtproto.ErrNoApplicationCredentials) {
+		return render.OpenTrawlBuildCannotConnectToAccountProvider("Telegram")
 	}
 	return err
 }
@@ -79,7 +81,7 @@ func (c *Crawler) connectTelegram(ctx context.Context, req *trawlkit.TrawlerComm
 	}
 	hashPath := sessionPath + ".phone-code-hash"
 	if flags.qr {
-		if flags.phone != "" || flags.code != "" || flags.phoneCodeHash != "" {
+		if flags.phone != "" || flags.code != "" {
 			return nil, usageErr(errors.New("--qr cannot be combined with phone login flags"))
 		}
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -115,14 +117,17 @@ func (c *Crawler) connectTelegram(ctx context.Context, req *trawlkit.TrawlerComm
 				return telegramLoginDetail("Telegram sign-in", "Run connect again with the same phone number and the code from Telegram."), nil
 			}
 		} else {
-			if flags.phoneCodeHash == "" {
-				hash, err := os.ReadFile(hashPath)
-				if err != nil {
-					return nil, err
-				}
-				flags.phoneCodeHash = string(hash)
+			phoneCodeHash, err := os.ReadFile(hashPath)
+			if err == nil {
+				_, err = os.Stat(sessionPath + ".pending")
 			}
-			if err := directmtproto.CompletePhoneLogin(ctx, sessionPath, flags.phone, flags.phoneCodeHash, flags.code, password, c.directClientOptions(req)); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, render.AccountProviderSignInIsNotWaiting("Telegram", "trawl telegram connect --phone NUMBER")
+			}
+			if err != nil {
+				return nil, err
+			}
+			if err := directmtproto.CompletePhoneLogin(ctx, sessionPath, flags.phone, string(phoneCodeHash), flags.code, password, c.directClientOptions(req)); err != nil {
 				return nil, mapTelegramConnectError(err)
 			}
 		}
@@ -135,7 +140,7 @@ func (*Crawler) telegramLoginQR(_ context.Context, req *trawlkit.TrawlerCommandE
 	qrPath := telegramSessionPath(req) + ".qr.png"
 	_, err := os.Stat(qrPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("no Telegram QR login is waiting for approval")
+		return nil, render.AccountProviderSignInIsNotWaiting("Telegram", "trawl telegram connect --qr")
 	}
 	if err != nil {
 		return nil, err
@@ -146,7 +151,7 @@ func (*Crawler) telegramLoginQR(_ context.Context, req *trawlkit.TrawlerCommandE
 func (c *Crawler) disconnectTelegram(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
 	sessionPath := telegramSessionPath(req)
 	if err := directmtproto.Disconnect(ctx, sessionPath, c.directClientOptions(req)); err != nil {
-		return nil, err
+		return nil, mapTelegramConnectError(err)
 	}
 	_ = os.Remove(sessionPath + ".phone-code-hash")
 	_ = os.Remove(sessionPath + ".qr.png")
