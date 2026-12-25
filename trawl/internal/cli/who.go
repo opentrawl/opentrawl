@@ -51,6 +51,9 @@ func (c *WhoCmd) execute(r *Runtime) (whoCommandExecution, error) {
 
 	installed := discoverInstalledTrawlers(r.ctx)
 	resolution := resolveWhoThroughContacts(r, installed, query)
+	if resolution.ContactsRefused != nil {
+		return whoCommandExecution{}, *resolution.ContactsRefused
+	}
 	resolution.OperationFailures = append(resolution.OperationFailures,
 		r.readPersonMessageCountsFromTrawlers(installed, resolution.Candidates)...)
 	operation := federatedPersonMatchOperation(resolution, trawlerDisplayNamesByIdentity(installed))

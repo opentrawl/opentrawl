@@ -24,11 +24,12 @@ func (r *Runtime) resolveExactlyOnePerson(
 			r.readPersonMessageCountsFromTrawlers(installedTrawlers, resolution.Candidates)...)
 	}
 	if len(resolution.OperationFailures) > 0 {
+		if len(resolution.TrawlersConsulted) == 0 {
+			r.logFederationOutcomes(resolution.OperationFailures, nil)
+			return personMatchCandidate{}, render.TrawlerOperationDidNotComplete(resolution.OperationFailures[0])
+		}
 		if err := r.reportWhoFailures(resolution); err != nil {
 			return personMatchCandidate{}, err
-		}
-		if len(resolution.TrawlersConsulted) == 0 {
-			return personMatchCandidate{}, commandOutcomeAlreadyShown{processExitCode: processExitCodeForFailedCommandAlreadyShown}
 		}
 	}
 	trawlerDisplayNames := trawlerDisplayNamesByIdentity(installedTrawlers)
@@ -191,6 +192,9 @@ func unknownPersonFailure(
 	trawlerDisplayNames map[string]string,
 	trawlCommandArgumentsForPersonLink func(personLink string) []string,
 ) render.CommandFailure {
+	if resolution.ContactsRefused != nil {
+		return *resolution.ContactsRefused
+	}
 	return render.NoPersonMatched(
 		personQuery,
 		federatedPersonMatchCandidates(resolution.DidYouMean, trawlerDisplayNames),

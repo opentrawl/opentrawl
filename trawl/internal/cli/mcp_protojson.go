@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 
@@ -207,11 +208,12 @@ func mcpErrorToolCallResult(message string) mcpToolCallResult {
 	}
 }
 
+// mcpErrorMessageText is what the CLI shows for the same failure, including
+// the people a name could mean and the next command.
 func mcpErrorMessageText(err error) string {
-	if failure, worded := render.AsCommandFailure(err); worded {
-		return strings.TrimSpace(failure.Error())
-	}
-	return strings.TrimSpace(err.Error())
+	var failureText bytes.Buffer
+	_ = render.NewTrawlCommandOutput(io.Discard, &failureText, "trawl").WriteCommandFailure(err)
+	return strings.TrimSpace(failureText.String())
 }
 
 func projectFederatedSearchOperationForMCP(
@@ -253,9 +255,13 @@ func marshalMCPProtoJSON(message proto.Message) ([]byte, error) {
 // stripInternalIdentifiersFromProtoMessage removes internal database record
 // references, anchors, exact filter handles, and local picture cache paths
 // recursively so MCP ProtoJSON exposes only human/agent-safe links and fields.
+// A trawler's raw failure, which can hold a path, becomes the CLI's sentence.
 func stripInternalIdentifiersFromProtoMessage(message protoreflect.Message) {
 	if !message.IsValid() {
 		return
+	}
+	if failure, isFailure := message.Interface().(*federationcontract.TrawlerOperationFailure); isFailure {
+		failure.FailureMessage = render.TrawlerOperationDidNotComplete(failure).Error()
 	}
 	messageFullName := message.Descriptor().FullName()
 	message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {

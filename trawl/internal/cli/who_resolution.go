@@ -10,6 +10,7 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit"
 	federationcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
+	"github.com/opentrawl/opentrawl/trawlkit/render"
 	"github.com/opentrawl/opentrawl/trawlkit/whomatch"
 )
 
@@ -25,6 +26,9 @@ type federatedWhoResolution struct {
 	DidYouMean        []personMatchCandidate
 	TrawlersConsulted []string
 	OperationFailures []*federationcontract.TrawlerOperationFailure
+	// ContactsRefused is set when the agent asking may not read Contacts,
+	// which holds the people of every source.
+	ContactsRefused *render.CommandFailure
 }
 
 func resolveWhoThroughContacts(
@@ -35,6 +39,8 @@ func resolveWhoThroughContacts(
 	resolution := federatedWhoResolution{Query: query}
 	contacts, found := findInstalledTrawler(installedTrawlers, "contacts")
 	if !found {
+		refused := render.AgentAccessSourceNotAllowed("contacts", installedTrawlerCommandNames(installedTrawlers))
+		resolution.ContactsRefused = &refused
 		return resolution
 	}
 	contactsResult := r.whoSource(contacts, query)

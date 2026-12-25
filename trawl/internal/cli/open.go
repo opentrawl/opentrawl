@@ -224,21 +224,13 @@ func (r *Runtime) unambiguousPersonTrawlLinkForConversationParticipant(
 
 func (r *Runtime) renderOpenResponse(response *open.OpenResponse) error {
 	if failure := response.GetFailure(); failure != nil {
-		trawlerDisplayName := firstNonEmpty(
-			strings.TrimSpace(failure.GetRegisteredTrawlerDisplayName()),
-			trawlkit.RegisteredTrawlerIdentityText(failure.GetFailedTrawler()),
-		)
-		switch {
-		case failure.GetFailureCode() == federation.FailureCode_FAILURE_CODE_NOT_FOUND:
+		switch failure.GetFailureCode() {
+		case federation.FailureCode_FAILURE_CODE_NOT_FOUND:
 			return render.NoRecordHasThatLink()
-		case failure.GetFailureCode() == federation.FailureCode_FAILURE_CODE_INVALID_INPUT:
+		case federation.FailureCode_FAILURE_CODE_INVALID_INPUT:
 			return render.CommandFailureFromTrawler(render.CommandFailureKindCommandIsWrong, failure.GetFailureMessage())
-		case failureMeansArchiveUnavailable(failure.GetFailureCode()) && trawlerDisplayName != "":
-			return render.TrawlerArchiveIsNotAvailable(trawlerDisplayName)
-		case trawlerDisplayName != "":
-			return render.CommandDidNotCompleteForTrawler(trawlerDisplayName)
 		default:
-			return render.CommandDidNotComplete()
+			return render.TrawlerOperationDidNotComplete(failure)
 		}
 	}
 	if response.GetRecord() == nil {
@@ -252,11 +244,6 @@ func (r *Runtime) renderOpenResponse(response *open.OpenResponse) error {
 		return err
 	}
 	return outcomeExit(response.GetOutcome())
-}
-
-func failureMeansArchiveUnavailable(failureCode federation.FailureCode) bool {
-	return failureCode == federation.FailureCode_FAILURE_CODE_UNAVAILABLE ||
-		failureCode == federation.FailureCode_FAILURE_CODE_PERMISSION
 }
 
 func (r *Runtime) openResponseRenderContext(

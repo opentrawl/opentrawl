@@ -353,6 +353,26 @@ func CommandFailureFromTrawler(kind CommandFailureKind, trawlerSentence string) 
 	return CommandFailure{commandFailureKind: kind, commandFailureSentence: sentenceFromParserExplanation(trawlerSentence)}
 }
 
+// TrawlerOperationDidNotComplete words why one trawler failed. A message the
+// library did not word is raw program text, which belongs in the run log.
+func TrawlerOperationDidNotComplete(failure *federation.TrawlerOperationFailure) CommandFailure {
+	trawlerDisplayName := strings.TrimSpace(failure.GetRegisteredTrawlerDisplayName())
+	failureMessage := strings.TrimSpace(failure.GetFailureMessage())
+	if len(failure.GetPhotosStepsNotBuilt()) > 0 {
+		return archiveOrOperationFailed(photosStepsNotBuiltSentence(failure.GetPhotosStepsNotBuilt()))
+	}
+	switch {
+	case failureMessage != "" && libraryWordsMessagesWithFailureCode(failure.GetFailureCode()):
+		return archiveOrOperationFailed(sentenceFromParserExplanation(failureMessage))
+	case trawlerDisplayName == "":
+		return CommandDidNotComplete()
+	case trawlerOperationFailureMeansArchiveIsUnavailable(failure.GetFailureCode()):
+		return TrawlerArchiveIsNotAvailable(trawlerDisplayName)
+	default:
+		return CommandDidNotCompleteForTrawler(trawlerDisplayName)
+	}
+}
+
 // WriteTrawlerOperationFailures writes one line on standard error for each
 // trawler that failed or did not run while the rest of a command succeeded.
 // Archive availability is left out where the output already shows it.
@@ -369,19 +389,10 @@ func (output TrawlCommandOutput) WriteTrawlerOperationFailures(
 			continue
 		}
 		reportedTrawlerDisplayNames[strings.ToLower(trawlerDisplayName)] = struct{}{}
-		sentence := CommandDidNotCompleteForTrawler(trawlerDisplayName).commandFailureSentence
-		if len(failure.GetPhotosStepsNotBuilt()) > 0 {
-			sentence = photosStepsNotBuiltSentence(failure.GetPhotosStepsNotBuilt())
-		} else if failure.GetFailureCode() == federation.FailureCode_FAILURE_CODE_LIBRARY_WORDED_OPERATION_FAILURE {
-			sentence = failure.GetFailureMessage()
+		if outputAlreadyShowsArchiveAvailability && trawlerOperationFailureMeansArchiveIsUnavailable(failure.GetFailureCode()) {
+			continue
 		}
-		if trawlerOperationFailureMeansArchiveIsUnavailable(failure.GetFailureCode()) {
-			if outputAlreadyShowsArchiveAvailability {
-				continue
-			}
-			sentence = TrawlerArchiveIsNotAvailable(trawlerDisplayName).commandFailureSentence
-		}
-		if err := writeLines(writer, Wrap(sentence, OutputWidth(writer))); err != nil {
+		if err := writeLines(writer, Wrap(TrawlerOperationDidNotComplete(failure).commandFailureSentence, OutputWidth(writer))); err != nil {
 			return err
 		}
 	}
@@ -398,6 +409,12 @@ func (output TrawlCommandOutput) WriteTrawlerOperationFailures(
 		}
 	}
 	return nil
+}
+
+func libraryWordsMessagesWithFailureCode(failureCode federation.FailureCode) bool {
+	return failureCode == federation.FailureCode_FAILURE_CODE_LIBRARY_WORDED_OPERATION_FAILURE ||
+		failureCode == federation.FailureCode_FAILURE_CODE_INVALID_INPUT ||
+		failureCode == federation.FailureCode_FAILURE_CODE_NOT_FOUND
 }
 
 func trawlerOperationFailureMeansArchiveIsUnavailable(failureCode federation.FailureCode) bool {
