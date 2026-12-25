@@ -38,10 +38,12 @@ func (s *Store) SetPersonRelationshipOrContextDescription(
 	result, err := s.database().ExecContext(ctx, `
 update people
 set person_relationship_or_context_description = ?,
-    person_relationship_or_context_description_stated_date = ?
+    person_relationship_or_context_description_stated_date = ?,
+    updated_at = ?
 where id = ?`,
 		personRelationshipOrContextDescription,
 		storedPersonRelationshipOrContextDescriptionStatedDate,
+		timeText(time.Now()),
 		personIdentifier,
 	)
 	if err != nil {

@@ -2,7 +2,6 @@ package archive
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -29,83 +28,43 @@ func (s *Store) ExportArchiveIndexChanges(
 		return nil
 	}
 
-	valuesByPerson, err := s.loadContactValuesByPerson(ctx)
-	if err != nil {
-		return err
-	}
-
-	rows, err := s.database().QueryContext(ctx, `
-		select id, name, aka_json, body, person_relationship_or_context_description
-		from people
-		order by id
-	`)
+	people, err := s.People(ctx)
 	if err != nil {
 		return fmt.Errorf("read contacts people for unified index: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	upserts := make([]*indexcontract.IndexedArchiveRecordUpsert, 0, count)
-	for rows.Next() {
-		var id, name, akaJSON, body, contextDesc string
-		if err := rows.Scan(&id, &name, &akaJSON, &body, &contextDesc); err != nil {
-			return fmt.Errorf("scan contact person for unified index: %w", err)
+	upserts := make([]*indexcontract.IndexedArchiveRecordUpsert, 0, len(people))
+	for _, person := range people {
+		ref := trawlkit.NewCanonicalArchiveRecordReference(PersonRef(person.ID))
+		participants := []*indexcontract.ArchiveRecordParticipant{{DisplayName: person.Name, ParticipantRole: "person"}}
+		var bodyTexts, metadataTexts []string
+		for _, field := range personHumanSearchFieldValues(person) {
+			switch field.humanSearchFieldKind {
+			case personDisplayNameHumanSearchFieldKind:
+			case personSortNameHumanSearchFieldKind, personAlternativeNameHumanSearchFieldKind:
+				participants = append(participants, &indexcontract.ArchiveRecordParticipant{
+					DisplayName:     field.humanSearchFieldText,
+					ParticipantRole: "alias",
+				})
+			case personRelationshipOrContextDescriptionHumanSearchFieldKind, personBodyHumanSearchFieldKind:
+				bodyTexts = append(bodyTexts, field.humanSearchFieldText)
+			default:
+				metadataTexts = append(metadataTexts, field.humanSearchFieldText)
+			}
 		}
-		ref := trawlkit.NewCanonicalArchiveRecordReference(PersonRef(id))
-		participants := buildContactParticipants(name, akaJSON)
-		fullBody := strings.TrimSpace(strings.Join([]string{contextDesc, body}, "\n"))
 		upserts = append(upserts, &indexcontract.IndexedArchiveRecordUpsert{
 			StableRecordReference:          ref,
 			ResolvedRecordReference:        ref,
 			RecordKind:                     indexcontract.ArchiveRecordKind_ARCHIVE_RECORD_KIND_PERSON,
-			ConversationOrThreadIdentifier: PersonRef(id),
-			Title:                          strings.TrimSpace(name),
-			BodyText:                       fullBody,
-			MetadataText:                   strings.Join(valuesByPerson[id], " "),
+			ConversationOrThreadIdentifier: PersonRef(person.ID),
+			Title:                          person.Name,
+			BodyText:                       strings.TrimSpace(strings.Join(bodyTexts, "\n")),
+			MetadataText:                   strings.Join(metadataTexts, " "),
 			Participants:                   participants,
 		})
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	return emit(&indexcontract.ArchiveIndexChangeBatch{
 		Upserts:                     upserts,
 		CompleteSnapshotReplacement: true,
 		NextOpaqueCursor:            nextCursor,
 	})
-}
-
-func (s *Store) loadContactValuesByPerson(ctx context.Context) (map[string][]string, error) {
-	rows, err := s.database().QueryContext(ctx, `select person_id, value from contact_values where trim(value) <> '' order by person_id, position`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := make(map[string][]string)
-	for rows.Next() {
-		var personID, val string
-		if err := rows.Scan(&personID, &val); err != nil {
-			return nil, err
-		}
-		out[personID] = append(out[personID], strings.TrimSpace(val))
-	}
-	return out, rows.Err()
-}
-
-func buildContactParticipants(name, akaJSON string) []*indexcontract.ArchiveRecordParticipant {
-	out := []*indexcontract.ArchiveRecordParticipant{{
-		DisplayName:     strings.TrimSpace(name),
-		ParticipantRole: "person",
-	}}
-	var akas []string
-	if err := json.Unmarshal([]byte(akaJSON), &akas); err == nil {
-		for _, aka := range akas {
-			if trimmed := strings.TrimSpace(aka); trimmed != "" {
-				out = append(out, &indexcontract.ArchiveRecordParticipant{
-					DisplayName:     trimmed,
-					ParticipantRole: "alias",
-				})
-			}
-		}
-	}
-	return out
 }
