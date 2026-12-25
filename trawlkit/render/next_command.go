@@ -24,6 +24,7 @@ const (
 	nextCommandLabelConversationsWithPerson  nextCommandLabel = "Conversations"
 	nextCommandLabelOpenRecord               nextCommandLabel = "Open"
 	nextCommandLabelNoteVersions             nextCommandLabel = "Versions"
+	nextCommandLabelSaveAttachments          nextCommandLabel = "Save attachments"
 	nextCommandLabelStartWithTrawlerCommand  nextCommandLabel = "Start with"
 	nextCommandLabelSearchTrawlerArchive     nextCommandLabel = "Search"
 	nextCommandLabelCalendarEvents           nextCommandLabel = "Events"

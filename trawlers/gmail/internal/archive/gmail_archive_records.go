@@ -98,16 +98,17 @@ type SearchMatch struct {
 }
 
 type OpenResult struct {
-	Ref                   string
-	ID                    string
-	ThreadID              string
-	Time                  string
-	Headers               MailHeaders
-	LabelNames            []string
-	Unread                bool
-	Attachments           []Attachment
-	Body                  string
-	DeletedFromSourceTime time.Time
+	Ref                    string
+	ID                     string
+	ThreadID               string
+	Time                   string
+	Headers                MailHeaders
+	LabelNames             []string
+	Unread                 bool
+	Attachments            []Attachment
+	Body                   string
+	RawEmailOriginalSHA256 mailparse.RawEmailOriginalSHA256
+	DeletedFromSourceTime  time.Time
 }
 
 type MailHeaders struct {

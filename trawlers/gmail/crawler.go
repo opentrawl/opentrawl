@@ -98,6 +98,14 @@ func (c *Crawler) TrawlerCommands() []trawlkit.TrawlerCommand {
 		{SharedTrawlerOperation: federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN, TrawlerCommandDiscoveryPlacement: trawlkit.TrawlerCommandRoutedOnlyByRootSharedCommand},
 		{SharedTrawlerOperation: federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_WHO, TrawlerCommandDiscoveryPlacement: trawlkit.TrawlerCommandRoutedOnlyByRootSharedCommand},
 		{
+			TrawlerCommandName:                    "attachments",
+			TrawlerCommandHelpDescription:         "Save the attachments of one message as files",
+			TrawlerCommandPositionalArgumentNames: []string{"LINK"},
+			TrawlerCommandDiscoveryPlacement:      trawlkit.TrawlerCommandShownOnlyInTrawlerNamespaceHelp,
+			TrawlerCommandArchiveAccess:           trawlkit.TrawlerCommandArchiveAccessRequired,
+			ExecuteTrawlerCommand:                 c.saveAttachments,
+		},
+		{
 			TrawlerCommandName:               "connect",
 			TrawlerCommandHelpDescription:    "Sign in to Google and give OpenTrawl read-only Gmail access",
 			TrawlerCommandDiscoveryPlacement: trawlkit.TrawlerCommandShownOnlyInTrawlerNamespaceHelp,

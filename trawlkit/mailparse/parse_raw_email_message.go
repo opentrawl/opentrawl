@@ -81,6 +81,25 @@ func ParseRawEmailMessage(rawEmailMessage []byte) ParsedEmailMessage {
 	return parsed
 }
 
+// EmailAttachmentFile is one attachment with its decoded content.
+type EmailAttachmentFile struct {
+	EmailAttachment
+	AttachmentBytes []byte
+}
+
+// ReadEmailAttachmentFiles decodes every attachment of one raw message, in the
+// order of ParsedEmailMessage.EmailAttachments.
+func ReadEmailAttachmentFiles(rawEmailMessage []byte) []EmailAttachmentFile {
+	header, body := readEmailHeaderBlockAndBody(rawEmailMessage)
+	walk := emailMimeEntityWalk{keepsAttachmentBytes: true}
+	walk.entityText(header, body, "")
+	files := make([]EmailAttachmentFile, 0, len(walk.attachments))
+	for index, attachment := range walk.attachments {
+		files = append(files, EmailAttachmentFile{EmailAttachment: attachment, AttachmentBytes: walk.attachmentBytes[index]})
+	}
+	return files
+}
+
 // readEmailHeaderBlockAndBody reads header fields leniently: a line without a
 // colon is skipped instead of discarding every header after it.
 func readEmailHeaderBlockAndBody(rawEmailMessage []byte) (textproto.MIMEHeader, []byte) {
@@ -136,7 +155,9 @@ func splitEmailHeaderBlockFromBody(rawEmailMessage []byte) ([]byte, []byte) {
 }
 
 type emailMimeEntityWalk struct {
-	attachments []EmailAttachment
+	attachments          []EmailAttachment
+	keepsAttachmentBytes bool
+	attachmentBytes      [][]byte
 }
 
 // entityText returns the readable text of one MIME entity and whether it came
@@ -168,6 +189,9 @@ func (walk *emailMimeEntityWalk) entityText(header textproto.MIMEHeader, body []
 			AttachmentDecodedByteCount: int64(len(decodedBody)),
 			AttachmentMIMESectionPath:  sectionPath,
 		})
+		if walk.keepsAttachmentBytes {
+			walk.attachmentBytes = append(walk.attachmentBytes, decodedBody)
+		}
 		return "", false
 	}
 	switch mediaType {

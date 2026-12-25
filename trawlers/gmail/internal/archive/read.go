@@ -151,13 +151,13 @@ func (s *Store) OpenMessage(ctx context.Context, ref string) (OpenResult, error)
 	err = s.store.DB().QueryRowContext(ctx, `
 select id, thread_id, time, from_name, from_address, to_address, cc_address, reply_to_address,
        mailing_list_identifier, rfc5322_message_identifier, in_reply_to_message_identifiers,
-       subject, body, labels_json, is_unread, deleted_from_source_at
+       subject, body, raw_email_original_sha256, labels_json, is_unread, deleted_from_source_at
 from messages
 where id = ?
 `, id).Scan(&out.ID, &out.ThreadID, &out.Time, &out.Headers.FromName, &out.Headers.FromAddress, &out.Headers.ToAddress,
 		&out.Headers.CcAddress, &out.Headers.ReplyToAddress, &out.Headers.MailingListIdentifier,
 		&out.Headers.RFC5322MessageIdentifier, &out.Headers.InReplyToMessageIdentifiers,
-		&out.Headers.Subject, &out.Body, &labels, &out.Unread, &deletedFromSourceAt)
+		&out.Headers.Subject, &out.Body, &out.RawEmailOriginalSHA256, &labels, &out.Unread, &deletedFromSourceAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return OpenResult{}, fmt.Errorf("message not found: %s", ref)
 	}

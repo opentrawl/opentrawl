@@ -80,7 +80,7 @@ func (output TrawlCommandOutput) WriteOpenedRecord(
 			response.GetRequestedTrawlLink(),
 		)
 	case *open.OpenRecord_OpenedEmailMessageRecord:
-		return writeOpenedEmailMessageRecord(writer, typedOpenedRecord.OpenedEmailMessageRecord)
+		return writeOpenedEmailMessageRecord(writer, typedOpenedRecord.OpenedEmailMessageRecord, response.GetRequestedTrawlLink())
 	case *open.OpenRecord_TrawlerSpecificOpenedRecordPresentation:
 		trawlerSpecificOpenedRecordPresentation := typedOpenedRecord.TrawlerSpecificOpenedRecordPresentation
 		if trawlerSpecificOpenedRecordPresentation == nil {
