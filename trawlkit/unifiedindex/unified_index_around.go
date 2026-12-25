@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/opentrawl/opentrawl/trawlkit/shortref"
+	"github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
 // AroundQuery specifies a cross-plugin join anchor: a trawl link, a calendar
@@ -48,6 +49,13 @@ type AroundMatch struct {
 	MoneyPending     bool
 	JoinReason       string
 	JoinScore        float64
+}
+
+// removeAppendedEastAsianCharacterPairsAndShortenBody turns indexed text back
+// into the text a person wrote.
+func (match *AroundMatch) removeAppendedEastAsianCharacterPairsAndShortenBody() {
+	match.Title = store.WithoutAppendedEastAsianCharacterPairs(match.Title)
+	match.BodyPreview = TruncateRunes(store.WithoutAppendedEastAsianCharacterPairs(match.BodyPreview), 160)
 }
 
 // AroundResult holds the resolved anchor and ranked cross-plugin matches.
@@ -269,7 +277,7 @@ func findAroundRecordLink(ctx context.Context, db *sql.DB, targetLink string, q 
 		ranked = ranked[:q.Limit]
 	}
 
-	summary := strings.TrimSpace(anchor.title)
+	summary := strings.TrimSpace(store.WithoutAppendedEastAsianCharacterPairs(anchor.title))
 	if anchor.moneyDecimal != "" {
 		summary = strings.TrimSpace(fmt.Sprintf("%s %s %s", anchor.moneyDecimal, anchor.moneyCurrency, summary))
 	}
@@ -391,7 +399,7 @@ func collectExactAnchorJoins(
 		m.HasTimeOfDay = hasTOD != 0
 		m.UTCOffsetSeconds = utcOff
 		m.MoneyPending = pending != 0
-		m.BodyPreview = TruncateRunes(m.BodyPreview, 160)
+		m.removeAppendedEastAsianCharacterPairsAndShortenBody()
 		switch kind {
 		case "rfc_msg_id":
 			m.JoinReason = "same email Message-ID"
@@ -519,7 +527,7 @@ func collectMoneyReceiptJoins(
 		m.HasTimeOfDay = hasTOD != 0
 		m.UTCOffsetSeconds = utcOff
 		m.MoneyPending = pending != 0
-		m.BodyPreview = TruncateRunes(m.BodyPreview, 160)
+		m.removeAppendedEastAsianCharacterPairsAndShortenBody()
 		if tokenOverlap > 0 {
 			m.JoinReason = "exact amount + merchant match"
 			m.JoinScore = 95.0 + float64(tokenOverlap)*5.0
@@ -623,7 +631,7 @@ func fetchWindowMatches(
 		m.HasTimeOfDay = hasTOD != 0
 		m.UTCOffsetSeconds = utcOff
 		m.MoneyPending = pending != 0
-		m.BodyPreview = TruncateRunes(m.BodyPreview, 160)
+		m.removeAppendedEastAsianCharacterPairsAndShortenBody()
 		m.JoinReason = reason
 		m.JoinScore = 5.0
 		hits = append(hits, rawHit{resolvedRef: resolvedRef, match: m})

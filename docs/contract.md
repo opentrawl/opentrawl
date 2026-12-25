@@ -266,7 +266,9 @@ person to the exact identifiers known by each relevant trawler before search.
 A trawler can explicitly declare that it also matches resolved display names.
 
 Every search word must match. Double quotes hold a phrase together, and `OR` in
-capitals accepts the words on either side. When every match fits in
+capitals accepts either side, and brackets group: `invoice (hotel OR flight)`.
+The CLI and MCP refuse `OR` beside other words without brackets, because it can
+mean two things. When every match fits in
 `--limit`, each gets its own row. When they do not, the rows of one email thread
 or one day of a chat collapse into its best match. If local semantic search is
 on and every match is shown, up to ten records similar in meaning follow under

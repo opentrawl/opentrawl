@@ -218,6 +218,10 @@ func SearchNeedsWordsPersonOrDates() CommandFailure {
 	return commandIsWrong("Search needs words, a person, or a date range.")
 }
 
+func SearchMixesOrWithUngroupedWords() CommandFailure {
+	return commandIsWrong(`OR beside other words can mean two things. Put the choices in brackets, such as invoice (hotel OR flight), or a phrase in quotes, such as "train ticket" OR flight.`)
+}
+
 func MessagesNeedsConversationLink() CommandFailure {
 	return commandIsWrong("Messages needs a conversation link.")
 }

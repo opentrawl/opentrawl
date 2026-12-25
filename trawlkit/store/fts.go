@@ -63,6 +63,11 @@ func FTS5MarkedMatch(value string) string {
 	return fts5MatchStart + value + fts5MatchEnd
 }
 
+// FTS5TextWithoutMarks removes the marks of SQLite's FTS5 snippet function.
+func FTS5TextWithoutMarks(value string) string {
+	return strings.NewReplacer(fts5MatchStart, "", fts5MatchEnd, "").Replace(value)
+}
+
 func appendFTS5TextRun(runs []FTS5TextRun, text string, matched bool) []FTS5TextRun {
 	if text == "" {
 		return runs
@@ -296,23 +301,78 @@ func FTS5QueryFromWordTokens(queryText string, transformToken func(string) strin
 
 // FTS5QueryFromSearchWords reads what a person typed as a search over text
 // indexed by AppendEastAsianCharacterPairsForFTS5. Every word must match.
-// Words in double quotes must match next to each other. OR in capitals between
-// two words accepts what stands on either side of it.
+// Words in double quotes must match next to each other. OR in capitals accepts
+// what stands on either side of it, and brackets group.
 func FTS5QueryFromSearchWords(queryText string) string {
-	queryParts := splitSearchQuery(queryText)
-	var expression []string
-	previousPartIsWord := false
-	for partIndex, queryPart := range queryParts {
-		if queryPart.isOperatorBetweenWords && previousPartIsWord &&
-			partIndex+1 < len(queryParts) && !queryParts[partIndex+1].isOperatorBetweenWords {
-			expression = append(expression, queryPart.text)
-			previousPartIsWord = false
-			continue
+	reader := searchQueryGroupReader{remainingParts: splitSearchQuery(queryText)}
+	return reader.readAsFTS5Expression(false)
+}
+
+// SearchMixesOrWithUngroupedWords is true for a search such as
+// invoice hotel OR flight, which can mean invoice (hotel OR flight) or
+// (invoice hotel) OR flight.
+func SearchMixesOrWithUngroupedWords(queryText string) bool {
+	reader := searchQueryGroupReader{remainingParts: splitSearchQuery(queryText)}
+	reader.readAsFTS5Expression(false)
+	return reader.mixesOrWithUngroupedWords
+}
+
+type searchQueryGroupReader struct {
+	remainingParts            []searchQueryPart
+	mixesOrWithUngroupedWords bool
+}
+
+// readAsFTS5Expression reads up to the bracket that closes the group. A
+// bracket without its partner groups nothing.
+func (reader *searchQueryGroupReader) readAsFTS5Expression(insideBrackets bool) string {
+	var alternatives []string
+	var requiredTerms []string
+	requiredPartCount := 0
+	anAlternativeHasSeveralParts := false
+	finishAlternative := func() {
+		if len(requiredTerms) > 0 {
+			alternatives = append(alternatives, joinedFTS5Terms(requiredTerms, " AND "))
 		}
-		expression = append(expression, fts5PhrasesForSearchWordOrPhrase(queryPart.text)...)
-		previousPartIsWord = true
+		anAlternativeHasSeveralParts = anAlternativeHasSeveralParts || requiredPartCount > 1
+		requiredTerms, requiredPartCount = nil, 0
 	}
-	return strings.Join(expression, " ")
+	groupIsClosed := false
+	for len(reader.remainingParts) > 0 && !groupIsClosed {
+		part := reader.remainingParts[0]
+		reader.remainingParts = reader.remainingParts[1:]
+		switch {
+		case part.kind == searchQueryPartOpeningBracket:
+			if group := reader.readAsFTS5Expression(true); group != "" {
+				requiredTerms = append(requiredTerms, group)
+				requiredPartCount++
+			}
+		case part.kind == searchQueryPartClosingBracket:
+			groupIsClosed = insideBrackets
+		case part.kind == searchQueryPartOr && len(requiredTerms) > 0 && reader.nextPartStartsAnAlternative():
+			finishAlternative()
+		default:
+			requiredTerms = append(requiredTerms, fts5PhrasesForSearchWordOrPhrase(part.text)...)
+			requiredPartCount++
+		}
+	}
+	finishAlternative()
+	if len(alternatives) > 1 && anAlternativeHasSeveralParts {
+		reader.mixesOrWithUngroupedWords = true
+	}
+	return joinedFTS5Terms(alternatives, " OR ")
+}
+
+func (reader *searchQueryGroupReader) nextPartStartsAnAlternative() bool {
+	return len(reader.remainingParts) > 0 &&
+		(reader.remainingParts[0].kind == searchQueryPartWordOrPhrase ||
+			reader.remainingParts[0].kind == searchQueryPartOpeningBracket)
+}
+
+func joinedFTS5Terms(terms []string, operator string) string {
+	if len(terms) < 2 {
+		return strings.Join(terms, "")
+	}
+	return "(" + strings.Join(terms, operator) + ")"
 }
 
 // fts5PhrasesForSearchWordOrPhrase matches East Asian text by the character
@@ -337,35 +397,60 @@ func fts5PhrasesForSearchWordOrPhrase(wordOrPhrase string) []string {
 func SearchWordsAndPhrases(queryText string) []string {
 	var wordsAndPhrases []string
 	for _, queryPart := range splitSearchQuery(queryText) {
-		if !queryPart.isOperatorBetweenWords {
+		if queryPart.kind == searchQueryPartWordOrPhrase {
 			wordsAndPhrases = append(wordsAndPhrases, queryPart.text)
 		}
 	}
 	return wordsAndPhrases
 }
 
+type searchQueryPartKind int
+
+const (
+	searchQueryPartWordOrPhrase searchQueryPartKind = iota
+	searchQueryPartOr
+	searchQueryPartOpeningBracket
+	searchQueryPartClosingBracket
+)
+
 type searchQueryPart struct {
-	text                   string
-	isOperatorBetweenWords bool
+	kind searchQueryPartKind
+	text string
 }
 
 func splitSearchQuery(queryText string) []searchQueryPart {
 	var queryParts []searchQueryPart
+	// Punctuation alone, as in "M & S", is not indexed.
+	appendWordOrPhrase := func(kind searchQueryPartKind, text string) {
+		if strings.ContainsFunc(text, IsFTS5WordRune) {
+			queryParts = append(queryParts, searchQueryPart{kind: kind, text: text})
+		}
+	}
 	for segmentIndex, segment := range strings.Split(queryText, `"`) {
 		segmentIsQuotedPhrase := segmentIndex%2 == 1
 		if segmentIsQuotedPhrase {
-			if strings.ContainsFunc(segment, IsFTS5WordRune) {
-				queryParts = append(queryParts, searchQueryPart{text: strings.TrimSpace(segment)})
-			}
+			appendWordOrPhrase(searchQueryPartWordOrPhrase, strings.TrimSpace(segment))
 			continue
 		}
 		for _, word := range strings.Fields(segment) {
-			// Punctuation alone, as in "M & S", is not indexed.
-			if strings.ContainsFunc(word, IsFTS5WordRune) {
-				queryParts = append(queryParts, searchQueryPart{
-					text:                   word,
-					isOperatorBetweenWords: word == "OR",
-				})
+			// A word that closes its own brackets, such as (06), is a word.
+			unclosedBracketCount := strings.Count(word, "(") - strings.Count(word, ")")
+			for ; unclosedBracketCount > 0 && strings.HasPrefix(word, "("); unclosedBracketCount-- {
+				queryParts = append(queryParts, searchQueryPart{kind: searchQueryPartOpeningBracket})
+				word = word[1:]
+			}
+			closingBracketCount := 0
+			for ; unclosedBracketCount < 0 && strings.HasSuffix(word, ")"); unclosedBracketCount++ {
+				closingBracketCount++
+				word = word[:len(word)-1]
+			}
+			if word == "OR" {
+				appendWordOrPhrase(searchQueryPartOr, word)
+			} else {
+				appendWordOrPhrase(searchQueryPartWordOrPhrase, word)
+			}
+			for range closingBracketCount {
+				queryParts = append(queryParts, searchQueryPart{kind: searchQueryPartClosingBracket})
 			}
 		}
 	}
