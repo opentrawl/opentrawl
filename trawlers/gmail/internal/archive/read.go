@@ -9,6 +9,7 @@ import (
 	"time"
 
 	person "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/person"
+	ckstore "github.com/opentrawl/opentrawl/trawlkit/store"
 	"github.com/opentrawl/opentrawl/trawlkit/whomatch"
 )
 
@@ -74,10 +75,9 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 	}
 	matchColumns := `'' as subject_match, '' as body_match, '' as participants_match`
 	if query != "" {
-		matchColumns = `
-snippet(messages_fts, 1, char(57344), char(57345), '…', 32) as subject_match,
-snippet(messages_fts, 2, char(57344), char(57345), '…', 32) as body_match,
-snippet(messages_fts, 3, char(57344), char(57345), '…', 32) as participants_match`
+		matchColumns = ckstore.FTS5MarkedSearchResultSnippetSQLExpression("messages_fts", 1) + ", " +
+			ckstore.FTS5MarkedSearchResultSnippetSQLExpression("messages_fts", 2) + ", " +
+			ckstore.FTS5MarkedSearchResultSnippetSQLExpression("messages_fts", 3)
 	}
 	querySQL := `
 select m.id, m.time, m.from_name, m.from_address, m.subject, m.body, m.is_unread,
@@ -111,7 +111,7 @@ select m.id, m.time, m.from_name, m.from_address, m.subject, m.body, m.is_unread
 			Time:    when,
 			Who:     displaySender(fromName, fromAddress, ownerEmails),
 			Where:   subject,
-			Snippet: plainSnippet(query, subject, body),
+			Snippet: ckstore.FTS5Snippet(strings.TrimSpace(subject+" "+body), query),
 			Unread:  unread,
 			Matches: searchMatches(subjectMatch, bodyMatch, participantsMatch),
 		})
@@ -243,7 +243,7 @@ func searchQueryParts(opts SearchOptions, query string, who searchWhoFilter) (st
 	if strings.TrimSpace(query) != "" {
 		from = "from messages_fts join messages m on m.id = messages_fts.id"
 		clauses = append(clauses, "messages_fts match ?")
-		args = append(args, ftsQuery(query))
+		args = append(args, ckstore.FTS5TokenQueryOrPhrase(query))
 	}
 	if opts.After != nil {
 		clauses = append(clauses, "m.time <> '' and m.time_unix <> 0 and m.time_unix >= ?")

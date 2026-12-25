@@ -6,21 +6,12 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/opentrawl/opentrawl/gmail/internal/gmailapi"
 	ckstore "github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
 const RefPrefix = "gmail:msg/"
-
-func ftsQuery(query string) string {
-	value := ckstore.FTS5TokenQuery(query)
-	if value != "" {
-		return value
-	}
-	return ckstore.FTS5Phrase(query)
-}
 
 func labelsJSON(labels []gmailapi.GmailLabelIdentifier) string {
 	if labels == nil {
@@ -81,46 +72,6 @@ func displaySender(name, address string, ownerEmails map[string]struct{}) string
 	return "unknown sender"
 }
 
-func plainSnippet(query, subject, body string) string {
-	// Keep this local until trawlkit grows the canonical helper: plain
-	// fragment, flattened whitespace, no FTS marker brackets.
-	text := flattenWhitespace(strings.TrimSpace(subject + " " + body))
-	if text == "" {
-		return ""
-	}
-	needle := firstSearchTerm(query)
-	start := 0
-	if needle != "" {
-		if idx := strings.Index(strings.ToLower(text), strings.ToLower(needle)); idx >= 0 {
-			start = snippetRuneStart(text, idx, 60)
-		}
-	}
-	const limit = 180
-	runes := []rune(text)
-	frontTruncated := nonBoundaryCut(runes, start)
-	if frontTruncated {
-		start = nextTokenBoundary(runes, start)
-	}
-	end := len(runes)
-	if len(runes)-start > limit {
-		end = start + limit
-	}
-	if nonBoundaryCut(runes, end) {
-		end = previousTokenBoundary(runes, start, end)
-	}
-	snippet := strings.TrimSpace(string(runes[start:end]))
-	if snippet == "" {
-		return ""
-	}
-	if frontTruncated {
-		snippet = "…" + snippet
-	}
-	if end < len(runes) {
-		snippet += "…"
-	}
-	return snippet
-}
-
 func searchMatches(subject, body, participants string) []SearchMatch {
 	values := []struct {
 		field string
@@ -138,70 +89,4 @@ func searchMatches(subject, body, participants string) []SearchMatch {
 		}
 	}
 	return matches
-}
-
-func flattenWhitespace(value string) string {
-	return strings.Join(strings.Fields(value), " ")
-}
-
-func firstSearchTerm(query string) string {
-	for _, field := range strings.Fields(query) {
-		field = strings.Trim(field, `"'()`)
-		if field != "" {
-			return field
-		}
-	}
-	return ""
-}
-
-func snippetRuneStart(text string, byteIndex, contextRunes int) int {
-	start := 0
-	for byteOffset := range text {
-		if byteOffset >= byteIndex {
-			break
-		}
-		start++
-	}
-	start -= contextRunes
-	if start < 0 {
-		return 0
-	}
-	return start
-}
-
-func nonBoundaryCut(runes []rune, cut int) bool {
-	if cut <= 0 || cut >= len(runes) {
-		return false
-	}
-	return !unicode.IsSpace(runes[cut-1]) && !unicode.IsSpace(runes[cut])
-}
-
-func nextTokenBoundary(runes []rune, cut int) int {
-	for cut < len(runes) && !unicode.IsSpace(runes[cut]) {
-		cut++
-	}
-	for cut < len(runes) && unicode.IsSpace(runes[cut]) {
-		cut++
-	}
-	return cut
-}
-
-func previousTokenBoundary(runes []rune, start, cut int) int {
-	for cut > start && !unicode.IsSpace(runes[cut-1]) {
-		cut--
-	}
-	for cut > start && unicode.IsSpace(runes[cut-1]) {
-		cut--
-	}
-	if cut <= start {
-		return minInt(len(runes), start)
-	}
-	return cut
-}
-
-func minInt(left, right int) int {
-	if left < right {
-		return left
-	}
-	return right
 }
