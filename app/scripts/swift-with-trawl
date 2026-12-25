@@ -85,9 +85,6 @@ CGO_ENABLED=1 \
 
 # A fresh archive path makes SwiftPM relink when only the Go code changes.
 swift_environment=(HOME="${HOME:-/tmp}" PATH="/usr/bin:/bin:/usr/sbin:/sbin")
-if [[ "${OPENTRAWL_SKIP_WINDOW_FOCUS_TESTS:-}" == "1" ]]; then
-  swift_environment+=(OPENTRAWL_SKIP_WINDOW_FOCUS_TESTS=1)
-fi
 if [[ -n "${OPENTRAWL_PLUGIN_DIRS:-}" ]]; then
   swift_environment+=("OPENTRAWL_PLUGIN_DIRS=$OPENTRAWL_PLUGIN_DIRS")
 fi

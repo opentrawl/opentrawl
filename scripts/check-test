@@ -5,7 +5,7 @@ root=$(git rev-parse --show-toplevel)
 cd "$root"
 
 # Exact-output fixtures render local times. Pin the test process so their
-# contract is independent of the developer or CI runner's timezone.
+# contract is independent of this machine's timezone.
 export TZ=Europe/Amsterdam
 
 modules=()
@@ -28,19 +28,9 @@ for module in "${modules[@]}"; do
   )
 done
 
-swift_test_args=()
-if [[ -n "${OPENTRAWL_SWIFT_SCRATCH_PATH:-}" ]]; then
-  swift_test_args+=(--scratch-path "$OPENTRAWL_SWIFT_SCRATCH_PATH")
-elif [[ "${GITHUB_ACTIONS:-}" != "true" && "$(uname -s)" == "Darwin" ]]; then
-  export OPENTRAWL_SWIFT_SCRATCH_PATH="$HOME/Library/Developer/OpenTrawl/DerivedData"
-  swift_test_args+=(--scratch-path "$OPENTRAWL_SWIFT_SCRATCH_PATH")
-fi
+export OPENTRAWL_SWIFT_SCRATCH_PATH="${OPENTRAWL_SWIFT_SCRATCH_PATH:-$HOME/Library/Developer/OpenTrawl/DerivedData}"
 
-if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
-  export OPENTRAWL_SKIP_WINDOW_FOCUS_TESTS=1
-fi
-
-if [[ "${OPENTRAWL_SWIFT_SCRATCH_PATH:-}" == "$HOME/Library/Developer/OpenTrawl/DerivedData" && "${OPENTRAWL_DEVELOPMENT_BUILD_LOCK_HELD:-}" != "1" ]]; then
+if [[ "$OPENTRAWL_SWIFT_SCRATCH_PATH" == "$HOME/Library/Developer/OpenTrawl/DerivedData" && "${OPENTRAWL_DEVELOPMENT_BUILD_LOCK_HELD:-}" != "1" ]]; then
   mkdir -p "$HOME/Library/Developer/OpenTrawl"
   OPENTRAWL_DEVELOPMENT_BUILD_LOCK_HELD=1 /usr/bin/lockf -k "$HOME/Library/Developer/OpenTrawl/build.lock" \
     /usr/bin/env bash -euo pipefail -c '
@@ -54,7 +44,7 @@ else
   echo "test: generated app protobufs"
   app/scripts/generate-app-protobuf --check
   echo "test: app"
-  app/scripts/swift-with-trawl test ${swift_test_args[@]+"${swift_test_args[@]}"} --no-parallel
+  app/scripts/swift-with-trawl test --scratch-path "$OPENTRAWL_SWIFT_SCRATCH_PATH" --no-parallel
 fi
 
 echo "check-test: ok"

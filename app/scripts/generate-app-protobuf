@@ -18,14 +18,7 @@ run_host_swift_without_xcode_environment() {
   env -u SDKROOT -u DEVELOPER_DIR -u MACOSX_DEPLOYMENT_TARGET swift "$@"
 }
 
-if [[ -n "${OPENTRAWL_SWIFT_SCRATCH_PATH:-}" ]]; then
-  swift_scratch_path="$OPENTRAWL_SWIFT_SCRATCH_PATH"
-elif [[ "${GITHUB_ACTIONS:-}" != "true" && "$(uname -s)" == "Darwin" ]]; then
-  swift_scratch_path="$HOME/Library/Developer/OpenTrawl/DerivedData"
-else
-  swift_scratch_path="$application_directory/.build"
-fi
-
+swift_scratch_path="${OPENTRAWL_SWIFT_SCRATCH_PATH:-$HOME/Library/Developer/OpenTrawl/DerivedData}"
 swift_protobuf_source_checkout="$swift_scratch_path/checkouts/swift-protobuf"
 protoc_gen_swift_executable="$swift_protobuf_source_checkout/.build/release/protoc-gen-swift"
 if [[ ! -x "$protoc_gen_swift_executable" ]]; then
