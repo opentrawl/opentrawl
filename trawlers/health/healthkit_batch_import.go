@@ -225,27 +225,36 @@ func (app *App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutio
 		return nil, err
 	}
 
+	progressFn := func(phase string, done int64, message string) {
+		if req.ReportTrawlerCommandProgress != nil {
+			req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: phase, Done: done, Message: message})
+		}
+	}
+
 	var totalStats healthImportStatistics
-	for _, pending := range batchDrops {
+	totalBatchCount := int64(len(batchDrops))
+	for index, pending := range batchDrops {
 		batchStats, applyErr := applyHealthKitExportBatch(ctx, db, pending.name, pending.batch)
 		if applyErr != nil {
 			failures = append(failures, fmt.Errorf("apply health import %s: %w", pending.name, applyErr))
 			continue
 		}
 		totalStats.merge(batchStats)
-		if pending.retained {
-			continue
+		if !pending.retained {
+			if err := os.Rename(pending.directoryPath, filepath.Join(importsDirectory, "applied", pending.name)); err != nil {
+				failures = append(failures, err)
+			}
 		}
-		if err := os.Rename(pending.directoryPath, filepath.Join(importsDirectory, "applied", pending.name)); err != nil {
-			failures = append(failures, err)
+		if req.ReportTrawlerCommandProgress != nil {
+			req.ReportTrawlerCommandProgress(trawlkit.Progress{
+				Phase:   "import",
+				Done:    int64(index + 1),
+				Total:   totalBatchCount,
+				Message: pending.name,
+			})
 		}
 	}
 
-	progressFn := func(phase string, done int64, message string) {
-		if req.ReportTrawlerCommandProgress != nil {
-			req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: phase, Done: done, Message: message})
-		}
-	}
 	for _, drop := range fileDrops {
 		fileStats, importErr := importHealthSourcePath(ctx, db, drop.filePath, progressFn)
 		if importErr != nil {
@@ -633,8 +642,12 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		if deletedUUID == "" {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM health_samples WHERE sample_uuid=?", deletedUUID); err != nil {
+		sampleDelRes, err := tx.ExecContext(ctx, "DELETE FROM health_samples WHERE sample_uuid=?", deletedUUID)
+		if err != nil {
 			return stats, err
+		}
+		if deletedSamples, rowsErr := sampleDelRes.RowsAffected(); rowsErr == nil && deletedSamples > 0 {
+			continue
 		}
 		// Resolve any workout or sleep UUID alias (for workouts merged onto a
 		// HealthFit .fit row or sleep stages keyed by canonical content hash).
@@ -645,11 +658,14 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 				"SELECT workout_reference FROM health_workout_aliases WHERE alias_key=?",
 				aliasPrefix+strings.ToLower(deletedUUID),
 			).Scan(&aliasedRef); scanErr == nil && aliasedRef != "" {
-				if _, err := tx.ExecContext(ctx, "DELETE FROM health_records WHERE reference=?", aliasedRef); err != nil {
+				recDelRes, err := tx.ExecContext(ctx, "DELETE FROM health_records WHERE reference=?", aliasedRef)
+				if err != nil {
 					return stats, err
 				}
-				if _, err := tx.ExecContext(ctx, "DELETE FROM health_search WHERE reference=?", aliasedRef); err != nil {
-					return stats, err
+				if deletedRecords, rowsErr := recDelRes.RowsAffected(); rowsErr != nil || deletedRecords > 0 {
+					if _, err := tx.ExecContext(ctx, "DELETE FROM health_search WHERE reference=?", aliasedRef); err != nil {
+						return stats, err
+					}
 				}
 				if _, err := tx.ExecContext(ctx, "DELETE FROM health_workout_aliases WHERE workout_reference=?", aliasedRef); err != nil {
 					return stats, err
@@ -665,11 +681,16 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 			healthRecordKindClinical,
 		} {
 			ref := healthRecordReference(kind, deletedUUID)
-			if _, err := tx.ExecContext(ctx, "DELETE FROM health_records WHERE reference=?", ref); err != nil {
+			recDelRes, err := tx.ExecContext(ctx, "DELETE FROM health_records WHERE reference=?", ref)
+			if err != nil {
 				return stats, err
 			}
-			if _, err := tx.ExecContext(ctx, "DELETE FROM health_search WHERE reference=?", ref); err != nil {
-				return stats, err
+			// Only scan the FTS5 health_search table when the primary-key
+			// delete in health_records actually removed a row.
+			if deletedRecords, rowsErr := recDelRes.RowsAffected(); rowsErr != nil || deletedRecords > 0 {
+				if _, err := tx.ExecContext(ctx, "DELETE FROM health_search WHERE reference=?", ref); err != nil {
+					return stats, err
+				}
 			}
 		}
 	}

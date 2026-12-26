@@ -99,6 +99,7 @@ public enum HealthSyncDisplayState: Equatable, Sendable {
     case needsHomeConnection
     case syncing(headline: String, detail: String, fraction: Double?)
     case waitingForUnlock(pendingBatches: Int)
+    case backfillIncomplete(summary: HealthIngestDeliverySummary)
     case queuedOffline(pendingBatches: Int, lastError: String?)
     case tokenNeedsIngestPermission(String)
     case upToDate(summary: HealthIngestDeliverySummary)
@@ -188,6 +189,7 @@ public final class MobileAppStore {
     private static let legacySavedServerAddressKey = "ArchiveServerAddress"
     private static let healthEnabledKey = "OpenTrawlHealthPushEnabled"
     private static let healthWaitingForUnlockKey = "OpenTrawlHealthWaitingForUnlock"
+    private static let healthHasMoreHistoryKey = "OpenTrawlHealthHasMoreHistory"
     private static let remindersEnabledKey = "OpenTrawlRemindersPushEnabled"
     private static let locationEnabledKey = "OpenTrawlLocationPushEnabled"
     private static let adoptedCloudPairingTimestampKey = "OpenTrawlAdoptedCloudPairingTimestamp"
@@ -201,6 +203,7 @@ public final class MobileAppStore {
 
     public private(set) var serverBaseURL: URL?
     public private(set) var transport: (any RemoteArchiveHomeTransport)?
+    public private(set) var connectionRevision: UInt64 = 0
     public private(set) var homeStatus: FederatedTrawlerStatusOperation?
     public private(set) var homeSources: [HomeArchiveSourceSummary] = []
     public private(set) var homeStatusError: String?
@@ -216,6 +219,7 @@ public final class MobileAppStore {
     public private(set) var healthSyncFraction: Double?
     public private(set) var healthSyncError: String?
     public private(set) var healthWaitingForUnlock = false
+    public private(set) var healthHasMoreHistory = false
     public private(set) var healthDeliverySummary = HealthIngestDeliverySummary()
 
     // MARK: Inbox, Reminders, and Passive Location state
@@ -322,6 +326,7 @@ public final class MobileAppStore {
 
         self.isHealthPushEnabled = userDefaults.bool(forKey: Self.healthEnabledKey)
         self.healthWaitingForUnlock = userDefaults.bool(forKey: Self.healthWaitingForUnlockKey)
+        self.healthHasMoreHistory = userDefaults.bool(forKey: Self.healthHasMoreHistoryKey)
         self.isRemindersPushEnabled = userDefaults.bool(forKey: Self.remindersEnabledKey)
         self.isLocationTrackingEnabled = userDefaults.bool(forKey: Self.locationEnabledKey)
 
@@ -421,6 +426,9 @@ public final class MobileAppStore {
                 pendingBatches: healthDeliverySummary.pendingBatchCount,
                 lastError: healthDeliverySummary.lastUploadFailureMessage
             )
+        }
+        if healthHasMoreHistory {
+            return .backfillIncomplete(summary: healthDeliverySummary)
         }
         return .upToDate(summary: healthDeliverySummary)
     }
@@ -582,6 +590,7 @@ public final class MobileAppStore {
         }
         serverBaseURL = url
         transport = candidate
+        connectionRevision &+= 1
         homeStatus = freshStatus
         homeSources = HomeArchiveSourceSummary.summaries(from: freshStatus)
         homeStatusError = nil
@@ -603,6 +612,7 @@ public final class MobileAppStore {
         }
         serverBaseURL = nil
         transport = nil
+        connectionRevision &+= 1
         homeStatus = nil
         homeSources = []
         homeStatusError = nil
@@ -863,7 +873,10 @@ public final class MobileAppStore {
         #endif
     }
 
-    public func syncHealthToHome(timeBudget: Duration? = nil) async {
+    public func syncHealthToHome(
+        timeBudget: Duration? = nil,
+        reconcileFullDailyHistory: Bool = false
+    ) async {
         #if canImport(HealthKit)
         guard let healthStore, let healthOutbox, let healthAnchorStore else { return }
         guard isHealthPushEnabled, !isHealthSyncRunning else { return }
@@ -895,6 +908,7 @@ public final class MobileAppStore {
                 outbox: healthOutbox,
                 diagnosticLog: diagnosticLog,
                 timeBudget: timeBudget,
+                reconcileFullDailyHistory: reconcileFullDailyHistory,
                 onDrainCheckpoint: { [weak self] in
                     guard let self else { return }
                     let shouldTry = await MainActor.run {
@@ -912,6 +926,7 @@ public final class MobileAppStore {
                 }
             )
             setHealthWaitingForUnlock(passResult.waitingForDeviceUnlock)
+            setHealthHasMoreHistory(passResult.moreHistoryRemaining)
             if isConnectedToHome {
                 healthSyncHeadline = "Uploading to \(homeHostName)"
                 healthSyncDetail = "Sending queued Health batches"
@@ -934,8 +949,9 @@ public final class MobileAppStore {
     }
 
     public func resetHealthSyncAndBackfill() async {
+        setHealthHasMoreHistory(true)
         try? await healthAnchorStore?.resetAllAnchors()
-        await syncHealthToHome()
+        await syncHealthToHome(reconcileFullDailyHistory: true)
     }
 
     public func startHealthKitBackgroundObservers() {
@@ -1154,6 +1170,11 @@ public final class MobileAppStore {
     private func setHealthWaitingForUnlock(_ waiting: Bool) {
         healthWaitingForUnlock = waiting
         userDefaults.set(waiting, forKey: Self.healthWaitingForUnlockKey)
+    }
+
+    private func setHealthHasMoreHistory(_ hasMore: Bool) {
+        healthHasMoreHistory = hasMore
+        userDefaults.set(hasMore, forKey: Self.healthHasMoreHistoryKey)
     }
 
     private static func tokenAccount(for url: URL) -> String {

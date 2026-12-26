@@ -523,6 +523,9 @@ func upsertStoredHealthRecord(
 			changed = true
 		}
 	}
+	if !added && !changed {
+		return false, false, nil
+	}
 	if _, err := runner.ExecContext(ctx, `
 		INSERT INTO health_records(reference, record_kind, start_unix, end_unix, utc_offset_seconds, calendar_date, record, device_name, exported_at, source_provenance)
 		VALUES(?,?,?,?,?,?,?,?,?,?)
@@ -538,8 +541,10 @@ func upsertStoredHealthRecord(
 		reference, string(kind), startUnix, endUnix, utcOffsetSeconds, calendarDate, encoded, deviceName, exportedAt, sourceProvenance); err != nil {
 		return false, false, err
 	}
-	if _, err := runner.ExecContext(ctx, "DELETE FROM health_search WHERE reference=?", reference); err != nil {
-		return false, false, err
+	if !added {
+		if _, err := runner.ExecContext(ctx, "DELETE FROM health_search WHERE reference=?", reference); err != nil {
+			return false, false, err
+		}
 	}
 	if _, err := runner.ExecContext(ctx, "INSERT INTO health_search(reference, body) VALUES(?,?)", reference, healthRecordSearchableText(record)); err != nil {
 		return false, false, err

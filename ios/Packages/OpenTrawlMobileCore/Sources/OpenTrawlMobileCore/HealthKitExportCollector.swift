@@ -338,6 +338,7 @@ public struct HealthKitExportCollector: Sendable {
         outbox: DurableHealthIngestOutbox,
         diagnosticLog: MobileSyncDiagnosticLog? = nil,
         timeBudget: Duration? = nil,
+        reconcileFullDailyHistory: Bool = false,
         onDrainCheckpoint: (@Sendable () async -> Void)? = nil,
         onProgress: (@Sendable (HealthKitCollectionProgress) async -> Void)? = nil
     ) async throws -> HealthKitCollectionPassResult {
@@ -350,25 +351,37 @@ public struct HealthKitExportCollector: Sendable {
 
         await diagnosticLog?.record(category: "health", message: "collection pass started (types=\(orderedTypes.count), tier1=\(tier1Count))")
 
-        // Step 1: Collect full-history source-priority deduplicated daily metrics
-        // (up to 10 years) via HKStatisticsCollectionQuery, hash-gated so unchanged
-        // days emit 0 batches and multi-year backfills never double-count Watch + iPhone.
+        // Step 1: Collect source-priority deduplicated daily metrics via
+        // HKStatisticsCollectionQuery. Run the 10-year query once (or during
+        // explicit/weekly full reconciliation) so normal foreground opens only
+        // scan the recent 14 days (~0.2 s instead of 15-20 s) and preserve
+        // budget for anchored historical sample collection.
+        let existingFullDigest = await anchorStore.readSnapshotDigest(named: "daily-metrics-full")
+        let fullDigestDate = await anchorStore.snapshotDigestModificationDate(named: "daily-metrics-full")
+        let fullReconciliationIntervalSeconds: TimeInterval = 7 * 24 * 60 * 60
+        let fullDigestStale = fullDigestDate.map { Date().timeIntervalSince($0) >= fullReconciliationIntervalSeconds } ?? true
+        let shouldQueryFullDailyHistory =
+            existingFullDigest == nil
+            || reconcileFullDailyHistory
+            || (timeBudget == nil && fullDigestStale)
+        let dailyMetricsDaysBack = shouldQueryFullDailyHistory ? 3650 : 14
+        let dailyMetricsDigestKey = shouldQueryFullDailyHistory ? "daily-metrics-full" : "daily-metrics-recent"
         do {
-            let dailyMetrics = try await fetchDeduplicatedDailyMetrics(daysBack: 3650)
+            let dailyMetrics = try await fetchDeduplicatedDailyMetrics(daysBack: dailyMetricsDaysBack)
             if !dailyMetrics.isEmpty {
                 var digestBatch = Trawl_Health_HealthKitExportBatch()
                 digestBatch.dailyMetrics = dailyMetrics
                 let digest = Self.sha256Hex(try digestBatch.serializedData())
-                let previousDigest = await anchorStore.readSnapshotDigest(named: "daily-metrics-full")
+                let previousDigest = await anchorStore.readSnapshotDigest(named: dailyMetricsDigestKey)
                 if digest != previousDigest {
                     var metricsBatch = newEmptyBatch()
                     metricsBatch.dailyMetrics = dailyMetrics
                     try await outbox.enqueue(metricsBatch)
-                    try await anchorStore.saveSnapshotDigest(digest, named: "daily-metrics-full")
+                    try await anchorStore.saveSnapshotDigest(digest, named: dailyMetricsDigestKey)
                     result.spooledBatchCount += 1
                     result.readDailyMetricDayCount += dailyMetrics.count
                     batchesSinceLastCheckpoint += 1
-                    await diagnosticLog?.record(category: "health", message: "spooled daily-metrics-full days=\(dailyMetrics.count)")
+                    await diagnosticLog?.record(category: "health", message: "spooled \(dailyMetricsDigestKey) days=\(dailyMetrics.count)")
                 }
             }
         } catch let error as HKError where error.code == .errorDatabaseInaccessible {

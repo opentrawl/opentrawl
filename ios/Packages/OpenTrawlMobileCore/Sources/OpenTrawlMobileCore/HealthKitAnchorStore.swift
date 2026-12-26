@@ -24,6 +24,11 @@ public actor HealthKitAnchorStore {
         return String(data: data, encoding: .utf8)
     }
 
+    public func snapshotDigestModificationDate(named key: String) -> Date? {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: digestFileURL(named: key).path)
+        return attributes?[.modificationDate] as? Date
+    }
+
     public func saveSnapshotDigest(_ digest: String, named key: String) throws {
         try writeAtomically(Data(digest.utf8), to: digestFileURL(named: key))
     }

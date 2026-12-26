@@ -123,6 +123,16 @@ struct HealthPushView: View {
                 )
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            case let .backfillIncomplete(summary):
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("History backfill in progress", systemImage: "clock.arrow.circlepath")
+                        .foregroundStyle(TrawlDesign.Colors.selectBlue)
+                        .font(.headline)
+                    Text("Uploaded \(summary.uploadedBatchCount.formatted()) batches so far, with older Apple Health history still remaining. Tap Sync New Health Data Now while unlocked to continue.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
             case let .tokenNeedsIngestPermission(message):
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Pairing token is read-only", systemImage: "exclamationmark.triangle.fill")

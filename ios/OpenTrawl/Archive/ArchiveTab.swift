@@ -13,7 +13,7 @@ struct ArchiveTab: View {
             Group {
                 if let transport = store.transport {
                     ArchiveHomeView(store: store, transport: transport, path: $path)
-                        .id(store.serverBaseURL)
+                        .id("\(store.serverBaseURL?.absoluteString ?? "")-\(store.connectionRevision)")
                 } else {
                     ArchiveConnectionForm(store: store, isFirstRun: true)
                         .navigationTitle("Mac")
@@ -117,6 +117,7 @@ private struct ArchiveHomeView: View {
             await search.run()
         }
         .task {
+            await store.adoptICloudPairingIfAvailable()
             if store.homeStatus == nil && store.homeSources.isEmpty {
                 await store.refreshHomeStatus()
             }
