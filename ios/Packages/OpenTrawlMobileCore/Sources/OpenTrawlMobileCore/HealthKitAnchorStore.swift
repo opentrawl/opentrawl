@@ -1,5 +1,18 @@
 import Foundation
 
+/// The filtered query must keep its original start date for the lifetime of
+/// its anchor. Array order is the order in which to resume history.
+struct HealthKitCollectionSchedule: Codable, Sendable {
+    struct RecentQuery: Codable, Sendable {
+        let typeIdentifier: String
+        let startDate: Date
+        var anchorData: Data?
+    }
+
+    var recentQueries: [RecentQuery] = []
+    var nextLiveTypeIdentifier: String?
+}
+
 /// Persists per-HealthKit-type `HKQueryAnchor` blobs and snapshot content
 /// digests atomically on disk with background-accessible file protection.
 public actor HealthKitAnchorStore {
@@ -11,12 +24,33 @@ public actor HealthKitAnchorStore {
         Self.applyBackgroundSafeAttributes(to: anchorsDirectoryURL)
     }
 
-    public func readAnchorData(forTypeIdentifier identifier: String) -> Data? {
-        try? Data(contentsOf: anchorFileURL(for: identifier))
+    public func readAnchorData(forTypeIdentifier identifier: String) throws -> Data? {
+        try readIfPresent(anchorFileURL(for: identifier))
     }
 
     public func saveAnchorData(_ data: Data, forTypeIdentifier identifier: String) throws {
         try writeAtomically(data, to: anchorFileURL(for: identifier))
+    }
+
+    private var scheduleURL: URL {
+        anchorsDirectoryURL.appendingPathComponent("collection.plist")
+    }
+
+    func readSchedule() throws -> HealthKitCollectionSchedule {
+        guard let data = try readIfPresent(scheduleURL) else { return HealthKitCollectionSchedule() }
+        return try PropertyListDecoder().decode(HealthKitCollectionSchedule.self, from: data)
+    }
+
+    func saveSchedule(_ schedule: HealthKitCollectionSchedule) throws {
+        try writeAtomically(PropertyListEncoder().encode(schedule), to: scheduleURL)
+    }
+
+    private func readIfPresent(_ url: URL) throws -> Data? {
+        do {
+            return try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
     }
 
     public func readSnapshotDigest(named key: String) -> String? {
@@ -44,14 +78,11 @@ public actor HealthKitAnchorStore {
     }
 
     private func writeAtomically(_ data: Data, to targetURL: URL) throws {
-        let temporaryURL = anchorsDirectoryURL.appendingPathComponent(".tmp-\(UUID().uuidString)-\(targetURL.lastPathComponent)", isDirectory: false)
         #if os(iOS)
-        try data.write(to: temporaryURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try data.write(to: targetURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         #else
-        try data.write(to: temporaryURL, options: [.atomic])
+        try data.write(to: targetURL, options: [.atomic])
         #endif
-        Self.applyBackgroundSafeAttributes(to: temporaryURL)
-        _ = try FileManager.default.replaceItemAt(targetURL, withItemAt: temporaryURL)
         Self.applyBackgroundSafeAttributes(to: targetURL)
     }
 

@@ -682,7 +682,8 @@ func associatedTimeForCandidate(c indexedRecordCandidate) *presentation.ArchiveR
 			ExactTime: timestamppb.New(t),
 		},
 	}
-	if c.utcOffsetSeconds != 0 {
+	// Health supplies an offset for every timed record, including UTC.
+	if c.utcOffsetSeconds != 0 || c.recordKind == "health" {
 		out.EventUtcOffsetSecondsRecordedBySourceArchive = proto.Int32(int32(c.utcOffsetSeconds))
 	}
 	return out

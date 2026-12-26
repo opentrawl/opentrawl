@@ -16,11 +16,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opentrawl/opentrawl/trawlkit"
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-const inboxArchiveSchema = `
+const inboxArchiveSchema = trawlkit.ArchiveIndexChangesSchema + `
 CREATE TABLE IF NOT EXISTS inbox_items (
   item_identifier TEXT PRIMARY KEY,
   canonical_reference TEXT NOT NULL UNIQUE,
@@ -393,21 +394,6 @@ func readStoredInboxItemByIdentifier(ctx context.Context, runner sqlQueryRunner,
 	return items[0], true, nil
 }
 
-func readStoredInboxItemByClientIdentifier(ctx context.Context, runner sqlQueryRunner, clientIdentifier string) (storedInboxItemRecord, bool, error) {
-	trimmed := strings.TrimSpace(clientIdentifier)
-	if trimmed == "" {
-		return storedInboxItemRecord{}, false, nil
-	}
-	items, err := readStoredInboxItemRecords(ctx, runner, "WHERE i.client_item_identifier = ? LIMIT 1", trimmed)
-	if err != nil {
-		return storedInboxItemRecord{}, false, err
-	}
-	if len(items) == 0 {
-		return storedInboxItemRecord{}, false, nil
-	}
-	return items[0], true, nil
-}
-
 func upsertInboxItemExtractionRecord(
 	ctx context.Context,
 	runner sqlQueryRunner,
@@ -458,7 +444,10 @@ func upsertInboxItemTriageRecord(
 	return err
 }
 
-func rebuildInboxItemSearchEntry(ctx context.Context, runner sqlQueryRunner, item storedInboxItemRecord) error {
+func rebuildInboxItemSearchEntry(ctx context.Context, runner *sql.Tx, item storedInboxItemRecord) error {
+	if err := trawlkit.RecordArchiveIndexChange(ctx, runner, trawlkit.NewCanonicalArchiveRecordReference(item.canonicalReference), false); err != nil {
+		return err
+	}
 	if _, err := runner.ExecContext(ctx, "DELETE FROM inbox_search WHERE reference = ?", item.canonicalReference); err != nil {
 		return err
 	}
@@ -508,56 +497,4 @@ func inboxImportWasApplied(ctx context.Context, runner interface {
 		return false, nil
 	}
 	return err == nil, err
-}
-
-// inboxArchiveCursor returns a deterministic revision cursor reflecting all
-// archived inbox items, derived extractions, triage updates, and imports so
-// core index.db refreshes whenever any inbox item is added, re-extracted, or
-// triaged.
-func inboxArchiveCursor(ctx context.Context, db *sql.DB) (string, error) {
-	var (
-		itemCount          int64
-		maxItemUpdated     int64
-		extractedCount     int64
-		maxExtractedAt     int64
-		maxTriagedAt       int64
-		importCount        int64
-		triageSignature    string
-		extractionStatuses string
-		extractedTextBytes int64
-		triageNoteBytes    int64
-	)
-	if err := db.QueryRowContext(ctx, `
-		SELECT
-			(SELECT count(*) FROM inbox_items),
-			COALESCE((SELECT max(updated_at_unix) FROM inbox_items), 0),
-			(SELECT count(*) FROM inbox_item_extractions WHERE extraction_status = 'extracted'),
-			COALESCE((SELECT max(extracted_at_unix) FROM inbox_item_extractions), 0),
-			COALESCE((SELECT max(triaged_at_unix) FROM inbox_item_triage), 0),
-			(SELECT count(*) FROM inbox_imports),
-			COALESCE((SELECT group_concat(triage_status || ':' || cnt, ',') FROM (SELECT triage_status, count(*) AS cnt FROM inbox_item_triage GROUP BY triage_status ORDER BY triage_status)), ''),
-			COALESCE((SELECT group_concat(extraction_status || ':' || cnt, ',') FROM (SELECT extraction_status, count(*) AS cnt FROM inbox_item_extractions GROUP BY extraction_status ORDER BY extraction_status)), ''),
-			COALESCE((SELECT sum(length(extracted_text)) FROM inbox_item_extractions), 0),
-			COALESCE((SELECT sum(length(triage_note)) FROM inbox_item_triage), 0)`,
-	).Scan(
-		&itemCount,
-		&maxItemUpdated,
-		&extractedCount,
-		&maxExtractedAt,
-		&maxTriagedAt,
-		&importCount,
-		&triageSignature,
-		&extractionStatuses,
-		&extractedTextBytes,
-		&triageNoteBytes,
-	); err != nil {
-		return "", fmt.Errorf("read inbox archive cursor: %w", err)
-	}
-	digest := deterministicInboxDigestHex(
-		triageSignature,
-		extractionStatuses,
-		fmt.Sprintf("%d:%d", extractedTextBytes, triageNoteBytes),
-	)
-	return fmt.Sprintf("inbox:n%d:u%d:e%d:et%d:tt%d:im%d:%s",
-		itemCount, maxItemUpdated, extractedCount, maxExtractedAt, maxTriagedAt, importCount, digest[:8]), nil
 }

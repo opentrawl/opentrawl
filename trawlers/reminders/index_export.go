@@ -8,9 +8,6 @@ import (
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
 )
 
-// ExportArchiveIndexChanges emits all archived reminders into core index.db
-// with ARCHIVE_RECORD_KIND_REMINDER and registers reminder lists as short-ref
-// targets so `trawl open` resolves both reminders and lists cleanly.
 func (*App) ExportArchiveIndexChanges(
 	ctx context.Context,
 	req *trawlkit.TrawlerCommandExecutionRequest,
@@ -24,15 +21,23 @@ func (*App) ExportArchiveIndexChanges(
 	if err := ensureRemindersArchiveSchema(ctx, db); err != nil {
 		return err
 	}
-	nextCursor, err := remindersArchiveCursor(ctx, db)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
-		return nil
+	defer func() { _ = tx.Rollback() }()
+	batch, since, err := trawlkit.ReadArchiveIndexChanges(ctx, tx, sinceOpaqueCursor)
+	if err != nil || batch == nil {
+		return err
 	}
 
-	lists, err := readStoredReminderLists(ctx, db, "ORDER BY lower(title) ASC, canonical_identifier ASC")
+	var filter string
+	var args []any
+	if !batch.CompleteSnapshotReplacement {
+		filter = "WHERE reference IN (" + trawlkit.ChangedArchiveReferencesSQL + ") "
+		args = append(args, since)
+	}
+	lists, err := readStoredReminderLists(ctx, tx, filter+"ORDER BY lower(title) ASC, canonical_identifier ASC", args...)
 	if err != nil {
 		return err
 	}
@@ -45,7 +50,7 @@ func (*App) ExportArchiveIndexChanges(
 		})
 	}
 
-	items, err := readStoredReminderItems(ctx, db, "ORDER BY last_modified_unix ASC, canonical_identifier ASC")
+	items, err := readStoredReminderItems(ctx, tx, filter+"ORDER BY last_modified_unix ASC, canonical_identifier ASC", args...)
 	if err != nil {
 		return err
 	}
@@ -88,12 +93,12 @@ func (*App) ExportArchiveIndexChanges(
 		})
 	}
 
-	return emit(&indexcontract.ArchiveIndexChangeBatch{
-		Upserts:                     upserts,
-		ShortReferenceOnlyEntries:   shortRefOnly,
-		CompleteSnapshotReplacement: true,
-		NextOpaqueCursor:            nextCursor,
-	})
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	batch.Upserts = upserts
+	batch.ShortReferenceOnlyEntries = shortRefOnly
+	return emit(batch)
 }
 
 func reminderPrimaryAssociatedUnix(item storedReminderItem) (unixSeconds int64, hasTimeOfDay bool) {

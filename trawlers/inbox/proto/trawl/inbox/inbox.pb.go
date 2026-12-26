@@ -11,6 +11,7 @@
 package inbox
 
 import (
+	identity "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/identity"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -172,11 +173,12 @@ func (x *InboxDropItem) GetTags() []string {
 // InboxDropBatch is one immutable batch of dropped items staged over HTTP
 // ingest or placed in <stateRoot>/inbox/imports/.
 type InboxDropBatch struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	ClientBatchIdentifier string                 `protobuf:"bytes,1,opt,name=client_batch_identifier,json=clientBatchIdentifier,proto3" json:"client_batch_identifier,omitempty"`
-	DeviceName            string                 `protobuf:"bytes,2,opt,name=device_name,json=deviceName,proto3" json:"device_name,omitempty"`
-	ExportedAt            *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=exported_at,json=exportedAt,proto3" json:"exported_at,omitempty"`
-	Items                 []*InboxDropItem       `protobuf:"bytes,4,rep,name=items,proto3" json:"items,omitempty"`
+	state                 protoimpl.MessageState      `protogen:"open.v1"`
+	ClientBatchIdentifier string                      `protobuf:"bytes,1,opt,name=client_batch_identifier,json=clientBatchIdentifier,proto3" json:"client_batch_identifier,omitempty"`
+	DeviceName            string                      `protobuf:"bytes,2,opt,name=device_name,json=deviceName,proto3" json:"device_name,omitempty"`
+	ExportedAt            *timestamppb.Timestamp      `protobuf:"bytes,3,opt,name=exported_at,json=exportedAt,proto3" json:"exported_at,omitempty"`
+	Items                 []*InboxDropItem            `protobuf:"bytes,4,rep,name=items,proto3" json:"items,omitempty"`
+	LogPosition           *identity.MobileLogPosition `protobuf:"bytes,5,opt,name=log_position,json=logPosition,proto3" json:"log_position,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -239,14 +241,22 @@ func (x *InboxDropBatch) GetItems() []*InboxDropItem {
 	return nil
 }
 
+func (x *InboxDropBatch) GetLogPosition() *identity.MobileLogPosition {
+	if x != nil {
+		return x.LogPosition
+	}
+	return nil
+}
+
 // InboxDropIngestResponse confirms that the archive Mac validated and durably
 // staged one InboxDropBatch for replay into inbox.db.
 type InboxDropIngestResponse struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	BatchIdentifier   string                 `protobuf:"bytes,1,opt,name=batch_identifier,json=batchIdentifier,proto3" json:"batch_identifier,omitempty"`
-	Duplicate         bool                   `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
-	AcceptedItemCount int64                  `protobuf:"varint,3,opt,name=accepted_item_count,json=acceptedItemCount,proto3" json:"accepted_item_count,omitempty"`
-	ReceivedAt        *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
+	state             protoimpl.MessageState      `protogen:"open.v1"`
+	BatchIdentifier   string                      `protobuf:"bytes,1,opt,name=batch_identifier,json=batchIdentifier,proto3" json:"batch_identifier,omitempty"`
+	Duplicate         bool                        `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
+	AcceptedItemCount int64                       `protobuf:"varint,3,opt,name=accepted_item_count,json=acceptedItemCount,proto3" json:"accepted_item_count,omitempty"`
+	ReceivedAt        *timestamppb.Timestamp      `protobuf:"bytes,4,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
+	LogPosition       *identity.MobileLogPosition `protobuf:"bytes,5,opt,name=log_position,json=logPosition,proto3" json:"log_position,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -309,11 +319,18 @@ func (x *InboxDropIngestResponse) GetReceivedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *InboxDropIngestResponse) GetLogPosition() *identity.MobileLogPosition {
+	if x != nil {
+		return x.LogPosition
+	}
+	return nil
+}
+
 var File_trawl_inbox_inbox_proto protoreflect.FileDescriptor
 
 const file_trawl_inbox_inbox_proto_rawDesc = "" +
 	"\n" +
-	"\x17trawl/inbox/inbox.proto\x12\vtrawl.inbox\x1a\x1fgoogle/protobuf/timestamp.proto\"\x88\x04\n" +
+	"\x17trawl/inbox/inbox.proto\x12\vtrawl.inbox\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dtrawl/identity/identity.proto\"\x88\x04\n" +
 	"\rInboxDropItem\x124\n" +
 	"\x16client_item_identifier\x18\x01 \x01(\tR\x14clientItemIdentifier\x129\n" +
 	"\n" +
@@ -331,20 +348,22 @@ const file_trawl_inbox_inbox_proto_rawDesc = "" +
 	" \x01(\tR\tplainText\x12#\n" +
 	"\rcontent_bytes\x18\v \x01(\fR\fcontentBytes\x12,\n" +
 	"\x12content_sha256_hex\x18\f \x01(\tR\x10contentSha256Hex\x12\x12\n" +
-	"\x04tags\x18\r \x03(\tR\x04tags\"\xd8\x01\n" +
+	"\x04tags\x18\r \x03(\tR\x04tags\"\x9e\x02\n" +
 	"\x0eInboxDropBatch\x126\n" +
 	"\x17client_batch_identifier\x18\x01 \x01(\tR\x15clientBatchIdentifier\x12\x1f\n" +
 	"\vdevice_name\x18\x02 \x01(\tR\n" +
 	"deviceName\x12;\n" +
 	"\vexported_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"exportedAt\x120\n" +
-	"\x05items\x18\x04 \x03(\v2\x1a.trawl.inbox.InboxDropItemR\x05items\"\xcf\x01\n" +
+	"\x05items\x18\x04 \x03(\v2\x1a.trawl.inbox.InboxDropItemR\x05items\x12D\n" +
+	"\flog_position\x18\x05 \x01(\v2!.trawl.identity.MobileLogPositionR\vlogPosition\"\x95\x02\n" +
 	"\x17InboxDropIngestResponse\x12)\n" +
 	"\x10batch_identifier\x18\x01 \x01(\tR\x0fbatchIdentifier\x12\x1c\n" +
 	"\tduplicate\x18\x02 \x01(\bR\tduplicate\x12.\n" +
 	"\x13accepted_item_count\x18\x03 \x01(\x03R\x11acceptedItemCount\x12;\n" +
 	"\vreceived_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"receivedAtBGZEgithub.com/opentrawl/opentrawl/trawlers/inbox/proto/trawl/inbox;inboxb\x06proto3"
+	"receivedAt\x12D\n" +
+	"\flog_position\x18\x05 \x01(\v2!.trawl.identity.MobileLogPositionR\vlogPositionBGZEgithub.com/opentrawl/opentrawl/trawlers/inbox/proto/trawl/inbox;inboxb\x06proto3"
 
 var (
 	file_trawl_inbox_inbox_proto_rawDescOnce sync.Once
@@ -360,21 +379,24 @@ func file_trawl_inbox_inbox_proto_rawDescGZIP() []byte {
 
 var file_trawl_inbox_inbox_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_trawl_inbox_inbox_proto_goTypes = []any{
-	(*InboxDropItem)(nil),           // 0: trawl.inbox.InboxDropItem
-	(*InboxDropBatch)(nil),          // 1: trawl.inbox.InboxDropBatch
-	(*InboxDropIngestResponse)(nil), // 2: trawl.inbox.InboxDropIngestResponse
-	(*timestamppb.Timestamp)(nil),   // 3: google.protobuf.Timestamp
+	(*InboxDropItem)(nil),              // 0: trawl.inbox.InboxDropItem
+	(*InboxDropBatch)(nil),             // 1: trawl.inbox.InboxDropBatch
+	(*InboxDropIngestResponse)(nil),    // 2: trawl.inbox.InboxDropIngestResponse
+	(*timestamppb.Timestamp)(nil),      // 3: google.protobuf.Timestamp
+	(*identity.MobileLogPosition)(nil), // 4: trawl.identity.MobileLogPosition
 }
 var file_trawl_inbox_inbox_proto_depIdxs = []int32{
 	3, // 0: trawl.inbox.InboxDropItem.dropped_at:type_name -> google.protobuf.Timestamp
 	3, // 1: trawl.inbox.InboxDropBatch.exported_at:type_name -> google.protobuf.Timestamp
 	0, // 2: trawl.inbox.InboxDropBatch.items:type_name -> trawl.inbox.InboxDropItem
-	3, // 3: trawl.inbox.InboxDropIngestResponse.received_at:type_name -> google.protobuf.Timestamp
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	4, // 3: trawl.inbox.InboxDropBatch.log_position:type_name -> trawl.identity.MobileLogPosition
+	3, // 4: trawl.inbox.InboxDropIngestResponse.received_at:type_name -> google.protobuf.Timestamp
+	4, // 5: trawl.inbox.InboxDropIngestResponse.log_position:type_name -> trawl.identity.MobileLogPosition
+	6, // [6:6] is the sub-list for method output_type
+	6, // [6:6] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_trawl_inbox_inbox_proto_init() }

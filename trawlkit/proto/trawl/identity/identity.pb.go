@@ -241,6 +241,71 @@ func (x *RecordAnchorIdentifier) GetRecordAnchorIdentifier() string {
 	return ""
 }
 
+// One contiguous sequence per writer, source and collection lane. HTTP uploads
+// start at one and retry the same batch until the archive echoes its position
+// and ID. This confirms durable receipt. Import and indexing progress separately.
+type MobileLogPosition struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 16 random bytes in lowercase hexadecimal, stable across app launches.
+	WriterId string `protobuf:"bytes,1,opt,name=writer_id,json=writerId,proto3" json:"writer_id,omitempty"`
+	// Only Health uses a separate sequence for historical observations.
+	Historical     bool   `protobuf:"varint,2,opt,name=historical,proto3" json:"historical,omitempty"`
+	SequenceNumber uint64 `protobuf:"varint,3,opt,name=sequence_number,json=sequenceNumber,proto3" json:"sequence_number,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *MobileLogPosition) Reset() {
+	*x = MobileLogPosition{}
+	mi := &file_trawl_identity_identity_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MobileLogPosition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MobileLogPosition) ProtoMessage() {}
+
+func (x *MobileLogPosition) ProtoReflect() protoreflect.Message {
+	mi := &file_trawl_identity_identity_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MobileLogPosition.ProtoReflect.Descriptor instead.
+func (*MobileLogPosition) Descriptor() ([]byte, []int) {
+	return file_trawl_identity_identity_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *MobileLogPosition) GetWriterId() string {
+	if x != nil {
+		return x.WriterId
+	}
+	return ""
+}
+
+func (x *MobileLogPosition) GetHistorical() bool {
+	if x != nil {
+		return x.Historical
+	}
+	return false
+}
+
+func (x *MobileLogPosition) GetSequenceNumber() uint64 {
+	if x != nil {
+		return x.SequenceNumber
+	}
+	return 0
+}
+
 var File_trawl_identity_identity_proto protoreflect.FileDescriptor
 
 const file_trawl_identity_identity_proto_rawDesc = "" +
@@ -255,7 +320,13 @@ const file_trawl_identity_identity_proto_rawDesc = "" +
 	"\x19GloballyRoutableTrawlLink\x12?\n" +
 	"\x1cglobally_routable_trawl_link\x18\x01 \x01(\tR\x19globallyRoutableTrawlLink\"R\n" +
 	"\x16RecordAnchorIdentifier\x128\n" +
-	"\x18record_anchor_identifier\x18\x01 \x01(\tR\x16recordAnchorIdentifierBGZEgithub.com/opentrawl/opentrawl/trawlkit/proto/trawl/identity;identityb\x06proto3"
+	"\x18record_anchor_identifier\x18\x01 \x01(\tR\x16recordAnchorIdentifier\"y\n" +
+	"\x11MobileLogPosition\x12\x1b\n" +
+	"\twriter_id\x18\x01 \x01(\tR\bwriterId\x12\x1e\n" +
+	"\n" +
+	"historical\x18\x02 \x01(\bR\n" +
+	"historical\x12'\n" +
+	"\x0fsequence_number\x18\x03 \x01(\x04R\x0esequenceNumberBGZEgithub.com/opentrawl/opentrawl/trawlkit/proto/trawl/identity;identityb\x06proto3"
 
 var (
 	file_trawl_identity_identity_proto_rawDescOnce sync.Once
@@ -269,13 +340,14 @@ func file_trawl_identity_identity_proto_rawDescGZIP() []byte {
 	return file_trawl_identity_identity_proto_rawDescData
 }
 
-var file_trawl_identity_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_trawl_identity_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_trawl_identity_identity_proto_goTypes = []any{
 	(*RegisteredTrawlerIdentity)(nil),       // 0: trawl.identity.RegisteredTrawlerIdentity
 	(*CanonicalArchiveRecordReference)(nil), // 1: trawl.identity.CanonicalArchiveRecordReference
 	(*LocalTrawlerShortReference)(nil),      // 2: trawl.identity.LocalTrawlerShortReference
 	(*GloballyRoutableTrawlLink)(nil),       // 3: trawl.identity.GloballyRoutableTrawlLink
 	(*RecordAnchorIdentifier)(nil),          // 4: trawl.identity.RecordAnchorIdentifier
+	(*MobileLogPosition)(nil),               // 5: trawl.identity.MobileLogPosition
 }
 var file_trawl_identity_identity_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -296,7 +368,7 @@ func file_trawl_identity_identity_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_trawl_identity_identity_proto_rawDesc), len(file_trawl_identity_identity_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

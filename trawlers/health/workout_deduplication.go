@@ -159,23 +159,17 @@ func upsertDeduplicatedWorkout(
 	if aliasKey != "" {
 		var mappedRef string
 		scanErr := runner.QueryRowContext(ctx, "SELECT workout_reference FROM health_workout_aliases WHERE alias_key=?", aliasKey).Scan(&mappedRef)
-		if scanErr == nil && mappedRef != "" {
-			matches, readErr := readStoredHealthRecords(ctx, runner, "WHERE reference=?", mappedRef)
-			if readErr != nil {
-				return "", false, false, false, readErr
-			}
-			if len(matches) == 1 {
-				targetRef = matches[0].reference
-				existingRecord = &matches[0]
-			}
-		} else if scanErr != nil && !errors.Is(scanErr, sql.ErrNoRows) {
+		if scanErr == nil {
+			return mappedRef, false, false, false, nil
+		}
+		if !errors.Is(scanErr, sql.ErrNoRows) {
 			return "", false, false, false, scanErr
 		}
 	}
 
 	// 2. Check exact canonical reference when not already mapped via alias.
 	candidateRef := healthRecordReference(healthRecordKindWorkout, normalizedIncoming.GetHealthkitSampleUuid())
-	if existingRecord == nil && strings.TrimSpace(normalizedIncoming.GetHealthkitSampleUuid()) != "" {
+	if strings.TrimSpace(normalizedIncoming.GetHealthkitSampleUuid()) != "" {
 		matches, readErr := readStoredHealthRecords(ctx, runner, "WHERE reference=?", candidateRef)
 		if readErr != nil {
 			return "", false, false, false, readErr
@@ -226,8 +220,8 @@ func upsertDeduplicatedWorkout(
 
 	startUnix := merged.GetStartTime().GetSeconds()
 	endUnix := merged.GetEndTime().GetSeconds()
-	offset := merged.GetUtcOffsetSeconds()
-	calDate := localCalendarDateForUnixAndOffset(startUnix, offset, offset != 0)
+	offset := workoutUTCOffset(merged)
+	calDate := localCalendarDateForUnixAndOffset(startUnix, offset)
 	provenanceSummary := summarizeWorkoutProvenance(merged.GetContributingSources())
 	if deviceName == "" {
 		deviceName = merged.GetDevice()
@@ -243,17 +237,11 @@ func upsertDeduplicatedWorkout(
 	}
 
 	if aliasKey != "" {
-		if _, err := runner.ExecContext(ctx,
-			"INSERT INTO health_workout_aliases(alias_key, workout_reference) VALUES(?,?) ON CONFLICT(alias_key) DO UPDATE SET workout_reference=excluded.workout_reference",
-			aliasKey, targetRef); err != nil {
+		encoded, err := proto.Marshal(normalizedIncoming)
+		if err != nil {
 			return "", false, false, false, err
 		}
-	}
-	if uuid := strings.TrimSpace(normalizedIncoming.GetHealthkitSampleUuid()); uuid != "" {
-		uuidAlias := "uuid:" + strings.ToLower(uuid)
-		if _, err := runner.ExecContext(ctx,
-			"INSERT INTO health_workout_aliases(alias_key, workout_reference) VALUES(?,?) ON CONFLICT(alias_key) DO UPDATE SET workout_reference=excluded.workout_reference",
-			uuidAlias, targetRef); err != nil {
+		if _, err := runner.ExecContext(ctx, "INSERT INTO health_workout_aliases(alias_key,workout_reference,source_workout) VALUES(?,?,?) ON CONFLICT(alias_key) DO NOTHING", aliasKey, targetRef, encoded); err != nil {
 			return "", false, false, false, err
 		}
 	}
@@ -281,6 +269,25 @@ func workoutHasDifferentSourceKind(existing *contract.HealthWorkout, incomingKin
 		}
 	}
 	return false
+}
+
+// FIT timestamps are UTC instants with no local offset. When an Apple
+// source joins the workout, use its offset even if it is exactly zero.
+func workoutHasSourceOffset(workout *contract.HealthWorkout) bool {
+	for _, source := range workout.GetContributingSources() {
+		if source.GetSourceKind() != workoutSourceKindHealthFitFIT {
+			return true
+		}
+	}
+	return false
+}
+
+func workoutUTCOffset(workout *contract.HealthWorkout) int32 {
+	if workoutHasSourceOffset(workout) {
+		return workout.GetUtcOffsetSeconds()
+	}
+	_, offset := workout.GetStartTime().AsTime().Local().Zone()
+	return int32(offset)
 }
 
 // mergeWorkoutRecords combines two representations of the same physical workout
@@ -336,8 +343,10 @@ func mergeWorkoutRecords(existing *contract.HealthWorkout, incoming *contract.He
 	if merged.GetCreationTime() == nil && incoming.GetCreationTime() != nil {
 		merged.CreationTime = incoming.GetCreationTime()
 	}
-	if merged.GetUtcOffsetSeconds() == 0 && incoming.GetUtcOffsetSeconds() != 0 {
+	if workoutHasSourceOffset(incoming) && (!workoutHasSourceOffset(merged) ||
+		merged.GetUtcOffsetFromDeviceTimeZone() && !incoming.GetUtcOffsetFromDeviceTimeZone()) {
 		merged.UtcOffsetSeconds = incoming.GetUtcOffsetSeconds()
+		merged.UtcOffsetFromDeviceTimeZone = incoming.GetUtcOffsetFromDeviceTimeZone()
 	}
 	if merged.GetRouteSummary() == nil && incoming.GetRouteSummary() != nil {
 		merged.RouteSummary = proto.Clone(incoming.GetRouteSummary()).(*contract.HealthWorkoutRouteSummary)

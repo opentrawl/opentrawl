@@ -3,25 +3,24 @@ package health
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	contract "github.com/opentrawl/opentrawl/trawlers/health/proto/trawl/health"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	"github.com/opentrawl/opentrawl/trawlkit/mobilelog"
+	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/identity"
 	update "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // HealthImportsDirectoryForStateRoot is where devices or users drop immutable
@@ -33,15 +32,9 @@ func HealthImportsDirectoryForStateRoot(stateRoot string) string {
 var (
 	// ErrInvalidHealthKitBatch marks caller-supplied batch validation failures
 	// so HTTP endpoints can separate 400 client errors from 500 storage errors.
-	ErrInvalidHealthKitBatch         = errors.New("invalid health ingest batch")
-	safeClientBatchIdentifierPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$`)
+	ErrInvalidHealthKitBatch = errors.New("invalid health ingest batch")
 )
 
-// StageHealthKitExportBatchBinaryImport validates batch and writes it as one
-// immutable binary protobuf import directory under importsDirectory. When a
-// client supplies client_batch_identifier (or retries the exact same payload),
-// an already-staged or already-applied batch is reported as a duplicate without
-// rewriting disk state.
 func StageHealthKitExportBatchBinaryImport(
 	importsDirectory string,
 	batch *contract.HealthKitExportBatch,
@@ -49,53 +42,7 @@ func StageHealthKitExportBatchBinaryImport(
 	if err := validateHealthKitExportBatch(batch); err != nil {
 		return "", false, fmt.Errorf("%w: %w", ErrInvalidHealthKitBatch, err)
 	}
-	clientID := strings.TrimSpace(batch.GetClientBatchIdentifier())
-	if clientID != "" {
-		if !safeClientBatchIdentifierPattern.MatchString(clientID) || strings.EqualFold(clientID, "applied") {
-			return "", false, fmt.Errorf("%w: client_batch_identifier must use letters, digits, dots, underscores, or hyphens (max 80 chars, not \"applied\")", ErrInvalidHealthKitBatch)
-		}
-	}
-	if err := os.MkdirAll(importsDirectory, 0o700); err != nil {
-		return "", false, err
-	}
-	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(batch)
-	if err != nil {
-		return "", false, err
-	}
-	if clientID != "" {
-		batchIdentifier = clientID
-	} else {
-		digest := sha256.Sum256(encoded)
-		batchIdentifier = batch.GetExportedAt().AsTime().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(digest[:6])
-	}
-	finalDirectory := filepath.Join(importsDirectory, batchIdentifier)
-	appliedDirectory := filepath.Join(importsDirectory, "applied", batchIdentifier)
-	if _, statErr := os.Stat(finalDirectory); statErr == nil {
-		return batchIdentifier, true, nil
-	}
-	if _, statErr := os.Stat(appliedDirectory); statErr == nil {
-		return batchIdentifier, true, nil
-	}
-	suffix := make([]byte, 4)
-	if _, err := rand.Read(suffix); err != nil {
-		return "", false, err
-	}
-	staging := filepath.Join(importsDirectory, ".incoming-"+batchIdentifier+"-"+hex.EncodeToString(suffix))
-	if err := os.Mkdir(staging, 0o700); err != nil {
-		return "", false, err
-	}
-	if err := os.WriteFile(filepath.Join(staging, healthImportBinaryProtobufFileName), encoded, 0o600); err != nil {
-		_ = os.RemoveAll(staging)
-		return "", false, err
-	}
-	if err := os.Rename(staging, finalDirectory); err != nil {
-		_ = os.RemoveAll(staging)
-		if _, statErr := os.Stat(finalDirectory); statErr == nil {
-			return batchIdentifier, true, nil
-		}
-		return "", false, err
-	}
-	return batchIdentifier, false, nil
+	return mobilelog.Append(importsDirectory, batch)
 }
 
 // StageHealthKitExportBatchImport validates batch and writes it as one new
@@ -162,7 +109,7 @@ func validateHealthKitExportBatch(batch *contract.HealthKitExportBatch) error {
 			return fmt.Errorf("activity_summaries[%d] needs calendar_date as YYYY-MM-DD", index)
 		}
 	}
-	return nil
+	return validateHealthStatisticsWindow(batch)
 }
 
 func decodeHealthKitBatchFile(filePath string) (*contract.HealthKitExportBatch, error) {
@@ -198,13 +145,44 @@ type pendingHealthBatchDrop struct {
 	name          string
 	directoryPath string
 	retained      bool
-	batch         *contract.HealthKitExportBatch
+	batchFile     string
+	exportedAt    time.Time
+	position      *identity.MobileLogPosition
 }
 
 type pendingHealthFileDrop struct {
 	name     string
 	filePath string
 	retained bool
+	applied  bool
+}
+
+// A source import may commit in chunks or contain several FIT files. Record
+// the whole drop only after the importer completes, before moving the file.
+func (drop pendingHealthFileDrop) apply(ctx context.Context, db *sql.DB, importsDirectory string, progress func(string, int64, string)) (healthImportStatistics, error) {
+	var stats healthImportStatistics
+	destination := filepath.Join(importsDirectory, "applied", drop.name)
+	if !drop.retained {
+		if _, err := os.Lstat(destination); err == nil {
+			return stats, errors.New("a retained export has this name; rename the new file before importing")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return stats, err
+		}
+	}
+	if !drop.applied {
+		var err error
+		stats, err = importHealthSourcePath(ctx, db, drop.filePath, progress)
+		if err != nil {
+			return stats, err
+		}
+		if err := recordAppliedHealthImport(ctx, db, "drop:"+drop.name, "local_file", destination, "", stats.totalAdded(), stats.totalUpdated()); err != nil {
+			return stats, err
+		}
+	}
+	if !drop.retained {
+		return stats, os.Rename(drop.filePath, destination)
+	}
+	return stats, nil
 }
 
 // Update replays all pending immutable HealthKit batches and dropped export
@@ -232,9 +210,28 @@ func (app *App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutio
 	}
 
 	var totalStats healthImportStatistics
+	// Publish live changes before starting history. Yield during long imports
+	// so newly arrived live entries are visible at the next index commit.
+	const historicalBatchesPerIndexCommit = 8
 	totalBatchCount := int64(len(batchDrops))
+	historicalCount := 0
+	hasMore := false
 	for index, pending := range batchDrops {
-		batchStats, applyErr := applyHealthKitExportBatch(ctx, db, pending.name, pending.batch)
+		if pending.position.GetHistorical() && !pending.retained {
+			if historicalCount == historicalBatchesPerIndexCommit || (historicalCount == 0 && index > 0) {
+				hasMore = true
+				break
+			}
+			historicalCount++
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		batch, err := decodeHealthKitBatchFile(pending.batchFile)
+		if err != nil {
+			return nil, fmt.Errorf("read health import %s: %w", pending.name, err)
+		}
+		batchStats, applyErr := applyHealthKitExportBatch(ctx, db, pending.name, batch)
 		if applyErr != nil {
 			failures = append(failures, fmt.Errorf("apply health import %s: %w", pending.name, applyErr))
 			continue
@@ -256,24 +253,19 @@ func (app *App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutio
 	}
 
 	for _, drop := range fileDrops {
-		fileStats, importErr := importHealthSourcePath(ctx, db, drop.filePath, progressFn)
+		fileStats, importErr := drop.apply(ctx, db, importsDirectory, progressFn)
 		if importErr != nil {
 			failures = append(failures, fmt.Errorf("import %s: %w", drop.name, importErr))
 			continue
 		}
 		totalStats.merge(fileStats)
-		if drop.retained {
-			continue
-		}
-		if err := os.Rename(drop.filePath, filepath.Join(importsDirectory, "applied", drop.name)); err != nil {
-			failures = append(failures, err)
-		}
 	}
 
 	return &update.TrawlerArchiveUpdateReport{
 		ArchiveRecordCountAddedByThisUpdate:   proto.Uint64(totalStats.totalAdded()),
 		ArchiveRecordCountUpdatedByThisUpdate: proto.Uint64(totalStats.totalUpdated()),
-		ArchiveRecordCountRemovedByThisUpdate: proto.Uint64(0),
+		ArchiveRecordCountRemovedByThisUpdate: proto.Uint64(totalStats.recordsRemoved),
+		HasPendingMobileImports:               hasMore,
 	}, errors.Join(failures...)
 }
 
@@ -286,6 +278,10 @@ func readPendingHealthDrops(
 	var files []pendingHealthFileDrop
 	var failures []error
 
+	applied, err := trawlkit.ReadAppliedArchiveImportNames(db.QueryContext(ctx, "SELECT name FROM health_imports"))
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	for _, base := range []string{importsDirectory, filepath.Join(importsDirectory, "applied")} {
 		entries, err := os.ReadDir(base)
 		if err != nil {
@@ -294,86 +290,50 @@ func readPendingHealthDrops(
 		retained := base != importsDirectory
 		for _, entry := range entries {
 			name := entry.Name()
-			if name == "applied" || strings.HasPrefix(name, ".") {
+			if name == "applied" || strings.HasPrefix(name, ".") || (retained && applied[name]) {
 				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, nil, nil, err
 			}
 			fullPath := filepath.Join(base, name)
+			batchFile := fullPath
 			if entry.IsDir() {
-				if retained {
-					applied, err := healthImportWasApplied(ctx, db, name)
-					if err != nil {
-						return nil, nil, nil, err
-					}
-					if applied {
-						continue
-					}
-				}
-				batchFile := filepath.Join(fullPath, healthImportBinaryProtobufFileName)
-				if _, statErr := os.Stat(batchFile); errors.Is(statErr, os.ErrNotExist) {
+				batchFile = filepath.Join(fullPath, healthImportBinaryProtobufFileName)
+				if _, err := os.Stat(batchFile); errors.Is(err, os.ErrNotExist) {
 					batchFile = filepath.Join(fullPath, healthImportPrototextFileName)
 				}
-				if _, statErr := os.Stat(batchFile); errors.Is(statErr, os.ErrNotExist) {
+				if _, err := os.Stat(batchFile); errors.Is(err, os.ErrNotExist) {
 					batchFile = filepath.Join(fullPath, healthImportJSONFileName)
 				}
-				batch, decErr := decodeHealthKitBatchFile(batchFile)
-				if decErr != nil {
-					failures = append(failures, fmt.Errorf("read health import %s: %w", name, decErr))
+			} else {
+				switch strings.ToLower(filepath.Ext(name)) {
+				case ".zip", ".xml", ".fit":
+					if !retained || !applied["drop:"+name] {
+						files = append(files, pendingHealthFileDrop{name: name, filePath: fullPath, retained: retained, applied: applied["drop:"+name]})
+					}
+					continue
+				case ".pb", ".txtpb", ".json":
+				default:
 					continue
 				}
-				batches = append(batches, pendingHealthBatchDrop{
-					name:          name,
-					directoryPath: fullPath,
-					retained:      retained,
-					batch:         batch,
-				})
+			}
+			// Retain only ordering metadata until application. A full history can
+			// contain millions of samples and must fit in memory one batch at a time.
+			batch, err := decodeHealthKitBatchFile(batchFile)
+			if err != nil {
+				failures = append(failures, fmt.Errorf("read health import %s: %w", name, err))
 				continue
 			}
-
-			// Direct file dropped into imports/ (.zip, .xml, .fit, .pb, .txtpb, .json).
-			ext := strings.ToLower(filepath.Ext(name))
-			switch ext {
-			case ".pb", ".txtpb", ".json":
-				if retained {
-					applied, err := healthImportWasApplied(ctx, db, name)
-					if err != nil {
-						return nil, nil, nil, err
-					}
-					if applied {
-						continue
-					}
-				}
-				batch, decErr := decodeHealthKitBatchFile(fullPath)
-				if decErr != nil {
-					failures = append(failures, fmt.Errorf("read health import %s: %w", name, decErr))
-					continue
-				}
-				batches = append(batches, pendingHealthBatchDrop{
-					name:          name,
-					directoryPath: fullPath,
-					retained:      retained,
-					batch:         batch,
-				})
-			case ".zip", ".xml", ".fit":
-				if retained {
-					applied, err := healthImportWasApplied(ctx, db, "drop:"+name)
-					if err != nil {
-						return nil, nil, nil, err
-					}
-					if applied {
-						continue
-					}
-				}
-				files = append(files, pendingHealthFileDrop{
-					name:     name,
-					filePath: fullPath,
-					retained: retained,
-				})
-			}
+			batches = append(batches, pendingHealthBatchDrop{name: name, directoryPath: fullPath, retained: retained, batchFile: batchFile, exportedAt: batch.GetExportedAt().AsTime(), position: batch.GetLogPosition()})
 		}
 	}
-
 	sort.Slice(batches, func(i, j int) bool {
-		left, right := batches[i].batch.GetExportedAt().AsTime(), batches[j].batch.GetExportedAt().AsTime()
+		lhs, rhs := batches[i].position, batches[j].position
+		if lhs != nil || rhs != nil {
+			return mobilelog.Before(lhs, rhs)
+		}
+		left, right := batches[i].exportedAt, batches[j].exportedAt
 		if left.Equal(right) {
 			return batches[i].name < batches[j].name
 		}
@@ -397,6 +357,9 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 	if err != nil || alreadyApplied {
 		return stats, err
 	}
+	if err := mobilelog.Advance(ctx, tx, batch.GetLogPosition()); err != nil {
+		return stats, err
+	}
 
 	sampleStmt, err := tx.PrepareContext(ctx, insertHealthSampleSQL)
 	if err != nil {
@@ -407,8 +370,15 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 	exportedAt := prototext.Format(batch.GetExportedAt())
 	deviceName := batch.GetDeviceName()
 
-	// 1. Workouts (deduplicated against Apple Health XML and HealthFit .fit).
+	// Workouts (deduplicated against Apple Health XML and HealthFit .fit).
 	for _, workout := range batch.GetWorkouts() {
+		deleted, err := healthUUIDDeleted(ctx, tx, workout.GetHealthkitSampleUuid())
+		if err != nil {
+			return stats, err
+		}
+		if deleted {
+			continue
+		}
 		prov := &contract.HealthWorkoutSourceProvenance{
 			SourceKind:       workoutSourceKindHealthKitBatch,
 			SourceName:       workout.GetSourceName(),
@@ -430,69 +400,22 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		}
 	}
 
-	// 2. Sleep sessions (keyed deterministically by interval + stage + source
-	// so Apple Health XML exports and iPhone HealthKit batches never duplicate
-	// the same sleep stage, while recording UUID aliases for deletions).
+	// Sleep also arrives as a generic sample in some exports.
 	for _, session := range batch.GetSleepSessions() {
-		canonicalID := healthSleepSessionCanonicalID(session)
-		ref := healthRecordReference(healthRecordKindSleepSession, canonicalID)
-		endUnix := session.GetEndTime().GetSeconds()
-		calDate := localCalendarDateForUnixAndOffset(endUnix, session.GetUtcOffsetSeconds(), session.GetUtcOffsetSeconds() != 0)
-		added, _, sErr := upsertStoredHealthRecord(ctx, tx, ref, healthRecordKindSleepSession,
-			session.GetStartTime().GetSeconds(), endUnix, session.GetUtcOffsetSeconds(), calDate,
-			session, deviceName, exportedAt, workoutSourceKindHealthKitBatch)
-		if sErr != nil {
-			return stats, sErr
-		}
-		if rawUUID := strings.TrimSpace(session.GetHealthkitSampleUuid()); rawUUID != "" {
-			if _, aliasErr := tx.ExecContext(
-				ctx,
-				"INSERT OR REPLACE INTO health_workout_aliases (alias_key, workout_reference) VALUES (?, ?)",
-				"sleep-uuid:"+strings.ToLower(rawUUID),
-				ref,
-			); aliasErr != nil {
-				return stats, aliasErr
-			}
+		added, err := storeHealthSleepSession(ctx, tx, session, deviceName, exportedAt, workoutSourceKindHealthKitBatch)
+		if err != nil {
+			return stats, err
 		}
 		if added {
 			stats.sleepStagesAdded++
 		}
 	}
 
-	// 3. Daily metrics (merge set fields with any existing daily metrics row).
-	for _, day := range batch.GetDailyMetrics() {
-		ref := healthRecordReference(healthRecordKindDailyMetrics, day.GetCalendarDate())
-		mergedDay := proto.Clone(day).(*contract.HealthDailyMetrics)
-		var previousEncoded []byte
-		scanErr := tx.QueryRowContext(ctx, "SELECT record FROM health_records WHERE reference=?", ref).Scan(&previousEncoded)
-		if scanErr == nil {
-			previous := &contract.HealthDailyMetrics{}
-			if err := proto.Unmarshal(previousEncoded, previous); err != nil {
-				return stats, err
-			}
-			mergedDay.ProtoReflect().Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
-				previous.ProtoReflect().Set(field, value)
-				return true
-			})
-			mergedDay = previous
-		} else if !errors.Is(scanErr, sql.ErrNoRows) {
-			return stats, scanErr
-		}
-		dayStart, _ := time.ParseInLocation("2006-01-02", mergedDay.GetCalendarDate(), time.Local)
-		added, changed, dErr := upsertStoredHealthRecord(ctx, tx, ref, healthRecordKindDailyMetrics,
-			dayStart.Unix(), dayStart.AddDate(0, 0, 1).Unix()-1, 0, mergedDay.GetCalendarDate(),
-			mergedDay, deviceName, exportedAt, workoutSourceKindHealthKitBatch)
-		if dErr != nil {
-			return stats, dErr
-		}
-		if added {
-			stats.dailyMetricsAdded++
-		} else if changed {
-			stats.dailyMetricsUpdated++
-		}
+	if err := stats.applyDailyHealthStatistics(ctx, tx, batch, exportedAt); err != nil {
+		return stats, err
 	}
 
-	// 4. Generalized HealthKit quantity & category samples.
+	// HealthKit quantity & category samples.
 	for _, sample := range batch.GetSamples() {
 		added, insErr := insertHealthSampleRow(ctx, sampleStmt, sample, name)
 		if insErr != nil {
@@ -501,7 +424,7 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		if added {
 			stats.samplesAdded++
 		}
-		if sample.GetHealthkitTypeIdentifier() == "HKCategoryTypeIdentifierSleepAnalysis" {
+		if added && sample.GetHealthkitTypeIdentifier() == "HKCategoryTypeIdentifierSleepAnalysis" {
 			sleepAdded, sErr := upsertSleepFromSample(ctx, tx, sample, name)
 			if sErr != nil {
 				return stats, sErr
@@ -512,8 +435,14 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		}
 	}
 
-	// 5. Generalized correlations.
 	for _, corr := range batch.GetCorrelations() {
+		deleted, err := healthUUIDDeleted(ctx, tx, corr.GetReferenceIdentifier())
+		if err != nil {
+			return stats, err
+		}
+		if deleted {
+			continue
+		}
 		id := strings.TrimSpace(corr.GetReferenceIdentifier())
 		if id == "" {
 			id = deterministicHealthHash("correlation", corr.GetCorrelationTypeIdentifier(), formatUnixForHash(corr.GetStartTime()), corr.GetSourceName())
@@ -525,7 +454,7 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		if corr.GetEndTime() != nil {
 			endUnix = corr.GetEndTime().GetSeconds()
 		}
-		calDate := localCalendarDateForUnixAndOffset(startUnix, corr.GetUtcOffsetSeconds(), corr.GetUtcOffsetSeconds() != 0)
+		calDate := localCalendarDateForUnixAndOffset(startUnix, corr.GetUtcOffsetSeconds())
 		added, _, cErr := upsertStoredHealthRecord(ctx, tx, ref, healthRecordKindCorrelation,
 			startUnix, endUnix, corr.GetUtcOffsetSeconds(), calDate, corr, deviceName, exportedAt, name)
 		if cErr != nil {
@@ -545,11 +474,22 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		}
 	}
 
-	// 6. Generalized ActivitySummaries.
 	for _, summary := range batch.GetActivitySummaries() {
-		dayStart, _ := time.ParseInLocation("2006-01-02", summary.GetCalendarDate(), time.Local)
+		dayStart, err := time.Parse(time.DateOnly, summary.GetCalendarDate())
+		if err != nil {
+			return stats, err
+		}
 		ref := healthRecordReference(healthRecordKindActivitySummary, summary.GetCalendarDate())
-		added, _, aErr := upsertStoredHealthRecord(ctx, tx, ref, healthRecordKindActivitySummary,
+		if batch.GetLogPosition().GetHistorical() {
+			var exists bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM health_records WHERE reference=?)", ref).Scan(&exists); err != nil {
+				return stats, err
+			}
+			if exists {
+				continue
+			}
+		}
+		added, changed, aErr := upsertStoredHealthRecord(ctx, tx, ref, healthRecordKindActivitySummary,
 			dayStart.Unix(), dayStart.AddDate(0, 0, 1).Unix()-1, 0, summary.GetCalendarDate(),
 			summary, deviceName, exportedAt, name)
 		if aErr != nil {
@@ -557,11 +497,19 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		}
 		if added {
 			stats.activitySummariesAdded++
+		} else if changed {
+			stats.dailyMetricsUpdated++
 		}
 	}
 
-	// 7. Generalized ECGs.
 	for _, ecg := range batch.GetElectrocardiograms() {
+		deleted, err := healthUUIDDeleted(ctx, tx, ecg.GetReferenceIdentifier())
+		if err != nil {
+			return stats, err
+		}
+		if deleted {
+			continue
+		}
 		id := strings.TrimSpace(ecg.GetReferenceIdentifier())
 		if id == "" {
 			id = deterministicHealthHash("ecg", formatUnixForHash(ecg.GetRecordedTime()), ecg.GetClassification())
@@ -572,7 +520,7 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		if ecg.GetRecordedTime() != nil {
 			recUnix = ecg.GetRecordedTime().GetSeconds()
 		}
-		calDate := localCalendarDateForUnixAndOffset(recUnix, ecg.GetUtcOffsetSeconds(), ecg.GetUtcOffsetSeconds() != 0)
+		calDate := localCalendarDateForUnixAndOffset(recUnix, ecg.GetUtcOffsetSeconds())
 		added, _, eErr := upsertStoredHealthRecord(ctx, tx, ref, healthRecordKindECG,
 			recUnix, recUnix, ecg.GetUtcOffsetSeconds(), calDate, ecg, deviceName, exportedAt, name)
 		if eErr != nil {
@@ -583,8 +531,14 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		}
 	}
 
-	// 8. Generalized Audiograms.
 	for _, audiogram := range batch.GetAudiograms() {
+		deleted, err := healthUUIDDeleted(ctx, tx, audiogram.GetReferenceIdentifier())
+		if err != nil {
+			return stats, err
+		}
+		if deleted {
+			continue
+		}
 		id := strings.TrimSpace(audiogram.GetReferenceIdentifier())
 		if id == "" {
 			id = deterministicHealthHash("audiogram", formatUnixForHash(audiogram.GetStartTime()), audiogram.GetSourceName())
@@ -599,7 +553,7 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		if audiogram.GetEndTime() != nil {
 			endUnix = audiogram.GetEndTime().GetSeconds()
 		}
-		calDate := localCalendarDateForUnixAndOffset(startUnix, audiogram.GetUtcOffsetSeconds(), audiogram.GetUtcOffsetSeconds() != 0)
+		calDate := localCalendarDateForUnixAndOffset(startUnix, audiogram.GetUtcOffsetSeconds())
 		added, _, auErr := upsertStoredHealthRecord(ctx, tx, ref, healthRecordKindAudiogram,
 			startUnix, endUnix, audiogram.GetUtcOffsetSeconds(), calDate, audiogram, deviceName, exportedAt, name)
 		if auErr != nil {
@@ -610,8 +564,14 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		}
 	}
 
-	// 9. Generalized ClinicalRecords.
 	for _, clinical := range batch.GetClinicalRecords() {
+		deleted, err := healthUUIDDeleted(ctx, tx, clinical.GetReferenceIdentifier())
+		if err != nil {
+			return stats, err
+		}
+		if deleted {
+			continue
+		}
 		id := strings.TrimSpace(clinical.GetReferenceIdentifier())
 		if id == "" {
 			id = deterministicHealthHash("clinical", clinical.GetClinicalTypeIdentifier(), clinical.GetDisplayName(), clinical.GetSourceName())
@@ -624,7 +584,7 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		}
 		calDate := ""
 		if recUnix > 0 {
-			calDate = localCalendarDateForUnixAndOffset(recUnix, clinical.GetUtcOffsetSeconds(), clinical.GetUtcOffsetSeconds() != 0)
+			calDate = localCalendarDateForUnixAndOffset(recUnix, clinical.GetUtcOffsetSeconds())
 		}
 		added, _, clErr := upsertStoredHealthRecord(ctx, tx, ref, healthRecordKindClinical,
 			recUnix, recUnix, clinical.GetUtcOffsetSeconds(), calDate, clinical, deviceName, exportedAt, name)
@@ -636,65 +596,19 @@ func applyHealthKitExportBatch(ctx context.Context, db *sql.DB, name string, bat
 		}
 	}
 
-	// 10. Deletions reported by anchored HealthKit queries.
-	for _, rawDeletedUUID := range batch.GetDeletedHealthkitSampleUuids() {
-		deletedUUID := strings.TrimSpace(rawDeletedUUID)
-		if deletedUUID == "" {
+	for _, rawUUID := range batch.GetDeletedHealthkitSampleUuids() {
+		uuid := strings.ToLower(strings.TrimSpace(rawUUID))
+		if uuid == "" {
 			continue
 		}
-		sampleDelRes, err := tx.ExecContext(ctx, "DELETE FROM health_samples WHERE sample_uuid=?", deletedUUID)
-		if err != nil {
+		if err := stats.deleteHealthKitObject(ctx, tx, uuid); err != nil {
 			return stats, err
-		}
-		if deletedSamples, rowsErr := sampleDelRes.RowsAffected(); rowsErr == nil && deletedSamples > 0 {
-			continue
-		}
-		// Resolve any workout or sleep UUID alias (for workouts merged onto a
-		// HealthFit .fit row or sleep stages keyed by canonical content hash).
-		for _, aliasPrefix := range []string{"uuid:", "sleep-uuid:"} {
-			var aliasedRef string
-			if scanErr := tx.QueryRowContext(
-				ctx,
-				"SELECT workout_reference FROM health_workout_aliases WHERE alias_key=?",
-				aliasPrefix+strings.ToLower(deletedUUID),
-			).Scan(&aliasedRef); scanErr == nil && aliasedRef != "" {
-				recDelRes, err := tx.ExecContext(ctx, "DELETE FROM health_records WHERE reference=?", aliasedRef)
-				if err != nil {
-					return stats, err
-				}
-				if deletedRecords, rowsErr := recDelRes.RowsAffected(); rowsErr != nil || deletedRecords > 0 {
-					if _, err := tx.ExecContext(ctx, "DELETE FROM health_search WHERE reference=?", aliasedRef); err != nil {
-						return stats, err
-					}
-				}
-				if _, err := tx.ExecContext(ctx, "DELETE FROM health_workout_aliases WHERE workout_reference=?", aliasedRef); err != nil {
-					return stats, err
-				}
-			}
-		}
-		for _, kind := range []healthRecordKind{
-			healthRecordKindWorkout,
-			healthRecordKindSleepSession,
-			healthRecordKindECG,
-			healthRecordKindAudiogram,
-			healthRecordKindCorrelation,
-			healthRecordKindClinical,
-		} {
-			ref := healthRecordReference(kind, deletedUUID)
-			recDelRes, err := tx.ExecContext(ctx, "DELETE FROM health_records WHERE reference=?", ref)
-			if err != nil {
-				return stats, err
-			}
-			// Only scan the FTS5 health_search table when the primary-key
-			// delete in health_records actually removed a row.
-			if deletedRecords, rowsErr := recDelRes.RowsAffected(); rowsErr != nil || deletedRecords > 0 {
-				if _, err := tx.ExecContext(ctx, "DELETE FROM health_search WHERE reference=?", ref); err != nil {
-					return stats, err
-				}
-			}
 		}
 	}
 
+	if err := refreshDailyHealthSamples(ctx, tx); err != nil {
+		return stats, err
+	}
 	if err := recordAppliedHealthImport(ctx, tx, name, "healthkit_batch", name, "", stats.totalAdded(), stats.totalUpdated()); err != nil {
 		return stats, err
 	}
@@ -735,17 +649,17 @@ func importHealthSourcePath(
 		if err != nil {
 			return stats, err
 		}
-		_ = recordAppliedHealthImport(ctx, db, "zip:"+deterministicHealthHash(absPath, fmt.Sprintf("%d:%d", info.Size(), info.ModTime().Unix())),
+		err = recordAppliedHealthImport(ctx, db, "zip:"+deterministicHealthHash(absPath, fmt.Sprintf("%d:%d", info.Size(), info.ModTime().Unix())),
 			"apple_health_zip", absPath, "", stats.totalAdded(), stats.totalUpdated())
-		return stats, nil
+		return stats, err
 	case ".xml":
 		stats, err := importAppleHealthXMLFile(ctx, db, absPath, reportProgress)
 		if err != nil {
 			return stats, err
 		}
-		_ = recordAppliedHealthImport(ctx, db, "xml:"+deterministicHealthHash(absPath, fmt.Sprintf("%d:%d", info.Size(), info.ModTime().Unix())),
+		err = recordAppliedHealthImport(ctx, db, "xml:"+deterministicHealthHash(absPath, fmt.Sprintf("%d:%d", info.Size(), info.ModTime().Unix())),
 			"apple_health_xml", absPath, "", stats.totalAdded(), stats.totalUpdated())
-		return stats, nil
+		return stats, err
 	case ".fit":
 		return importFITFile(ctx, db, absPath)
 	case ".txtpb", ".json":
@@ -768,7 +682,7 @@ func importHealthDirectory(
 ) (healthImportStatistics, error) {
 	var stats healthImportStatistics
 
-	// 1. Check for Apple Health export.xml inside this directory or apple_health_export/.
+	// Check for Apple Health export.xml inside this directory or apple_health_export/.
 	for _, candidate := range []string{
 		filepath.Join(dirPath, "export.xml"),
 		filepath.Join(dirPath, "apple_health_export", "export.xml"),
@@ -783,7 +697,7 @@ func importHealthDirectory(
 		}
 	}
 
-	// 2. Collect all .fit, .zip, and .txtpb files under the directory.
+	// Collect all .fit, .zip, and .txtpb files under the directory.
 	var fitFiles []string
 	var zipFiles []string
 	var batchFiles []string

@@ -33,13 +33,13 @@ const (
 type App struct{}
 
 var (
-	_ trawlkit.Trawler                                     = (*App)(nil)
-	_ trawlkit.Updater                                     = (*App)(nil)
-	_ trawlkit.Searcher                                    = (*App)(nil)
-	_ trawlkit.CanonicalRecordOpener                       = (*App)(nil)
-	_ trawlkit.ArchiveIndexChangeExporter                  = (*App)(nil)
-	_ trawlkit.PluginCapabilityDeclarator                  = (*App)(nil)
-	_ trawlkit.SuccessfullyCompletedArchiveUpdateRecorder  = (*App)(nil)
+	_ trawlkit.Trawler                                    = (*App)(nil)
+	_ trawlkit.Updater                                    = (*App)(nil)
+	_ trawlkit.Searcher                                   = (*App)(nil)
+	_ trawlkit.CanonicalRecordOpener                      = (*App)(nil)
+	_ trawlkit.ArchiveIndexChangeExporter                 = (*App)(nil)
+	_ trawlkit.PluginCapabilityDeclarator                 = (*App)(nil)
+	_ trawlkit.SuccessfullyCompletedArchiveUpdateRecorder = (*App)(nil)
 )
 
 func New() *App                                                                   { return &App{} }

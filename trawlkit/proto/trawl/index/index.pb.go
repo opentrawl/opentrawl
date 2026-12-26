@@ -884,6 +884,7 @@ type ArchiveIndexChangeBatch struct {
 	TimeWindows                 []*IndexedArchiveTimeWindow                 `protobuf:"bytes,4,rep,name=time_windows,json=timeWindows,proto3" json:"time_windows,omitempty"`
 	CompleteSnapshotReplacement bool                                        `protobuf:"varint,5,opt,name=complete_snapshot_replacement,json=completeSnapshotReplacement,proto3" json:"complete_snapshot_replacement,omitempty"`
 	NextOpaqueCursor            string                                      `protobuf:"bytes,6,opt,name=next_opaque_cursor,json=nextOpaqueCursor,proto3" json:"next_opaque_cursor,omitempty"`
+	AppliedMobileLogPositions   []*identity.MobileLogPosition               `protobuf:"bytes,7,rep,name=applied_mobile_log_positions,json=appliedMobileLogPositions,proto3" json:"applied_mobile_log_positions,omitempty"`
 	unknownFields               protoimpl.UnknownFields
 	sizeCache                   protoimpl.SizeCache
 }
@@ -960,6 +961,13 @@ func (x *ArchiveIndexChangeBatch) GetNextOpaqueCursor() string {
 	return ""
 }
 
+func (x *ArchiveIndexChangeBatch) GetAppliedMobileLogPositions() []*identity.MobileLogPosition {
+	if x != nil {
+		return x.AppliedMobileLogPositions
+	}
+	return nil
+}
+
 var File_trawl_index_index_proto protoreflect.FileDescriptor
 
 const file_trawl_index_index_proto_rawDesc = "" +
@@ -1029,14 +1037,15 @@ const file_trawl_index_index_proto_rawDesc = "" +
 	"\x18financial_movement_facts\x18\x15 \x01(\v2(.trawl.index.FinancialMovementIndexFactsR\x16financialMovementFacts\"\xfb\x01\n" +
 	"#ShortReferenceOnlyRegistrationEntry\x12g\n" +
 	"\x17stable_record_reference\x18\x01 \x01(\v2/.trawl.identity.CanonicalArchiveRecordReferenceR\x15stableRecordReference\x12k\n" +
-	"\x19resolved_record_reference\x18\x02 \x01(\v2/.trawl.identity.CanonicalArchiveRecordReferenceR\x17resolvedRecordReference\"\xf8\x03\n" +
+	"\x19resolved_record_reference\x18\x02 \x01(\v2/.trawl.identity.CanonicalArchiveRecordReferenceR\x17resolvedRecordReference\"\xdc\x04\n" +
 	"\x17ArchiveIndexChangeBatch\x12A\n" +
 	"\aupserts\x18\x01 \x03(\v2'.trawl.index.IndexedArchiveRecordUpsertR\aupserts\x12q\n" +
 	"\x1cshort_reference_only_entries\x18\x02 \x03(\v20.trawl.index.ShortReferenceOnlyRegistrationEntryR\x19shortReferenceOnlyEntries\x12k\n" +
 	"\x19deleted_record_references\x18\x03 \x03(\v2/.trawl.identity.CanonicalArchiveRecordReferenceR\x17deletedRecordReferences\x12H\n" +
 	"\ftime_windows\x18\x04 \x03(\v2%.trawl.index.IndexedArchiveTimeWindowR\vtimeWindows\x12B\n" +
 	"\x1dcomplete_snapshot_replacement\x18\x05 \x01(\bR\x1bcompleteSnapshotReplacement\x12,\n" +
-	"\x12next_opaque_cursor\x18\x06 \x01(\tR\x10nextOpaqueCursor*\xed\x03\n" +
+	"\x12next_opaque_cursor\x18\x06 \x01(\tR\x10nextOpaqueCursor\x12b\n" +
+	"\x1capplied_mobile_log_positions\x18\a \x03(\v2!.trawl.identity.MobileLogPositionR\x19appliedMobileLogPositions*\xed\x03\n" +
 	"\x11ArchiveRecordKind\x12#\n" +
 	"\x1fARCHIVE_RECORD_KIND_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19ARCHIVE_RECORD_KIND_EMAIL\x10\x01\x12$\n" +
@@ -1096,6 +1105,7 @@ var file_trawl_index_index_proto_goTypes = []any{
 	(*ArchiveIndexChangeBatch)(nil),                  // 9: trawl.index.ArchiveIndexChangeBatch
 	(*identity.CanonicalArchiveRecordReference)(nil), // 10: trawl.identity.CanonicalArchiveRecordReference
 	(*identity.RecordAnchorIdentifier)(nil),          // 11: trawl.identity.RecordAnchorIdentifier
+	(*identity.MobileLogPosition)(nil),               // 12: trawl.identity.MobileLogPosition
 }
 var file_trawl_index_index_proto_depIdxs = []int32{
 	2,  // 0: trawl.index.MechanicalJoinAnchor.anchor_kind:type_name -> trawl.index.MechanicalJoinAnchorKind
@@ -1114,11 +1124,12 @@ var file_trawl_index_index_proto_depIdxs = []int32{
 	8,  // 13: trawl.index.ArchiveIndexChangeBatch.short_reference_only_entries:type_name -> trawl.index.ShortReferenceOnlyRegistrationEntry
 	10, // 14: trawl.index.ArchiveIndexChangeBatch.deleted_record_references:type_name -> trawl.identity.CanonicalArchiveRecordReference
 	6,  // 15: trawl.index.ArchiveIndexChangeBatch.time_windows:type_name -> trawl.index.IndexedArchiveTimeWindow
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	12, // 16: trawl.index.ArchiveIndexChangeBatch.applied_mobile_log_positions:type_name -> trawl.identity.MobileLogPosition
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_trawl_index_index_proto_init() }

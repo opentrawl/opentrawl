@@ -8,6 +8,7 @@ syntax = "proto3";
 package trawl.health;
 
 import "google/protobuf/timestamp.proto";
+import "trawl/identity/identity.proto";
 
 option go_package = "github.com/opentrawl/opentrawl/trawlers/health/proto/trawl/health;health";
 
@@ -29,9 +30,28 @@ message HealthKitExportBatch {
   repeated HealthClinicalRecord clinical_records = 11;
   // HKObject UUIDs reported as deleted by anchored HealthKit queries.
   repeated string deleted_healthkit_sample_uuids = 12;
-  // Optional deterministic batch identifier supplied by a device outbox so
-  // retried uploads deduplicate cleanly before staging.
+  // HTTP uploads require both fields. Retries reuse the same ID and position.
   string client_batch_identifier = 13;
+  trawl.identity.MobileLogPosition log_position = 14;
+  HealthStatisticsWindow statistics_window = 15;
+}
+
+message HealthStatisticsWindow {
+  string first_calendar_date = 1;
+  string last_calendar_date = 2;
+  string time_zone_identifier = 3;
+  repeated HealthStatistic authoritative_statistics = 4;
+}
+
+enum HealthStatistic {
+  HEALTH_STATISTIC_UNSPECIFIED = 0;
+  HEALTH_STATISTIC_STEP_COUNT = 1;
+  HEALTH_STATISTIC_ACTIVE_ENERGY_BURNED_KILOCALORIES = 2;
+  HEALTH_STATISTIC_EXERCISE_MINUTES = 3;
+  HEALTH_STATISTIC_WALKING_RUNNING_DISTANCE_METERS = 4;
+  HEALTH_STATISTIC_FLIGHTS_CLIMBED = 5;
+  HEALTH_STATISTIC_RESTING_HEART_RATE_BEATS_PER_MINUTE = 6;
+  HEALTH_STATISTIC_HEART_RATE_VARIABILITY_SDNN_MILLISECONDS = 7;
 }
 
 // HealthKitExportBatchIngestResponse confirms that an archive home validated
@@ -45,6 +65,7 @@ message HealthKitExportBatchIngestResponse {
   int64 staged_daily_metric_count = 6;
   int64 staged_electrocardiogram_count = 7;
   int64 staged_deleted_sample_count = 8;
+  trawl.identity.MobileLogPosition log_position = 9;
 }
 
 // HealthMetadataEntry preserves one key-value HealthKit metadata attribute.
@@ -74,6 +95,7 @@ message HealthSample {
   int32 utc_offset_seconds = 12;
   string calendar_date = 13;
   repeated HealthMetadataEntry metadata_entries = 14;
+  bool utc_offset_from_device_time_zone = 15;
 }
 
 // HealthWorkoutStatistic preserves one Apple Health <WorkoutStatistics> entry
@@ -153,6 +175,7 @@ message HealthWorkout {
   optional double average_power_watts = 22;
   optional double average_cadence = 23;
   optional double average_speed_meters_per_second = 24;
+  bool utc_offset_from_device_time_zone = 25;
 }
 
 enum HealthSleepStage {
@@ -175,10 +198,11 @@ message HealthSleepSession {
   string source_version = 6;
   string device = 7;
   int32 utc_offset_seconds = 8;
+  bool utc_offset_from_device_time_zone = 9;
 }
 
 // HealthDailyMetrics are HKStatistics totals or averages for one local day.
-// A later export of the same day replaces only the fields it sets.
+// A complete statistics window also clears missing authoritative fields.
 message HealthDailyMetrics {
   // The local calendar day, YYYY-MM-DD.
   string calendar_date = 1;
@@ -189,6 +213,7 @@ message HealthDailyMetrics {
   optional int64 flights_climbed = 6;
   optional double resting_heart_rate_beats_per_minute = 7;
   optional double heart_rate_variability_sdnn_milliseconds = 8;
+  string statistics_time_zone_identifier = 9;
 }
 
 // HealthCorrelation is one Apple Health <Correlation> (such as blood pressure
@@ -237,6 +262,7 @@ message HealthElectrocardiogram {
   int32 utc_offset_seconds = 11;
   string csv_file_reference = 12;
   repeated HealthMetadataEntry metadata_entries = 13;
+  bool utc_offset_from_device_time_zone = 14;
 }
 
 // HealthAudiogramSensitivityPoint records hearing thresholds at one frequency.

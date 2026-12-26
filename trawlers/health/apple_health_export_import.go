@@ -221,7 +221,7 @@ func importAppleHealthZip(
 		stats.merge(fitStats)
 	}
 
-	if !foundExportXML && stats.filesProcessed == 0 && stats.totalAdded() == 0 {
+	if !foundExportXML && stats.filesProcessed == 0 && stats.filesSkipped == 0 && stats.totalAdded() == 0 {
 		return stats, fmt.Errorf("zip archive %s contains no export.xml, ECG, clinical, or .fit files", filepath.Base(zipPath))
 	}
 	return stats, nil
@@ -308,6 +308,9 @@ func streamImportAppleHealthXML(
 			_ = tx.Rollback()
 			return err
 		}
+		if err := refreshDailyHealthSamples(ctx, tx); err != nil {
+			return err
+		}
 		if err := tx.Commit(); err != nil {
 			return err
 		}
@@ -362,7 +365,7 @@ func streamImportAppleHealthXML(
 			if added {
 				stats.samplesAdded++
 			}
-			if sample.GetHealthkitTypeIdentifier() == "HKCategoryTypeIdentifierSleepAnalysis" {
+			if added && sample.GetHealthkitTypeIdentifier() == "HKCategoryTypeIdentifierSleepAnalysis" {
 				sleepAdded, sleepErr := upsertSleepFromSample(ctx, tx, sample, originLabel)
 				if sleepErr != nil {
 					return stats, sleepErr
@@ -417,7 +420,7 @@ func streamImportAppleHealthXML(
 			ref := healthRecordReference(healthRecordKindCorrelation, corr.GetReferenceIdentifier())
 			startUnix := corr.GetStartTime().GetSeconds()
 			endUnix := corr.GetEndTime().GetSeconds()
-			calDate := localCalendarDateForUnixAndOffset(startUnix, corr.GetUtcOffsetSeconds(), corr.GetUtcOffsetSeconds() != 0)
+			calDate := localCalendarDateForUnixAndOffset(startUnix, corr.GetUtcOffsetSeconds())
 			cAdded, _, cErr := upsertStoredHealthRecord(ctx, tx, ref, healthRecordKindCorrelation,
 				startUnix, endUnix, corr.GetUtcOffsetSeconds(), calDate, corr, corr.GetDevice(), "", originLabel)
 			if cErr != nil {
@@ -470,7 +473,7 @@ func streamImportAppleHealthXML(
 				ref := healthRecordReference(healthRecordKindAudiogram, audiogram.GetReferenceIdentifier())
 				startUnix := audiogram.GetStartTime().GetSeconds()
 				endUnix := audiogram.GetEndTime().GetSeconds()
-				calDate := localCalendarDateForUnixAndOffset(startUnix, audiogram.GetUtcOffsetSeconds(), audiogram.GetUtcOffsetSeconds() != 0)
+				calDate := localCalendarDateForUnixAndOffset(startUnix, audiogram.GetUtcOffsetSeconds())
 				auAdded, _, auErr := upsertStoredHealthRecord(ctx, tx, ref, healthRecordKindAudiogram,
 					startUnix, endUnix, audiogram.GetUtcOffsetSeconds(), calDate,
 					audiogram, audiogram.GetDevice(), "", originLabel)
@@ -497,7 +500,7 @@ func streamImportAppleHealthXML(
 				}
 				calDate := ""
 				if recUnix > 0 {
-					calDate = localCalendarDateForUnixAndOffset(recUnix, clinical.GetUtcOffsetSeconds(), clinical.GetUtcOffsetSeconds() != 0)
+					calDate = localCalendarDateForUnixAndOffset(recUnix, clinical.GetUtcOffsetSeconds())
 				}
 				clAdded, _, clErr := upsertStoredHealthRecord(ctx, tx, ref, healthRecordKindClinical,
 					recUnix, recUnix, clinical.GetUtcOffsetSeconds(), calDate,
@@ -520,7 +523,7 @@ func streamImportAppleHealthXML(
 			if ecg != nil {
 				ref := healthRecordReference(healthRecordKindECG, ecg.GetReferenceIdentifier())
 				recUnix := ecg.GetRecordedTime().GetSeconds()
-				calDate := localCalendarDateForUnixAndOffset(recUnix, ecg.GetUtcOffsetSeconds(), ecg.GetUtcOffsetSeconds() != 0)
+				calDate := localCalendarDateForUnixAndOffset(recUnix, ecg.GetUtcOffsetSeconds())
 				eAdded, _, eErr := upsertStoredHealthRecord(ctx, tx, ref, healthRecordKindECG,
 					recUnix, recUnix, ecg.GetUtcOffsetSeconds(), calDate,
 					ecg, ecg.GetDevice(), "", originLabel)
@@ -557,6 +560,9 @@ func streamImportAppleHealthXML(
 		return stats, err
 	}
 	sampleStmt = nil
+	if err := refreshDailyHealthSamples(ctx, tx); err != nil {
+		return stats, err
+	}
 	if err := tx.Commit(); err != nil {
 		return stats, err
 	}
@@ -599,7 +605,7 @@ func importAppleHealthAuxiliaryFiles(
 		}
 		calDate := ""
 		if recUnix > 0 {
-			calDate = localCalendarDateForUnixAndOffset(recUnix, ecg.GetUtcOffsetSeconds(), ecg.GetUtcOffsetSeconds() != 0)
+			calDate = localCalendarDateForUnixAndOffset(recUnix, ecg.GetUtcOffsetSeconds())
 		}
 		added, _, upsertErr := upsertStoredHealthRecord(ctx, db, ref, healthRecordKindECG,
 			recUnix, recUnix, ecg.GetUtcOffsetSeconds(), calDate, ecg, ecg.GetDevice(), "", originLabel)
@@ -651,7 +657,7 @@ func importAppleHealthAuxiliaryFiles(
 		}
 		calDate := ""
 		if recUnix > 0 {
-			calDate = localCalendarDateForUnixAndOffset(recUnix, clinical.GetUtcOffsetSeconds(), clinical.GetUtcOffsetSeconds() != 0)
+			calDate = localCalendarDateForUnixAndOffset(recUnix, clinical.GetUtcOffsetSeconds())
 		}
 		added, _, upsertErr := upsertStoredHealthRecord(ctx, db, ref, healthRecordKindClinical,
 			recUnix, recUnix, clinical.GetUtcOffsetSeconds(), calDate, clinical, clinical.GetSourceName(), "", originLabel)
@@ -804,17 +810,8 @@ func upsertSleepFromSample(ctx context.Context, runner sqlQueryRunner, sample *c
 		Device:              sample.GetDevice(),
 		UtcOffsetSeconds:    sample.GetUtcOffsetSeconds(),
 	}
-	canonicalID := healthSleepSessionCanonicalID(session)
-	if session.HealthkitSampleUuid == "" {
-		session.HealthkitSampleUuid = canonicalID
-	}
-	ref := healthRecordReference(healthRecordKindSleepSession, canonicalID)
-	endUnix := session.GetEndTime().GetSeconds()
-	calDate := localCalendarDateForUnixAndOffset(endUnix, session.GetUtcOffsetSeconds(), session.GetUtcOffsetSeconds() != 0)
-	added, _, err := upsertStoredHealthRecord(ctx, runner, ref, healthRecordKindSleepSession,
-		session.GetStartTime().GetSeconds(), endUnix, session.GetUtcOffsetSeconds(), calDate,
-		session, session.GetDevice(), "", originLabel)
-	return added, err
+	session.UtcOffsetFromDeviceTimeZone = sample.GetUtcOffsetFromDeviceTimeZone()
+	return storeHealthSleepSession(ctx, runner, session, session.GetDevice(), "", originLabel)
 }
 
 func decodeXMLWorkoutElement(decoder *xml.Decoder, start xml.StartElement) (*contract.HealthWorkout, string, error) {

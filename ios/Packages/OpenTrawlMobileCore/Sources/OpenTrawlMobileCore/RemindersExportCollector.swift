@@ -157,13 +157,9 @@ public final class RemindersExportCollector: @unchecked Sendable {
         }
 
         let now = Date()
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
 
         var batch = hashBatch
-        batch.clientBatchIdentifier = "reminders-\(formatter.string(from: now))-\(snapshotHash.prefix(8))"
+        batch.clientBatchIdentifier = "reminders-\(UUID().uuidString.lowercased())"
         batch.deviceName = deviceName
         batch.exportedAt = Google_Protobuf_Timestamp(date: now)
 

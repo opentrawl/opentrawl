@@ -1,8 +1,8 @@
 package inbox
 
 import (
+	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -19,6 +19,7 @@ import (
 
 	contract "github.com/opentrawl/opentrawl/trawlers/inbox/proto/trawl/inbox"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	"github.com/opentrawl/opentrawl/trawlkit/mobilelog"
 	update "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/prototext"
@@ -58,11 +59,6 @@ func inboxOriginalsDirectoryForArchiveDir(archiveDir string) string {
 	return filepath.Join(archiveDir, "originals")
 }
 
-// StageInboxDropBatchBinaryImport validates batch and writes it atomically as
-// one immutable binary protobuf import directory under importsDirectory. When a
-// client retries with the same client_batch_identifier (or exact same payload),
-// an already-staged or already-applied batch is reported as a duplicate without
-// rewriting disk state.
 func StageInboxDropBatchBinaryImport(
 	importsDirectory string,
 	batch *contract.InboxDropBatch,
@@ -70,58 +66,10 @@ func StageInboxDropBatchBinaryImport(
 	if err := validateInboxDropBatch(batch); err != nil {
 		return "", false, fmt.Errorf("%w: %w", ErrInvalidInboxBatch, err)
 	}
-	clientID := strings.TrimSpace(batch.GetClientBatchIdentifier())
-	if clientID != "" {
-		if !safeInboxClientIdentifierPattern.MatchString(clientID) || strings.EqualFold(clientID, "applied") {
-			return "", false, fmt.Errorf("%w: client_batch_identifier must use letters, digits, dots, underscores, or hyphens (max 80 chars, not \"applied\")", ErrInvalidInboxBatch)
-		}
+	if batch.GetLogPosition().GetHistorical() {
+		return "", false, mobilelog.ErrInvalidPosition
 	}
-	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(batch)
-	if err != nil {
-		return "", false, err
-	}
-	if len(encoded) > MaxInboxBatchPayloadBytes {
-		return "", false, fmt.Errorf("%w: batch payload %d bytes exceeds %d byte limit", ErrInvalidInboxBatch, len(encoded), MaxInboxBatchPayloadBytes)
-	}
-	if err := os.MkdirAll(importsDirectory, 0o700); err != nil {
-		return "", false, err
-	}
-	if clientID != "" {
-		batchIdentifier = clientID
-	} else {
-		digest := sha256.Sum256(encoded)
-		batchIdentifier = batch.GetExportedAt().AsTime().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(digest[:6])
-	}
-
-	finalDirectory := filepath.Join(importsDirectory, batchIdentifier)
-	appliedDirectory := filepath.Join(importsDirectory, "applied", batchIdentifier)
-	if _, statErr := os.Stat(finalDirectory); statErr == nil {
-		return batchIdentifier, true, nil
-	}
-	if _, statErr := os.Stat(appliedDirectory); statErr == nil {
-		return batchIdentifier, true, nil
-	}
-
-	suffix := make([]byte, 4)
-	if _, err := rand.Read(suffix); err != nil {
-		return "", false, err
-	}
-	staging := filepath.Join(importsDirectory, ".incoming-"+batchIdentifier+"-"+hex.EncodeToString(suffix))
-	if err := os.Mkdir(staging, 0o700); err != nil {
-		return "", false, err
-	}
-	if err := os.WriteFile(filepath.Join(staging, inboxImportBinaryProtobufFileName), encoded, 0o600); err != nil {
-		_ = os.RemoveAll(staging)
-		return "", false, err
-	}
-	if err := os.Rename(staging, finalDirectory); err != nil {
-		_ = os.RemoveAll(staging)
-		if _, statErr := os.Stat(finalDirectory); statErr == nil {
-			return batchIdentifier, true, nil
-		}
-		return "", false, err
-	}
-	return batchIdentifier, false, nil
+	return mobilelog.Append(importsDirectory, batch)
 }
 
 func validateInboxDropBatch(batch *contract.InboxDropBatch) error {
@@ -227,9 +175,9 @@ type pendingInboxBatchDrop struct {
 }
 
 type inboxArchiveUpdateStatistics struct {
-	itemsAdded       uint64
-	itemsUpdated     uint64
-	processedItemIDs map[inboxItemIdentifier]struct{}
+	itemsAdded   uint64
+	itemsUpdated uint64
+	addedItemIDs map[inboxItemIdentifier]struct{}
 }
 
 // Update replays staged immutable InboxDropBatch drops from
@@ -256,7 +204,7 @@ func (*App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionReq
 	}
 
 	stats := inboxArchiveUpdateStatistics{
-		processedItemIDs: make(map[inboxItemIdentifier]struct{}),
+		addedItemIDs: make(map[inboxItemIdentifier]struct{}),
 	}
 	for _, pending := range batchDrops {
 		batchStats, applyErr := applyInboxDropBatch(ctx, db, archiveDir, pending.name, pending.batch)
@@ -266,8 +214,8 @@ func (*App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionReq
 		}
 		stats.itemsAdded += batchStats.itemsAdded
 		stats.itemsUpdated += batchStats.itemsUpdated
-		for id := range batchStats.processedItemIDs {
-			stats.processedItemIDs[id] = struct{}{}
+		for id := range batchStats.addedItemIDs {
+			stats.addedItemIDs[id] = struct{}{}
 		}
 		if pending.retained {
 			continue
@@ -277,12 +225,12 @@ func (*App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionReq
 		}
 	}
 
-	// Retry extraction for previously archived items still waiting on an extractor.
-	reextractStats, reextractErr := reextractInboxItems(ctx, db, archiveDir, "", false, true, stats.processedItemIDs)
+	// Extraction may run external tools. Commit every batch before starting it.
+	reextractStats, reextractErr := reextractInboxItems(ctx, db, archiveDir, "", false, true, stats.addedItemIDs)
 	if reextractErr != nil {
 		failures = append(failures, reextractErr)
 	}
-	stats.itemsUpdated += reextractStats.itemsExtracted
+	stats.itemsUpdated += reextractStats.previouslyArchivedItemsChanged
 
 	return &update.TrawlerArchiveUpdateReport{
 		ArchiveRecordCountAddedByThisUpdate:   proto.Uint64(stats.itemsAdded),
@@ -299,6 +247,10 @@ func readPendingInboxBatchDrops(
 	var batches []pendingInboxBatchDrop
 	var failures []error
 
+	applied, err := trawlkit.ReadAppliedArchiveImportNames(db.QueryContext(ctx, "SELECT name FROM inbox_imports"))
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, base := range []string{importsDirectory, filepath.Join(importsDirectory, "applied")} {
 		entries, err := os.ReadDir(base)
 		if err != nil {
@@ -307,20 +259,11 @@ func readPendingInboxBatchDrops(
 		retained := base != importsDirectory
 		for _, entry := range entries {
 			name := entry.Name()
-			if name == "applied" || strings.HasPrefix(name, ".") {
+			if name == "applied" || strings.HasPrefix(name, ".") || (retained && applied[name]) {
 				continue
 			}
 			fullPath := filepath.Join(base, name)
 			if entry.IsDir() {
-				if retained {
-					applied, err := inboxImportWasApplied(ctx, db, name)
-					if err != nil {
-						return nil, nil, err
-					}
-					if applied {
-						continue
-					}
-				}
 				batchFile := filepath.Join(fullPath, inboxImportBinaryProtobufFileName)
 				if _, statErr := os.Stat(batchFile); errors.Is(statErr, os.ErrNotExist) {
 					batchFile = filepath.Join(fullPath, inboxImportPrototextFileName)
@@ -344,15 +287,6 @@ func readPendingInboxBatchDrops(
 
 			switch strings.ToLower(filepath.Ext(name)) {
 			case ".pb", ".txtpb", ".json":
-				if retained {
-					applied, err := inboxImportWasApplied(ctx, db, name)
-					if err != nil {
-						return nil, nil, err
-					}
-					if applied {
-						continue
-					}
-				}
 				batch, decErr := decodeInboxDropBatchFile(fullPath)
 				if decErr != nil {
 					failures = append(failures, fmt.Errorf("read inbox import %s: %w", name, decErr))
@@ -369,6 +303,10 @@ func readPendingInboxBatchDrops(
 	}
 
 	sort.Slice(batches, func(i, j int) bool {
+		lhs, rhs := batches[i].batch.GetLogPosition(), batches[j].batch.GetLogPosition()
+		if lhs != nil || rhs != nil {
+			return mobilelog.Before(lhs, rhs)
+		}
 		left, right := batches[i].batch.GetExportedAt().AsTime(), batches[j].batch.GetExportedAt().AsTime()
 		if left.Equal(right) {
 			return batches[i].name < batches[j].name
@@ -386,10 +324,18 @@ func applyInboxDropBatch(
 	batch *contract.InboxDropBatch,
 ) (inboxArchiveUpdateStatistics, error) {
 	stats := inboxArchiveUpdateStatistics{
-		processedItemIDs: make(map[inboxItemIdentifier]struct{}, len(batch.GetItems())),
+		addedItemIDs: make(map[inboxItemIdentifier]struct{}, len(batch.GetItems())),
 	}
-	alreadyApplied, err := inboxImportWasApplied(ctx, db, batchName)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return stats, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	alreadyApplied, err := inboxImportWasApplied(ctx, tx, batchName)
 	if err != nil || alreadyApplied {
+		return stats, err
+	}
+	if err := mobilelog.Advance(ctx, tx, batch.GetLogPosition()); err != nil {
 		return stats, err
 	}
 
@@ -397,35 +343,33 @@ func applyInboxDropBatch(
 	defaultDeviceName := strings.TrimSpace(batch.GetDeviceName())
 
 	for _, item := range batch.GetItems() {
-		stored, added, updated, ingestErr := ingestInboxDropItem(ctx, db, archiveDir, item, defaultDeviceName, defaultDroppedAt, batchName)
+		stored, added, ingestErr := ingestInboxDropItem(ctx, tx, archiveDir, item, defaultDeviceName, defaultDroppedAt, batchName)
 		if ingestErr != nil {
 			return stats, ingestErr
 		}
-		stats.processedItemIDs[stored.itemIdentifier] = struct{}{}
 		if added {
+			stats.addedItemIDs[stored.itemIdentifier] = struct{}{}
 			stats.itemsAdded++
-		} else if updated {
-			stats.itemsUpdated++
 		}
 	}
 
-	if err := recordAppliedInboxImport(ctx, db, batchName, "inbox_drop_batch", batchName, stats.itemsAdded, stats.itemsUpdated); err != nil {
+	if err := recordAppliedInboxImport(ctx, tx, batchName, "inbox_drop_batch", batchName, stats.itemsAdded, stats.itemsUpdated); err != nil {
 		return stats, err
 	}
-	return stats, nil
+	return stats, tx.Commit()
 }
 
 func ingestInboxDropItem(
 	ctx context.Context,
-	db *sql.DB,
+	tx *sql.Tx,
 	archiveDir string,
 	item *contract.InboxDropItem,
 	defaultDeviceName string,
 	defaultDroppedAt time.Time,
 	importOrigin string,
-) (storedInboxItemRecord, bool, bool, error) {
+) (storedInboxItemRecord, bool, error) {
 	if err := validateInboxDropItem(item); err != nil {
-		return storedInboxItemRecord{}, false, false, err
+		return storedInboxItemRecord{}, false, err
 	}
 
 	contentBytes := item.GetContentBytes()
@@ -436,25 +380,20 @@ func ingestInboxDropItem(
 	}
 
 	clientItemID := strings.TrimSpace(item.GetClientItemIdentifier())
-	if clientItemID != "" {
-		existing, found, err := readStoredInboxItemByClientIdentifier(ctx, db, clientItemID)
-		if err != nil {
-			return storedInboxItemRecord{}, false, false, err
-		}
-		if found {
-			updated, refreshed, refreshErr := maybeRetryPendingExtractionForExistingItem(ctx, db, archiveDir, existing)
-			return refreshed, false, updated, refreshErr
-		}
-	}
-
 	itemID := deriveInboxItemIdentifier(item, payloadSHA)
-	existing, found, err := readStoredInboxItemByIdentifier(ctx, db, itemID)
+	existing, found, err := readStoredInboxItemByIdentifier(ctx, tx, itemID)
 	if err != nil {
-		return storedInboxItemRecord{}, false, false, err
+		return storedInboxItemRecord{}, false, err
 	}
 	if found {
-		updated, refreshed, refreshErr := maybeRetryPendingExtractionForExistingItem(ctx, db, archiveDir, existing)
-		return refreshed, false, updated, refreshErr
+		if existing.contentSHA256Hex != payloadSHA ||
+			existing.plainText != strings.TrimSpace(item.GetPlainText()) ||
+			existing.sourceURL != strings.TrimSpace(item.GetSourceUrl()) ||
+			existing.userNote != strings.TrimSpace(item.GetUserNote()) ||
+			existing.title != strings.TrimSpace(item.GetTitle()) {
+			return storedInboxItemRecord{}, false, errors.New("inbox item identifier reused for different content")
+		}
+		return existing, false, nil
 	}
 
 	droppedAt := defaultDroppedAt
@@ -477,30 +416,17 @@ func ingestInboxDropItem(
 		mimeType = detectInboxItemMIMEType(originalFilename, contentBytes)
 	}
 
-	var (
-		storedRelativePath string
-		storedAbsolutePath string
-	)
+	var storedRelativePath string
 	if len(contentBytes) > 0 {
-		relPath, absPath, storeErr := writeImmutableInboxOriginalFile(archiveDir, itemID, originalFilename, mimeType, contentBytes)
+		relPath, storeErr := writeImmutableInboxOriginalFile(archiveDir, itemID, originalFilename, mimeType, contentBytes)
 		if storeErr != nil {
-			return storedInboxItemRecord{}, false, false, storeErr
+			return storedInboxItemRecord{}, false, storeErr
 		}
 		storedRelativePath = relPath
-		storedAbsolutePath = absPath
 		if originalFilename == "" {
 			originalFilename = filepath.Base(relPath)
 		}
 	}
-
-	extractionRes := extractInboxItemContent(
-		ctx,
-		storedAbsolutePath,
-		mimeType,
-		originalFilename,
-		item.GetPlainText(),
-		item.GetSourceUrl(),
-	)
 
 	record := storedInboxItemRecord{
 		itemIdentifier:             itemID,
@@ -522,26 +448,9 @@ func ingestInboxDropItem(
 		importOrigin:               importOrigin,
 		createdAtUnix:              nowUnix,
 		updatedAtUnix:              nowUnix,
-		extraction: storedInboxItemExtraction{
-			extractedText:    extractionRes.extractedText,
-			extractorName:    extractionRes.extractorName,
-			extractorVersion: extractionRes.extractorVersion,
-			extractedAtUnix:  nowUnix,
-			extractionStatus: extractionRes.status,
-			extractionError:  extractionRes.extractionError,
-		},
-		triage: storedInboxItemTriage{
-			triageStatus:  inboxTriageStatusUnfiled,
-			triageNote:    "",
-			triagedAtUnix: 0,
-		},
+		extraction:                 storedInboxItemExtraction{extractionStatus: inboxExtractionStatusPendingExtractor},
+		triage:                     storedInboxItemTriage{triageStatus: inboxTriageStatusUnfiled},
 	}
-
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return storedInboxItemRecord{}, false, false, err
-	}
-	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO inbox_items(
@@ -571,38 +480,19 @@ func ingestInboxDropItem(
 		record.createdAtUnix,
 		record.updatedAtUnix,
 	); err != nil {
-		return storedInboxItemRecord{}, false, false, err
+		return storedInboxItemRecord{}, false, err
 	}
 
 	if err := upsertInboxItemExtractionRecord(ctx, tx, record.itemIdentifier, record.extraction); err != nil {
-		return storedInboxItemRecord{}, false, false, err
+		return storedInboxItemRecord{}, false, err
 	}
 	if err := upsertInboxItemTriageRecord(ctx, tx, record.itemIdentifier, record.triage); err != nil {
-		return storedInboxItemRecord{}, false, false, err
+		return storedInboxItemRecord{}, false, err
 	}
 	if err := rebuildInboxItemSearchEntry(ctx, tx, record); err != nil {
-		return storedInboxItemRecord{}, false, false, err
+		return storedInboxItemRecord{}, false, err
 	}
-	if err := tx.Commit(); err != nil {
-		return storedInboxItemRecord{}, false, false, err
-	}
-	return record, true, false, nil
-}
-
-func maybeRetryPendingExtractionForExistingItem(
-	ctx context.Context,
-	db *sql.DB,
-	archiveDir string,
-	existing storedInboxItemRecord,
-) (bool, storedInboxItemRecord, error) {
-	if existing.extraction.extractionStatus != inboxExtractionStatusPendingExtractor {
-		return false, existing, nil
-	}
-	updated, changed, err := runReextractionForSingleItem(ctx, db, archiveDir, existing)
-	if err != nil {
-		return false, existing, err
-	}
-	return changed, updated, nil
+	return record, true, nil
 }
 
 func deriveInboxItemIdentifier(item *contract.InboxDropItem, payloadSHA string) inboxItemIdentifier {
@@ -665,47 +555,54 @@ func writeImmutableInboxOriginalFile(
 	originalFilename string,
 	mimeType string,
 	contentBytes []byte,
-) (relativePath string, absolutePath string, err error) {
+) (string, error) {
 	itemIDText := string(itemID)
 	if !safeInboxClientIdentifierPattern.MatchString(itemIDText) {
-		return "", "", fmt.Errorf("unsafe inbox item identifier %q", itemIDText)
+		return "", fmt.Errorf("unsafe inbox item identifier %q", itemIDText)
 	}
 	safeFilename := sanitizeOriginalFilename(originalFilename, mimeType)
 
 	originalsRoot := filepath.Clean(inboxOriginalsDirectoryForArchiveDir(archiveDir))
 	itemDir := filepath.Join(originalsRoot, itemIDText)
 	if !strings.HasPrefix(itemDir, originalsRoot+string(os.PathSeparator)) {
-		return "", "", fmt.Errorf("resolved originals directory escaped root for %q", itemIDText)
+		return "", fmt.Errorf("resolved originals directory escaped root for %q", itemIDText)
 	}
 	if err := os.MkdirAll(itemDir, 0o700); err != nil {
-		return "", "", err
+		return "", err
 	}
 
 	targetPath := filepath.Join(itemDir, safeFilename)
 	if filepath.Dir(targetPath) != itemDir || !strings.HasPrefix(targetPath, itemDir+string(os.PathSeparator)) {
-		return "", "", fmt.Errorf("resolved original file path escaped item directory for %q", safeFilename)
+		return "", fmt.Errorf("resolved original file path escaped item directory for %q", safeFilename)
 	}
 	relPath := filepath.Join("originals", itemIDText, safeFilename)
 
-	// Originals are immutable: if already written, never overwrite.
-	if info, statErr := os.Stat(targetPath); statErr == nil && !info.IsDir() {
-		return relPath, targetPath, nil
+	// A crash can leave a complete file before the archive transaction commits.
+	if original, err := os.ReadFile(targetPath); err == nil {
+		if !bytes.Equal(original, contentBytes) {
+			return "", errors.New("archived inbox original differs from pending item")
+		}
+		return relPath, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
-
-	suffix := make([]byte, 4)
-	if _, err := rand.Read(suffix); err != nil {
-		return "", "", err
+	file, err := os.CreateTemp(itemDir, ".writing-*")
+	if err != nil {
+		return "", err
 	}
-	tempPath := filepath.Join(itemDir, ".writing-"+hex.EncodeToString(suffix))
-	if err := os.WriteFile(tempPath, contentBytes, 0o600); err != nil {
-		_ = os.Remove(tempPath)
-		return "", "", err
+	defer func() { _ = os.Remove(file.Name()) }()
+	if _, err := file.Write(contentBytes); err != nil {
+		_ = file.Close()
+		return "", err
 	}
-	if err := os.Rename(tempPath, targetPath); err != nil {
-		_ = os.Remove(tempPath)
-		return "", "", err
+	syncErr := file.Sync()
+	if err := errors.Join(syncErr, file.Close()); err != nil {
+		return "", err
 	}
-	return relPath, targetPath, nil
+	if err := os.Link(file.Name(), targetPath); err != nil {
+		return "", err
+	}
+	return relPath, nil
 }
 
 // sanitizeOriginalFilename strips directory paths, control characters, path
@@ -791,13 +688,14 @@ func resolvedOriginalFilePath(archiveDir string, item storedInboxItemRecord) str
 }
 
 type inboxContentReextractionStatistics struct {
-	itemsEvaluated     uint64
-	itemsExtracted     uint64
-	itemsStillPending  uint64
-	itemsFailed        uint64
-	itemsNotNeeded     uint64
-	singleItem         *storedInboxItemRecord
-	singleItemTargeted bool
+	previouslyArchivedItemsChanged uint64
+	itemsEvaluated                 uint64
+	itemsExtracted                 uint64
+	itemsStillPending              uint64
+	itemsFailed                    uint64
+	itemsNotNeeded                 uint64
+	singleItem                     *storedInboxItemRecord
+	singleItemTargeted             bool
 }
 
 func inboxItemExtractionChanged(previous storedInboxItemExtraction, next inboxItemContentExtractionResult) bool {
@@ -869,7 +767,7 @@ func reextractInboxItems(
 	targetItemID inboxItemIdentifier,
 	includeAll bool,
 	pendingOnly bool,
-	skipItemIDs map[inboxItemIdentifier]struct{},
+	addedItemIDs map[inboxItemIdentifier]struct{},
 ) (inboxContentReextractionStatistics, error) {
 	var stats inboxContentReextractionStatistics
 	var (
@@ -890,7 +788,7 @@ func reextractInboxItems(
 	case includeAll:
 		items, err = readStoredInboxItemRecords(ctx, db, "ORDER BY i.dropped_at_unix DESC")
 	case pendingOnly:
-		items, err = readStoredInboxItemRecords(ctx, db, "WHERE COALESCE(e.extraction_status, 'pending_extractor') = ? ORDER BY i.dropped_at_unix DESC", string(inboxExtractionStatusPendingExtractor))
+		items, err = readStoredInboxItemRecords(ctx, db, "WHERE e.extraction_status = ? ORDER BY i.dropped_at_unix DESC", string(inboxExtractionStatusPendingExtractor))
 	default:
 		items, err = readStoredInboxItemRecords(ctx, db, "WHERE COALESCE(e.extraction_status, 'pending_extractor') IN (?, ?) ORDER BY i.dropped_at_unix DESC",
 			string(inboxExtractionStatusPendingExtractor), string(inboxExtractionStatusFailed))
@@ -900,12 +798,12 @@ func reextractInboxItems(
 	}
 
 	for _, item := range items {
-		if _, skip := skipItemIDs[item.itemIdentifier]; skip {
-			continue
-		}
-		updated, _, runErr := runReextractionForSingleItem(ctx, db, archiveDir, item)
+		updated, changed, runErr := runReextractionForSingleItem(ctx, db, archiveDir, item)
 		if runErr != nil {
 			return stats, runErr
+		}
+		if _, added := addedItemIDs[item.itemIdentifier]; !added && changed {
+			stats.previouslyArchivedItemsChanged++
 		}
 		stats.itemsEvaluated++
 		switch updated.extraction.extractionStatus {

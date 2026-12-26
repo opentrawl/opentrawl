@@ -11,6 +11,7 @@
 package reminders
 
 import (
+	identity "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/identity"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -374,13 +375,14 @@ func (x *ReminderItem) GetSourceOrigin() ReminderSourceOrigin {
 // <stateRoot>/reminders/imports/ (via HTTP ingest or file drop) and replayed
 // idempotently into reminders.db during Update.
 type RemindersExportBatch struct {
-	state                      protoimpl.MessageState `protogen:"open.v1"`
-	ClientBatchIdentifier      string                 `protobuf:"bytes,1,opt,name=client_batch_identifier,json=clientBatchIdentifier,proto3" json:"client_batch_identifier,omitempty"`
-	DeviceName                 string                 `protobuf:"bytes,2,opt,name=device_name,json=deviceName,proto3" json:"device_name,omitempty"`
-	ExportedAt                 *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=exported_at,json=exportedAt,proto3" json:"exported_at,omitempty"`
-	Lists                      []*ReminderList        `protobuf:"bytes,4,rep,name=lists,proto3" json:"lists,omitempty"`
-	Reminders                  []*ReminderItem        `protobuf:"bytes,5,rep,name=reminders,proto3" json:"reminders,omitempty"`
-	DeletedExternalIdentifiers []string               `protobuf:"bytes,6,rep,name=deleted_external_identifiers,json=deletedExternalIdentifiers,proto3" json:"deleted_external_identifiers,omitempty"`
+	state                      protoimpl.MessageState      `protogen:"open.v1"`
+	ClientBatchIdentifier      string                      `protobuf:"bytes,1,opt,name=client_batch_identifier,json=clientBatchIdentifier,proto3" json:"client_batch_identifier,omitempty"`
+	DeviceName                 string                      `protobuf:"bytes,2,opt,name=device_name,json=deviceName,proto3" json:"device_name,omitempty"`
+	ExportedAt                 *timestamppb.Timestamp      `protobuf:"bytes,3,opt,name=exported_at,json=exportedAt,proto3" json:"exported_at,omitempty"`
+	Lists                      []*ReminderList             `protobuf:"bytes,4,rep,name=lists,proto3" json:"lists,omitempty"`
+	Reminders                  []*ReminderItem             `protobuf:"bytes,5,rep,name=reminders,proto3" json:"reminders,omitempty"`
+	DeletedExternalIdentifiers []string                    `protobuf:"bytes,6,rep,name=deleted_external_identifiers,json=deletedExternalIdentifiers,proto3" json:"deleted_external_identifiers,omitempty"`
+	LogPosition                *identity.MobileLogPosition `protobuf:"bytes,7,opt,name=log_position,json=logPosition,proto3" json:"log_position,omitempty"`
 	unknownFields              protoimpl.UnknownFields
 	sizeCache                  protoimpl.SizeCache
 }
@@ -457,15 +459,23 @@ func (x *RemindersExportBatch) GetDeletedExternalIdentifiers() []string {
 	return nil
 }
 
+func (x *RemindersExportBatch) GetLogPosition() *identity.MobileLogPosition {
+	if x != nil {
+		return x.LogPosition
+	}
+	return nil
+}
+
 // RemindersBatchIngestResponse confirms that an archive home validated and
 // durably staged one RemindersExportBatch for import.
 type RemindersBatchIngestResponse struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	BatchIdentifier       string                 `protobuf:"bytes,1,opt,name=batch_identifier,json=batchIdentifier,proto3" json:"batch_identifier,omitempty"`
-	Duplicate             bool                   `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
-	AcceptedListCount     int64                  `protobuf:"varint,3,opt,name=accepted_list_count,json=acceptedListCount,proto3" json:"accepted_list_count,omitempty"`
-	AcceptedReminderCount int64                  `protobuf:"varint,4,opt,name=accepted_reminder_count,json=acceptedReminderCount,proto3" json:"accepted_reminder_count,omitempty"`
-	ReceivedAt            *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
+	state                 protoimpl.MessageState      `protogen:"open.v1"`
+	BatchIdentifier       string                      `protobuf:"bytes,1,opt,name=batch_identifier,json=batchIdentifier,proto3" json:"batch_identifier,omitempty"`
+	Duplicate             bool                        `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
+	AcceptedListCount     int64                       `protobuf:"varint,3,opt,name=accepted_list_count,json=acceptedListCount,proto3" json:"accepted_list_count,omitempty"`
+	AcceptedReminderCount int64                       `protobuf:"varint,4,opt,name=accepted_reminder_count,json=acceptedReminderCount,proto3" json:"accepted_reminder_count,omitempty"`
+	ReceivedAt            *timestamppb.Timestamp      `protobuf:"bytes,5,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
+	LogPosition           *identity.MobileLogPosition `protobuf:"bytes,6,opt,name=log_position,json=logPosition,proto3" json:"log_position,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -535,11 +545,18 @@ func (x *RemindersBatchIngestResponse) GetReceivedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *RemindersBatchIngestResponse) GetLogPosition() *identity.MobileLogPosition {
+	if x != nil {
+		return x.LogPosition
+	}
+	return nil
+}
+
 var File_trawl_reminders_reminders_proto protoreflect.FileDescriptor
 
 const file_trawl_reminders_reminders_proto_rawDesc = "" +
 	"\n" +
-	"\x1ftrawl/reminders/reminders.proto\x12\x0ftrawl.reminders\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd8\x02\n" +
+	"\x1ftrawl/reminders/reminders.proto\x12\x0ftrawl.reminders\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dtrawl/identity/identity.proto\"\xd8\x02\n" +
 	"\fReminderList\x12/\n" +
 	"\x13external_identifier\x18\x01 \x01(\tR\x12externalIdentifier\x12/\n" +
 	"\x13cloudkit_identifier\x18\x02 \x01(\tR\x12cloudkitIdentifier\x12\x14\n" +
@@ -571,7 +588,7 @@ const file_trawl_reminders_reminders_proto_rawDesc = "" +
 	"#parent_reminder_external_identifier\x18\x11 \x01(\tR parentReminderExternalIdentifier\x12\x10\n" +
 	"\x03url\x18\x12 \x01(\tR\x03url\x125\n" +
 	"\bstart_at\x18\x13 \x01(\v2\x1a.google.protobuf.TimestampR\astartAt\x12J\n" +
-	"\rsource_origin\x18\x14 \x01(\x0e2%.trawl.reminders.ReminderSourceOriginR\fsourceOrigin\"\xe0\x02\n" +
+	"\rsource_origin\x18\x14 \x01(\x0e2%.trawl.reminders.ReminderSourceOriginR\fsourceOrigin\"\xa6\x03\n" +
 	"\x14RemindersExportBatch\x126\n" +
 	"\x17client_batch_identifier\x18\x01 \x01(\tR\x15clientBatchIdentifier\x12\x1f\n" +
 	"\vdevice_name\x18\x02 \x01(\tR\n" +
@@ -580,14 +597,16 @@ const file_trawl_reminders_reminders_proto_rawDesc = "" +
 	"exportedAt\x123\n" +
 	"\x05lists\x18\x04 \x03(\v2\x1d.trawl.reminders.ReminderListR\x05lists\x12;\n" +
 	"\treminders\x18\x05 \x03(\v2\x1d.trawl.reminders.ReminderItemR\treminders\x12@\n" +
-	"\x1cdeleted_external_identifiers\x18\x06 \x03(\tR\x1adeletedExternalIdentifiers\"\x8c\x02\n" +
+	"\x1cdeleted_external_identifiers\x18\x06 \x03(\tR\x1adeletedExternalIdentifiers\x12D\n" +
+	"\flog_position\x18\a \x01(\v2!.trawl.identity.MobileLogPositionR\vlogPosition\"\xd2\x02\n" +
 	"\x1cRemindersBatchIngestResponse\x12)\n" +
 	"\x10batch_identifier\x18\x01 \x01(\tR\x0fbatchIdentifier\x12\x1c\n" +
 	"\tduplicate\x18\x02 \x01(\bR\tduplicate\x12.\n" +
 	"\x13accepted_list_count\x18\x03 \x01(\x03R\x11acceptedListCount\x126\n" +
 	"\x17accepted_reminder_count\x18\x04 \x01(\x03R\x15acceptedReminderCount\x12;\n" +
 	"\vreceived_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"receivedAt*\x98\x01\n" +
+	"receivedAt\x12D\n" +
+	"\flog_position\x18\x06 \x01(\v2!.trawl.identity.MobileLogPositionR\vlogPosition*\x98\x01\n" +
 	"\x14ReminderSourceOrigin\x12&\n" +
 	"\"REMINDER_SOURCE_ORIGIN_UNSPECIFIED\x10\x00\x12/\n" +
 	"+REMINDER_SOURCE_ORIGIN_MAC_REMINDERS_SQLITE\x10\x01\x12'\n" +
@@ -614,6 +633,7 @@ var file_trawl_reminders_reminders_proto_goTypes = []any{
 	(*RemindersExportBatch)(nil),         // 3: trawl.reminders.RemindersExportBatch
 	(*RemindersBatchIngestResponse)(nil), // 4: trawl.reminders.RemindersBatchIngestResponse
 	(*timestamppb.Timestamp)(nil),        // 5: google.protobuf.Timestamp
+	(*identity.MobileLogPosition)(nil),   // 6: trawl.identity.MobileLogPosition
 }
 var file_trawl_reminders_reminders_proto_depIdxs = []int32{
 	0,  // 0: trawl.reminders.ReminderList.source_origin:type_name -> trawl.reminders.ReminderSourceOrigin
@@ -627,12 +647,14 @@ var file_trawl_reminders_reminders_proto_depIdxs = []int32{
 	5,  // 8: trawl.reminders.RemindersExportBatch.exported_at:type_name -> google.protobuf.Timestamp
 	1,  // 9: trawl.reminders.RemindersExportBatch.lists:type_name -> trawl.reminders.ReminderList
 	2,  // 10: trawl.reminders.RemindersExportBatch.reminders:type_name -> trawl.reminders.ReminderItem
-	5,  // 11: trawl.reminders.RemindersBatchIngestResponse.received_at:type_name -> google.protobuf.Timestamp
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	6,  // 11: trawl.reminders.RemindersExportBatch.log_position:type_name -> trawl.identity.MobileLogPosition
+	5,  // 12: trawl.reminders.RemindersBatchIngestResponse.received_at:type_name -> google.protobuf.Timestamp
+	6,  // 13: trawl.reminders.RemindersBatchIngestResponse.log_position:type_name -> trawl.identity.MobileLogPosition
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_trawl_reminders_reminders_proto_init() }

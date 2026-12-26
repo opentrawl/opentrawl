@@ -11,6 +11,7 @@
 package location
 
 import (
+	identity "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/identity"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -395,12 +396,13 @@ func (x *LocationVisit) GetSourceName() string {
 // LocationExportBatch is one immutable export batch staged over HTTP ingest or
 // dropped into <stateRoot>/location/imports/.
 type LocationExportBatch struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	ClientBatchIdentifier string                 `protobuf:"bytes,1,opt,name=client_batch_identifier,json=clientBatchIdentifier,proto3" json:"client_batch_identifier,omitempty"`
-	DeviceName            string                 `protobuf:"bytes,2,opt,name=device_name,json=deviceName,proto3" json:"device_name,omitempty"`
-	ExportedAt            *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=exported_at,json=exportedAt,proto3" json:"exported_at,omitempty"`
-	Points                []*LocationPoint       `protobuf:"bytes,4,rep,name=points,proto3" json:"points,omitempty"`
-	Visits                []*LocationVisit       `protobuf:"bytes,5,rep,name=visits,proto3" json:"visits,omitempty"`
+	state                 protoimpl.MessageState      `protogen:"open.v1"`
+	ClientBatchIdentifier string                      `protobuf:"bytes,1,opt,name=client_batch_identifier,json=clientBatchIdentifier,proto3" json:"client_batch_identifier,omitempty"`
+	DeviceName            string                      `protobuf:"bytes,2,opt,name=device_name,json=deviceName,proto3" json:"device_name,omitempty"`
+	ExportedAt            *timestamppb.Timestamp      `protobuf:"bytes,3,opt,name=exported_at,json=exportedAt,proto3" json:"exported_at,omitempty"`
+	Points                []*LocationPoint            `protobuf:"bytes,4,rep,name=points,proto3" json:"points,omitempty"`
+	Visits                []*LocationVisit            `protobuf:"bytes,5,rep,name=visits,proto3" json:"visits,omitempty"`
+	LogPosition           *identity.MobileLogPosition `protobuf:"bytes,6,opt,name=log_position,json=logPosition,proto3" json:"log_position,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -470,15 +472,23 @@ func (x *LocationExportBatch) GetVisits() []*LocationVisit {
 	return nil
 }
 
+func (x *LocationExportBatch) GetLogPosition() *identity.MobileLogPosition {
+	if x != nil {
+		return x.LogPosition
+	}
+	return nil
+}
+
 // LocationBatchIngestResponse confirms that an archive home validated and
 // durably staged one LocationExportBatch for import.
 type LocationBatchIngestResponse struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	BatchIdentifier    string                 `protobuf:"bytes,1,opt,name=batch_identifier,json=batchIdentifier,proto3" json:"batch_identifier,omitempty"`
-	Duplicate          bool                   `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
-	AcceptedPointCount int64                  `protobuf:"varint,3,opt,name=accepted_point_count,json=acceptedPointCount,proto3" json:"accepted_point_count,omitempty"`
-	AcceptedVisitCount int64                  `protobuf:"varint,4,opt,name=accepted_visit_count,json=acceptedVisitCount,proto3" json:"accepted_visit_count,omitempty"`
-	ReceivedAt         *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
+	state              protoimpl.MessageState      `protogen:"open.v1"`
+	BatchIdentifier    string                      `protobuf:"bytes,1,opt,name=batch_identifier,json=batchIdentifier,proto3" json:"batch_identifier,omitempty"`
+	Duplicate          bool                        `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
+	AcceptedPointCount int64                       `protobuf:"varint,3,opt,name=accepted_point_count,json=acceptedPointCount,proto3" json:"accepted_point_count,omitempty"`
+	AcceptedVisitCount int64                       `protobuf:"varint,4,opt,name=accepted_visit_count,json=acceptedVisitCount,proto3" json:"accepted_visit_count,omitempty"`
+	ReceivedAt         *timestamppb.Timestamp      `protobuf:"bytes,5,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
+	LogPosition        *identity.MobileLogPosition `protobuf:"bytes,6,opt,name=log_position,json=logPosition,proto3" json:"log_position,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -548,11 +558,18 @@ func (x *LocationBatchIngestResponse) GetReceivedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *LocationBatchIngestResponse) GetLogPosition() *identity.MobileLogPosition {
+	if x != nil {
+		return x.LogPosition
+	}
+	return nil
+}
+
 var File_trawl_location_location_proto protoreflect.FileDescriptor
 
 const file_trawl_location_location_proto_rawDesc = "" +
 	"\n" +
-	"\x1dtrawl/location/location.proto\x12\x0etrawl.location\x1a\x1fgoogle/protobuf/timestamp.proto\"\xba\x06\n" +
+	"\x1dtrawl/location/location.proto\x12\x0etrawl.location\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dtrawl/identity/identity.proto\"\xba\x06\n" +
 	"\rLocationPoint\x12;\n" +
 	"\vrecorded_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"recordedAt\x12)\n" +
@@ -592,7 +609,7 @@ const file_trawl_location_location_proto_rawDesc = "" +
 	"\acountry\x18\t \x01(\tR\acountry\x12\x1f\n" +
 	"\vsource_name\x18\n" +
 	" \x01(\tR\n" +
-	"sourceName\"\x99\x02\n" +
+	"sourceName\"\xdf\x02\n" +
 	"\x13LocationExportBatch\x126\n" +
 	"\x17client_batch_identifier\x18\x01 \x01(\tR\x15clientBatchIdentifier\x12\x1f\n" +
 	"\vdevice_name\x18\x02 \x01(\tR\n" +
@@ -600,14 +617,16 @@ const file_trawl_location_location_proto_rawDesc = "" +
 	"\vexported_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"exportedAt\x125\n" +
 	"\x06points\x18\x04 \x03(\v2\x1d.trawl.location.LocationPointR\x06points\x125\n" +
-	"\x06visits\x18\x05 \x03(\v2\x1d.trawl.location.LocationVisitR\x06visits\"\x87\x02\n" +
+	"\x06visits\x18\x05 \x03(\v2\x1d.trawl.location.LocationVisitR\x06visits\x12D\n" +
+	"\flog_position\x18\x06 \x01(\v2!.trawl.identity.MobileLogPositionR\vlogPosition\"\xcd\x02\n" +
 	"\x1bLocationBatchIngestResponse\x12)\n" +
 	"\x10batch_identifier\x18\x01 \x01(\tR\x0fbatchIdentifier\x12\x1c\n" +
 	"\tduplicate\x18\x02 \x01(\bR\tduplicate\x120\n" +
 	"\x14accepted_point_count\x18\x03 \x01(\x03R\x12acceptedPointCount\x120\n" +
 	"\x14accepted_visit_count\x18\x04 \x01(\x03R\x12acceptedVisitCount\x12;\n" +
 	"\vreceived_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"receivedAt*\xd8\x01\n" +
+	"receivedAt\x12D\n" +
+	"\flog_position\x18\x06 \x01(\v2!.trawl.identity.MobileLogPositionR\vlogPosition*\xd8\x01\n" +
 	"\x13LocationCaptureMode\x12%\n" +
 	"!LOCATION_CAPTURE_MODE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dLOCATION_CAPTURE_MODE_PASSIVE\x10\x01\x12&\n" +
@@ -636,21 +655,24 @@ var file_trawl_location_location_proto_goTypes = []any{
 	(*LocationExportBatch)(nil),         // 3: trawl.location.LocationExportBatch
 	(*LocationBatchIngestResponse)(nil), // 4: trawl.location.LocationBatchIngestResponse
 	(*timestamppb.Timestamp)(nil),       // 5: google.protobuf.Timestamp
+	(*identity.MobileLogPosition)(nil),  // 6: trawl.identity.MobileLogPosition
 }
 var file_trawl_location_location_proto_depIdxs = []int32{
-	5, // 0: trawl.location.LocationPoint.recorded_at:type_name -> google.protobuf.Timestamp
-	0, // 1: trawl.location.LocationPoint.capture_mode:type_name -> trawl.location.LocationCaptureMode
-	5, // 2: trawl.location.LocationVisit.arrival_at:type_name -> google.protobuf.Timestamp
-	5, // 3: trawl.location.LocationVisit.departure_at:type_name -> google.protobuf.Timestamp
-	5, // 4: trawl.location.LocationExportBatch.exported_at:type_name -> google.protobuf.Timestamp
-	1, // 5: trawl.location.LocationExportBatch.points:type_name -> trawl.location.LocationPoint
-	2, // 6: trawl.location.LocationExportBatch.visits:type_name -> trawl.location.LocationVisit
-	5, // 7: trawl.location.LocationBatchIngestResponse.received_at:type_name -> google.protobuf.Timestamp
-	8, // [8:8] is the sub-list for method output_type
-	8, // [8:8] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	5,  // 0: trawl.location.LocationPoint.recorded_at:type_name -> google.protobuf.Timestamp
+	0,  // 1: trawl.location.LocationPoint.capture_mode:type_name -> trawl.location.LocationCaptureMode
+	5,  // 2: trawl.location.LocationVisit.arrival_at:type_name -> google.protobuf.Timestamp
+	5,  // 3: trawl.location.LocationVisit.departure_at:type_name -> google.protobuf.Timestamp
+	5,  // 4: trawl.location.LocationExportBatch.exported_at:type_name -> google.protobuf.Timestamp
+	1,  // 5: trawl.location.LocationExportBatch.points:type_name -> trawl.location.LocationPoint
+	2,  // 6: trawl.location.LocationExportBatch.visits:type_name -> trawl.location.LocationVisit
+	6,  // 7: trawl.location.LocationExportBatch.log_position:type_name -> trawl.identity.MobileLogPosition
+	5,  // 8: trawl.location.LocationBatchIngestResponse.received_at:type_name -> google.protobuf.Timestamp
+	6,  // 9: trawl.location.LocationBatchIngestResponse.log_position:type_name -> trawl.identity.MobileLogPosition
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_trawl_location_location_proto_init() }

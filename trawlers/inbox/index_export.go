@@ -8,9 +8,6 @@ import (
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
 )
 
-// ExportArchiveIndexChanges streams all archived inbox documents into core
-// index.db so unified search, short references, and the Mac app index them
-// under ARCHIVE_RECORD_KIND_INBOX_DOCUMENT without opening inbox.db directly.
 func (*App) ExportArchiveIndexChanges(
 	ctx context.Context,
 	req *trawlkit.TrawlerCommandExecutionRequest,
@@ -24,15 +21,23 @@ func (*App) ExportArchiveIndexChanges(
 	if err := ensureInboxArchiveSchema(ctx, db); err != nil {
 		return err
 	}
-	nextCursor, err := inboxArchiveCursor(ctx, db)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
-		return nil
+	defer func() { _ = tx.Rollback() }()
+	batch, since, err := trawlkit.ReadArchiveIndexChanges(ctx, tx, sinceOpaqueCursor)
+	if err != nil || batch == nil {
+		return err
 	}
 
-	items, err := readStoredInboxItemRecords(ctx, db, "ORDER BY i.dropped_at_unix ASC")
+	var filter string
+	var args []any
+	if !batch.CompleteSnapshotReplacement {
+		filter = "WHERE i.canonical_reference IN (" + trawlkit.ChangedArchiveReferencesSQL + ") "
+		args = append(args, since)
+	}
+	items, err := readStoredInboxItemRecords(ctx, tx, filter+"ORDER BY i.dropped_at_unix ASC", args...)
 	if err != nil {
 		return err
 	}
@@ -68,11 +73,11 @@ func (*App) ExportArchiveIndexChanges(
 		})
 	}
 
-	return emit(&indexcontract.ArchiveIndexChangeBatch{
-		Upserts:                     upserts,
-		CompleteSnapshotReplacement: true,
-		NextOpaqueCursor:            nextCursor,
-	})
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	batch.Upserts = upserts
+	return emit(batch)
 }
 
 func inboxItemMetadataTextForIndexing(item storedInboxItemRecord) string {

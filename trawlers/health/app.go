@@ -311,7 +311,7 @@ func runHealthSleepCommand(
 		}
 		return buildHealthSleepStagesPresentation(records), nil
 	}
-	nights, err := buildSleepNightRollups(ctx, db, afterDate, beforeDate)
+	nights, err := buildSleepNightRollups(ctx, db, healthDaySelection{afterDate: afterDate, beforeDate: beforeDate})
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +387,7 @@ func runHealthSummaryCommand(
 	if err := ensureHealthArchiveSchema(ctx, db); err != nil {
 		return nil, err
 	}
-	rollups, err := buildDailyHealthRollups(ctx, db, afterDate, beforeDate)
+	rollups, err := buildDailyHealthRollups(ctx, db, healthDaySelection{afterDate: afterDate, beforeDate: beforeDate})
 	if err != nil {
 		return nil, err
 	}
@@ -407,34 +407,44 @@ func (*App) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecutionReq
 		return nil, err
 	}
 
-	var sampleCount uint64
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM health_samples").Scan(&sampleCount); err != nil {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var sampleCount, distinctDays uint64
+	var newest int64
+	if err := tx.QueryRowContext(ctx, `
+    SELECT coalesce(sum(sample_count),0),coalesce(max(newest_start_unix),0)
+    FROM health_daily_samples`).Scan(&sampleCount, &newest); err != nil {
 		return nil, err
 	}
 
 	counts := map[healthRecordKind]uint64{}
-	rows, err := db.QueryContext(ctx, "SELECT record_kind, count(*) FROM health_records GROUP BY record_kind")
+	rows, err := tx.QueryContext(ctx, "SELECT record_kind,count(*),max(start_unix) FROM health_records GROUP BY record_kind")
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var kind string
+		var kind healthRecordKind
 		var count uint64
-		if err := rows.Scan(&kind, &count); err != nil {
+		var latest int64
+		if err := rows.Scan(&kind, &count, &latest); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		counts[healthRecordKind(kind)] = count
+		counts[kind] = count
+		newest = max(newest, latest)
 	}
-	_ = rows.Close()
-
-	var distinctDays uint64
-	if err := db.QueryRowContext(ctx, `
-		SELECT count(*) FROM (
-			SELECT calendar_date FROM health_samples WHERE calendar_date != ''
-			UNION
-			SELECT calendar_date FROM health_records WHERE calendar_date != ''
-		)`).Scan(&distinctDays); err != nil {
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.QueryRowContext(ctx, `
+    SELECT count(*) FROM (
+      SELECT calendar_date FROM health_daily_samples WHERE calendar_date != ''
+      UNION
+      SELECT calendar_date FROM health_records WHERE calendar_date != ''
+    )`).Scan(&distinctDays); err != nil {
 		return nil, err
 	}
 
@@ -461,7 +471,7 @@ func (*App) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecutionReq
 	appendCount(string(healthRecordKindClinical), "clinical records", counts[healthRecordKindClinical], false)
 
 	var completedText string
-	if err := db.QueryRowContext(ctx, "SELECT completed_time FROM health_update_completion WHERE singleton=1").Scan(&completedText); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := tx.QueryRowContext(ctx, "SELECT completed_time FROM health_update_completion WHERE singleton=1").Scan(&completedText); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if completedText != "" {
@@ -472,20 +482,6 @@ func (*App) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecutionReq
 		response.TrawlerArchiveStatus.LastSuccessfullyCompletedArchiveUpdateTime = completed
 	}
 
-	var newestRecordUnix, newestSampleUnix sql.NullInt64
-	if err := db.QueryRowContext(ctx, "SELECT max(start_unix) FROM health_records").Scan(&newestRecordUnix); err != nil {
-		return nil, err
-	}
-	if err := db.QueryRowContext(ctx, "SELECT max(start_unix) FROM health_samples").Scan(&newestSampleUnix); err != nil {
-		return nil, err
-	}
-	newest := int64(0)
-	if newestRecordUnix.Valid && newestRecordUnix.Int64 > newest {
-		newest = newestRecordUnix.Int64
-	}
-	if newestSampleUnix.Valid && newestSampleUnix.Int64 > newest {
-		newest = newestSampleUnix.Int64
-	}
 	if newest > 0 {
 		response.TrawlerArchiveStatus.NewestArchivedRecordTime = timestamppb.New(time.Unix(newest, 0))
 	}
@@ -516,7 +512,7 @@ func (*App) OpenCanonicalRecord(
 
 	// 1. Dynamic nightly sleep rollup reference: health:sleep-night/YYYY-MM-DD.
 	if nightDate, ok := strings.CutPrefix(ref, healthReferencePrefixSleepNight); ok {
-		nights, err := buildSleepNightRollups(ctx, db, nightDate, nightDate)
+		nights, err := buildSleepNightRollups(ctx, db, healthDaySelection{afterDate: nightDate, beforeDate: nightDate})
 		if err != nil {
 			return nil, err
 		}
@@ -526,9 +522,9 @@ func (*App) OpenCanonicalRecord(
 		return wrapOpened(buildOpenedSleepNightPresentation(nights[0])), nil
 	}
 
-	// 2. Dynamic notable category event reference: health:event/<content_hash>.
-	if contentHash, ok := strings.CutPrefix(ref, healthReferencePrefixEvent); ok {
-		events, err := readNotableCategoryEvents(ctx, db, contentHash)
+	// 2. Dynamic notable category event reference: health:event/<sample identity>.
+	if strings.HasPrefix(ref, healthReferencePrefixEvent) {
+		events, err := readNotableCategoryEvents(ctx, db, ref, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -540,7 +536,7 @@ func (*App) OpenCanonicalRecord(
 
 	// 3. Unified daily health reference: health:day/YYYY-MM-DD.
 	if dayDate, ok := strings.CutPrefix(ref, "health:day/"); ok && healthCalendarDatePattern.MatchString(dayDate) {
-		days, err := buildDailyHealthRollups(ctx, db, dayDate, dayDate)
+		days, err := buildDailyHealthRollups(ctx, db, healthDaySelection{afterDate: dayDate, beforeDate: dayDate})
 		if err != nil {
 			return nil, err
 		}
@@ -603,7 +599,7 @@ func (*App) Search(ctx context.Context, req *trawlkit.TrawlerCommandExecutionReq
 			SearchMatchPresentation: &search.SearchMatchPresentation{
 				MatchingRecordKindDisplayName:       "Health",
 				MatchingRecordDisplayName:           title,
-				MatchingRecordAssociatedTime:        healthAssociatedTime(stored.startUnix, stored.kind == healthRecordKindDailyMetrics, stored.calendarDate),
+				MatchingRecordAssociatedTime:        healthAssociatedTime(stored.startUnix, stored.utcOffsetSeconds, stored.kind == healthRecordKindDailyMetrics, stored.calendarDate),
 				SearchMatchTextFieldsInDisplayOrder: []*search.SearchMatchTextField{trawlkit.NewSearchMatchTextFieldFromFTS5TextRuns("Health", store.ParseFTS5MarkedText(snippet))},
 			},
 		})

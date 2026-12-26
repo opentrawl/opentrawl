@@ -100,9 +100,9 @@ public enum HealthSyncDisplayState: Equatable, Sendable {
     case syncing(headline: String, detail: String, fraction: Double?)
     case waitingForUnlock(pendingBatches: Int)
     case backfillIncomplete(summary: HealthIngestDeliverySummary)
-    case queuedOffline(pendingBatches: Int, lastError: String?)
+    case queued(pendingBatches: Int, lastError: String?)
     case tokenNeedsIngestPermission(String)
-    case upToDate(summary: HealthIngestDeliverySummary)
+    case collectionChecked
     case failed(String)
 }
 
@@ -141,37 +141,10 @@ private struct StebeSampleHomeTransport: RemoteArchiveHomeTransport {
         nil
     }
 
-    func ingestHealthBatch(
-        _ batch: Trawl_Health_HealthKitExportBatch
-    ) async throws -> Trawl_Health_HealthKitExportBatchIngestResponse {
-        var response = Trawl_Health_HealthKitExportBatchIngestResponse()
-        response.stagedImportBatchIdentifier = batch.clientBatchIdentifier
-        return response
-    }
-
-    func ingestRemindersBatch(
-        _ batch: Trawl_Reminders_RemindersExportBatch
-    ) async throws -> Trawl_Reminders_RemindersBatchIngestResponse {
-        var response = Trawl_Reminders_RemindersBatchIngestResponse()
-        response.batchIdentifier = batch.clientBatchIdentifier
-        return response
-    }
-
-    func ingestInboxBatch(
-        _ batch: Trawl_Inbox_InboxDropBatch,
-        timeout: TimeInterval
-    ) async throws -> Trawl_Inbox_InboxDropIngestResponse {
-        var response = Trawl_Inbox_InboxDropIngestResponse()
-        response.batchIdentifier = batch.clientBatchIdentifier
-        return response
-    }
-
-    func ingestLocationBatch(
-        _ batch: Trawl_Location_LocationExportBatch
-    ) async throws -> Trawl_Location_LocationBatchIngestResponse {
-        var response = Trawl_Location_LocationBatchIngestResponse()
-        response.batchIdentifier = batch.clientBatchIdentifier
-        return response
+    func mobileLogProgress(
+        source: MobileIngestSource, writerID: String, historical: Bool
+    ) async throws -> Trawl_App_MobileLogProgress {
+        throw TrawlClientError.remoteArchiveReadOnly
     }
 }
 
@@ -253,6 +226,11 @@ public final class MobileAppStore {
     private var pathMonitor: NWPathMonitor?
     private var lastNetworkPathSatisfied = false
     private var lastTailscaleTunnelUp = false
+    public private(set) var mobileLogProgress: [MobileIngestSource: Trawl_App_MobileLogProgress] = [:]
+    private var progressTask: Task<Void, Never>?
+    private var healthCollectionRequested = false
+    private var historyPausedForUpload = false
+    private var healthObserverCompletions: [() -> Void] = []
 
     #if canImport(HealthKit)
     private let healthStore: HKHealthStore?
@@ -296,24 +274,24 @@ public final class MobileAppStore {
         self.healthAnchorStore = try? HealthKitAnchorStore(baseDirectoryURL: outboxDirectory)
         if isSamplePreviewStore {
             self.inboxOutbox = DurableStreamIngestOutbox(
-                streamName: "inbox",
+                source: .inbox,
                 rootDirectory: outboxDirectory.appendingPathComponent("inbox", isDirectory: true),
                 diagnosticLog: diagnosticLog
             )
             self.remindersOutbox = DurableStreamIngestOutbox(
-                streamName: "reminders",
+                source: .reminders,
                 rootDirectory: outboxDirectory.appendingPathComponent("reminders", isDirectory: true),
                 diagnosticLog: diagnosticLog
             )
             self.locationOutbox = DurableStreamIngestOutbox(
-                streamName: "location",
+                source: .location,
                 rootDirectory: outboxDirectory.appendingPathComponent("location", isDirectory: true),
                 diagnosticLog: diagnosticLog
             )
         } else {
-            self.inboxOutbox = DurableStreamIngestOutbox(streamName: "inbox", diagnosticLog: diagnosticLog)
-            self.remindersOutbox = DurableStreamIngestOutbox(streamName: "reminders", diagnosticLog: diagnosticLog)
-            self.locationOutbox = DurableStreamIngestOutbox(streamName: "location", diagnosticLog: diagnosticLog)
+            self.inboxOutbox = DurableStreamIngestOutbox(source: .inbox, diagnosticLog: diagnosticLog)
+            self.remindersOutbox = DurableStreamIngestOutbox(source: .reminders, diagnosticLog: diagnosticLog)
+            self.locationOutbox = DurableStreamIngestOutbox(source: .location, diagnosticLog: diagnosticLog)
         }
 
         #if canImport(HealthKit)
@@ -422,7 +400,7 @@ public final class MobileAppStore {
             return .failed(error)
         }
         if healthDeliverySummary.pendingBatchCount > 0 {
-            return .queuedOffline(
+            return .queued(
                 pendingBatches: healthDeliverySummary.pendingBatchCount,
                 lastError: healthDeliverySummary.lastUploadFailureMessage
             )
@@ -430,7 +408,8 @@ public final class MobileAppStore {
         if healthHasMoreHistory {
             return .backfillIncomplete(summary: healthDeliverySummary)
         }
-        return .upToDate(summary: healthDeliverySummary)
+        if let message = healthDeliverySummary.lastUploadFailureMessage { return .failed(message) }
+        return .collectionChecked
     }
 
     // MARK: Deep links
@@ -575,6 +554,9 @@ public final class MobileAppStore {
             RemoteArchiveEndpointConfiguration(serverBaseURL: url, bearerToken: effectiveToken)
         )
         let freshStatus = try await candidate.status()
+        if transport?.endpointConfiguration != candidate.endpointConfiguration {
+            stopDelivery()
+        }
 
         let writeStatus = credentialStore.writeSecret(Data(effectiveToken.utf8), account: Self.tokenAccount(for: url))
         guard writeStatus == errSecSuccess else {
@@ -602,11 +584,20 @@ public final class MobileAppStore {
         await flushAllPendingOutboxes()
     }
 
+    private func stopDelivery() {
+        progressTask?.cancel()
+        progressTask = nil
+        mobileLogProgress.removeAll()
+        MobileLogUploads.cancel()
+    }
+
     public func forgetHome() {
+        stopDelivery()
         if let serverBaseURL {
             credentialStore.deleteSecret(account: Self.tokenAccount(for: serverBaseURL))
         }
         userDefaults.removeObject(forKey: Self.savedServerAddressKey)
+        userDefaults.removeObject(forKey: Self.legacySavedServerAddressKey)
         if !isSamplePreviewStore {
             OpenTrawlSharedContainer.mirrorServerAddressToSharedDefaults("")
         }
@@ -623,10 +614,12 @@ public final class MobileAppStore {
     public func refreshHomeStatus() async {
         await refreshOutboxSummary()
         guard let transport, !isRefreshingHomeStatus else { return }
+        let revision = connectionRevision
         isRefreshingHomeStatus = true
         defer { isRefreshingHomeStatus = false }
         do {
             let fresh = try await transport.status()
+            guard revision == connectionRevision else { return }
             homeStatus = fresh
             homeSources = HomeArchiveSourceSummary.summaries(from: fresh)
             homeStatusError = nil
@@ -666,6 +659,68 @@ public final class MobileAppStore {
         locationOutboxSummary = await locationOutbox.summary()
     }
 
+    // While visible, follow the last phone receipt through the Mac's import
+    // and index commits. No timers run in the background or when caught up.
+    public func followMobileLogProgress() {
+        guard !isSamplePreviewStore, !MobileLogUploads.isInBackground, let transport,
+              progressTask == nil else { return }
+        let revision = connectionRevision
+        progressTask = Task { [weak self] in
+            defer {
+                if !Task.isCancelled { self?.progressTask = nil }
+            }
+            var delay = 1
+            while let self, !Task.isCancelled, !MobileLogUploads.isInBackground, revision == self.connectionRevision {
+                let previous = self.mobileLogProgress
+                var latest: [MobileIngestSource: Trawl_App_MobileLogProgress] = [:]
+                for (source, outbox) in [(MobileIngestSource.inbox, self.inboxOutbox),
+                                         (.location, self.locationOutbox), (.reminders, self.remindersOutbox)] {
+                    if let progress = try? await outbox.logProgress(using: transport), progress.received > 0 {
+                        latest[source] = progress
+                    }
+                }
+                if let progress = try? await self.healthOutbox?.logProgress(using: transport), progress.received > 0 {
+                    latest[.health] = progress
+                }
+                guard !Task.isCancelled, revision == self.connectionRevision else { return }
+                self.mobileLogProgress = latest
+                let indexedNewRecords = latest.contains { (previous[$0.key]?.indexed ?? 0) < $0.value.indexed }
+                if indexedNewRecords { await self.refreshHomeStatus() }
+                let awaitingIndex = latest.contains { $0.value.indexed < $0.value.received }
+                let awaitingReceipt = self.inboxOutboxSummary.uploadedBatchCount > Int(latest[.inbox]?.received ?? 0)
+                    || self.locationOutboxSummary.uploadedBatchCount > Int(latest[.location]?.received ?? 0)
+                    || self.remindersOutboxSummary.uploadedBatchCount > Int(latest[.reminders]?.received ?? 0)
+                    || self.healthDeliverySummary.uploadedBatchCount > Int(latest[.health]?.received ?? 0)
+                guard awaitingIndex || awaitingReceipt else { break }
+                try? await Task.sleep(for: .seconds(delay))
+                delay = min(delay * 2, 30)
+            }
+        }
+    }
+
+    public func pauseMobileLogProgress() {
+        progressTask?.cancel()
+        progressTask = nil
+    }
+
+    public func mobileUploadFinished() async {
+        await refreshOutboxSummary()
+        followMobileLogProgress()
+        #if canImport(HealthKit)
+        resumeHistoryIfReady()
+        #endif
+    }
+
+    #if canImport(HealthKit)
+    private func resumeHistoryIfReady() {
+        guard historyPausedForUpload, !isHealthSyncRunning, !healthWaitingForUnlock,
+              !MobileLogUploads.isInBackground,
+              healthDeliverySummary.pendingBatchCount < HealthKitExportCollector.resumeHistoryBelowPendingBatchCount else { return }
+        historyPausedForUpload = false
+        Task { await self.syncHealthToHome(timeBudget: .seconds(30)) }
+    }
+    #endif
+
     public func flushAllPendingOutboxes() async {
         await flushPendingInboxBatches()
         await flushPendingRemindersBatches()
@@ -678,17 +733,7 @@ public final class MobileAppStore {
             inboxOutboxSummary = await inboxOutbox.summary()
             return
         }
-        let outcome = await inboxOutbox.drain(as: Trawl_Inbox_InboxDropBatch.self) { batch in
-            _ = try await transport.ingestInboxBatch(batch, timeout: 45)
-        }
-        switch outcome {
-        case .drained(_, _, let summary),
-             .skippedBusy(let summary),
-             .stoppedOffline(_, let summary),
-             .stoppedAuthOrScope(_, let summary),
-             .stoppedEndpointUnsupported(_, let summary):
-            inboxOutboxSummary = summary
-        }
+        inboxOutboxSummary = await inboxOutbox.drain(using: transport)
     }
 
     public func submitQuickInboxNote(title: String, body: String) async throws -> InboxDropSubmissionResult {
@@ -704,7 +749,6 @@ public final class MobileAppStore {
         let result = try await InboxDropSubmissionService.submit(
             drafts: [draft],
             deviceName: deviceDisplayName,
-            immediateUploadTimeout: 10,
             outbox: inboxOutbox,
             credentialStore: credentialStore
         )
@@ -762,17 +806,7 @@ public final class MobileAppStore {
             remindersOutboxSummary = await remindersOutbox.summary()
             return
         }
-        let outcome = await remindersOutbox.drain(as: Trawl_Reminders_RemindersExportBatch.self) { batch in
-            _ = try await transport.ingestRemindersBatch(batch)
-        }
-        switch outcome {
-        case .drained(_, _, let summary),
-             .skippedBusy(let summary),
-             .stoppedOffline(_, let summary),
-             .stoppedAuthOrScope(_, let summary),
-             .stoppedEndpointUnsupported(_, let summary):
-            remindersOutboxSummary = summary
-        }
+        remindersOutboxSummary = await remindersOutbox.drain(using: transport)
     }
 
     public func setLocationTrackingEnabled(_ enabled: Bool) {
@@ -798,17 +832,7 @@ public final class MobileAppStore {
             locationOutboxSummary = await locationOutbox.summary()
             return
         }
-        let outcome = await locationOutbox.drain(as: Trawl_Location_LocationExportBatch.self) { batch in
-            _ = try await transport.ingestLocationBatch(batch)
-        }
-        switch outcome {
-        case .drained(_, _, let summary),
-             .skippedBusy(let summary),
-             .stoppedOffline(_, let summary),
-             .stoppedAuthOrScope(_, let summary),
-             .stoppedEndpointUnsupported(_, let summary):
-            locationOutboxSummary = summary
-        }
+        locationOutboxSummary = await locationOutbox.drain(using: transport)
     }
 
     #if canImport(CoreLocation) && os(iOS)
@@ -831,27 +855,7 @@ public final class MobileAppStore {
             await refreshOutboxSummary()
             return
         }
-        let before = await healthOutbox.currentSummary()
-        guard before.pendingBatchCount > 0 else {
-            healthDeliverySummary = before
-            return
-        }
-        await diagnosticLog.record(category: "upload", message: "drain started pending=\(before.pendingBatchCount)")
-        let summary = await healthOutbox.drain(using: transport) { [weak self] progress in
-            await MainActor.run {
-                self?.healthDeliverySummary = progress
-                if self?.isHealthSyncRunning == true {
-                    self?.healthSyncHeadline = "Uploading to \(self?.homeHostName ?? "Mac")"
-                    self?.healthSyncDetail = "\(progress.uploadedBatchCount.formatted()) uploaded · \(progress.pendingBatchCount.formatted()) remaining"
-                }
-            }
-        }
-        healthDeliverySummary = summary
-        if let failure = summary.lastUploadFailureMessage, !failure.isEmpty {
-            await diagnosticLog.record(category: "upload", message: "drain paused pending=\(summary.pendingBatchCount) uploaded=\(summary.uploadedBatchCount) error=\(failure)")
-        } else {
-            await diagnosticLog.record(category: "upload", message: "drain completed pending=\(summary.pendingBatchCount) uploaded=\(summary.uploadedBatchCount)")
-        }
+        healthDeliverySummary = await healthOutbox.drain(using: transport)
     }
 
     public func enableHealthPushAndSync() async {
@@ -878,10 +882,14 @@ public final class MobileAppStore {
         reconcileFullDailyHistory: Bool = false
     ) async {
         #if canImport(HealthKit)
-        guard let healthStore, let healthOutbox, let healthAnchorStore else { return }
+        guard let healthStore, let healthOutbox, let healthAnchorStore else {
+            healthSyncError = "Apple Health storage is unavailable."
+            return
+        }
         guard isHealthPushEnabled, !isHealthSyncRunning else { return }
 
         isHealthSyncRunning = true
+        historyPausedForUpload = false
         healthSyncError = nil
         setHealthWaitingForUnlock(false)
         healthSyncHeadline = "Reading Apple Health"
@@ -890,19 +898,16 @@ public final class MobileAppStore {
         defer {
             isHealthSyncRunning = false
             healthSyncFraction = nil
+            if healthCollectionRequested {
+                healthCollectionRequested = false
+                Task { await self.processHealthChanges() }
+            } else {
+                resumeHistoryIfReady()
+            }
         }
 
         let collector = HealthKitExportCollector(healthStore: healthStore, deviceName: deviceDisplayName)
         do {
-            // Drain any already-queued batches first if connected so prior offline
-            // backlogs start flowing immediately.
-            var drainReachable = isConnectedToHome
-            if drainReachable {
-                await flushPendingHealthBatches()
-                if healthDeliverySummary.lastUploadFailureMessage != nil {
-                    drainReachable = false
-                }
-            }
             let passResult = try await collector.collectDeltasIntoOutbox(
                 anchorStore: healthAnchorStore,
                 outbox: healthOutbox,
@@ -910,12 +915,7 @@ public final class MobileAppStore {
                 timeBudget: timeBudget,
                 reconcileFullDailyHistory: reconcileFullDailyHistory,
                 onDrainCheckpoint: { [weak self] in
-                    guard let self else { return }
-                    let shouldTry = await MainActor.run {
-                        self.isConnectedToHome && self.healthDeliverySummary.lastUploadFailureMessage == nil
-                    }
-                    guard shouldTry else { return }
-                    await self.flushPendingHealthBatches()
+                    Task { @MainActor [weak self] in await self?.flushPendingHealthBatches() }
                 },
                 onProgress: { [weak self] progress in
                     await MainActor.run {
@@ -925,18 +925,11 @@ public final class MobileAppStore {
                     }
                 }
             )
+            historyPausedForUpload = passResult.historyPausedForUpload
             setHealthWaitingForUnlock(passResult.waitingForDeviceUnlock)
             setHealthHasMoreHistory(passResult.moreHistoryRemaining)
-            if isConnectedToHome {
-                healthSyncHeadline = "Uploading to \(homeHostName)"
-                healthSyncDetail = "Sending queued Health batches"
-                await flushPendingHealthBatches()
-            } else {
-                await refreshOutboxSummary()
-            }
-            if passResult.spooledBatchCount > 0 {
-                await refreshHomeStatus()
-            }
+            await flushPendingHealthBatches()
+            followMobileLogProgress()
         } catch is CancellationError {
             await diagnosticLog.record(category: "health", message: "sync cancelled")
             await refreshOutboxSummary()
@@ -954,6 +947,19 @@ public final class MobileAppStore {
         await syncHealthToHome(reconcileFullDailyHistory: true)
     }
 
+    // Coalesce notifications arriving during a read into one subsequent pass.
+    // HealthKit completion refers to collection, independent of network delivery.
+    private func processHealthChanges() async {
+        if isHealthSyncRunning {
+            healthCollectionRequested = true
+            return
+        }
+        let completions = healthObserverCompletions
+        healthObserverCompletions.removeAll()
+        await syncHealthToHome(timeBudget: .seconds(20))
+        for completion in completions { completion() }
+    }
+
     public func startHealthKitBackgroundObservers() {
         #if canImport(HealthKit)
         guard let healthStore, !observingHealthKit, isHealthPushEnabled else { return }
@@ -967,8 +973,9 @@ public final class MobileAppStore {
                 }
                 nonisolated(unsafe) let completion = completion
                 Task { @MainActor in
-                    await self?.syncHealthToHome(timeBudget: .seconds(20))
-                    completion()
+                    guard let self else { completion(); return }
+                    self.healthObserverCompletions.append(completion)
+                    await self.processHealthChanges()
                 }
             }
             healthStore.execute(query)
@@ -1010,6 +1017,7 @@ public final class MobileAppStore {
                     || (remindersSummary.lastUploadFailureMessage != nil)
                     || (locationSummary.lastUploadFailureMessage != nil)
                 let becameReachable = !wasSatisfied || (!wasTailscaleUp && isTailscaleUp)
+                if becameReachable { self.followMobileLogProgress() }
                 if totalPending > 0 && (becameReachable || hadFailure) {
                     await self.diagnosticLog.record(category: "network", message: "network/Tailscale satisfied; draining \(totalPending) pending batches across all streams")
                     await self.flushAllPendingOutboxes()
@@ -1023,7 +1031,7 @@ public final class MobileAppStore {
     public func handleProtectedDataDidBecomeAvailable() {
         guard healthWaitingForUnlock, isHealthPushEnabled else { return }
         setHealthWaitingForUnlock(false)
-        Task { await syncHealthToHome() }
+        Task { await processHealthChanges() }
     }
 
     // MARK: Stebe deterministic sample constructors

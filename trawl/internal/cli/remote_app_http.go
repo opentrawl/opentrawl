@@ -4,9 +4,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
-
 	"time"
 
 	health "github.com/opentrawl/opentrawl/trawlers/health"
@@ -18,6 +18,7 @@ import (
 	reminders "github.com/opentrawl/opentrawl/trawlers/reminders"
 	reminderscontract "github.com/opentrawl/opentrawl/trawlers/reminders/proto/trawl/reminders"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	"github.com/opentrawl/opentrawl/trawlkit/mobilelog"
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
 	photo "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/photo"
@@ -208,7 +209,7 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppOpen(
 		agentRuntime.failRemoteAppRequest(response, http.StatusForbidden, "source is not allowed by this access token")
 		return
 	}
-	stripServerLocalPicturePathFromRemoteAppOpenResponse(openResponse)
+	stripServerLocalPathsFromRemoteAppOpenResponse(openResponse)
 	openResponse.RequestedTrawlLink = requestedTrawlLink
 	_ = agentRuntime.finishLogRun(outcomeExit(openResponse.GetOutcome()))
 	writeAppProtobufHTTPResponse(response, openResponse)
@@ -220,7 +221,7 @@ func (r *Runtime) failRemoteAppRequest(response http.ResponseWriter, statusCode 
 	writeMCPHTTPError(response, statusCode, message)
 }
 
-func stripServerLocalPicturePathFromRemoteAppOpenResponse(openResponse *open.OpenResponse) {
+func stripServerLocalPathsFromRemoteAppOpenResponse(openResponse *open.OpenResponse) {
 	record := openResponse.GetRecord()
 	if record == nil {
 		return
@@ -229,7 +230,18 @@ func stripServerLocalPicturePathFromRemoteAppOpenResponse(openResponse *open.Ope
 		photoRecord.CachedPictureFilePath = ""
 	}
 	detail := record.GetTrawlerSpecificOpenedRecordPresentation().GetDetailPresentation()
-	if detail == nil || trawlkit.RegisteredTrawlerIdentityText(record.GetRecordTrawler()) != "photos" {
+	if detail == nil {
+		return
+	}
+	source := trawlkit.RegisteredTrawlerIdentityText(record.GetRecordTrawler())
+	if source == "inbox" {
+		detail.FieldsInDisplayOrder = slices.DeleteFunc(detail.FieldsInDisplayOrder, func(field *presentation.TrawlerSpecificCommandDetailPresentationField) bool {
+			return field.GetFieldDisplayName() == "Original file" || field.GetFieldDisplayName() == "Item ID"
+		})
+		detail.NextCommandsInDisplayOrder = nil
+		return
+	}
+	if source != "photos" {
 		return
 	}
 	for _, field := range detail.GetFieldsInDisplayOrder() {
@@ -452,45 +464,34 @@ func writeAppProtobufHTTPResponse(response http.ResponseWriter, message proto.Me
 	_, _ = response.Write(payload)
 }
 
-func (handler *agentMCPHTTPHandler) handleRemoteAppIngestHealth(
-	response http.ResponseWriter,
-	request *http.Request,
-	scope agentSourceScope,
-) {
-	if request.Method != http.MethodPost {
-		response.Header().Set("Allow", http.MethodPost)
-		writeMCPHTTPError(response, http.StatusMethodNotAllowed, "health ingest endpoint takes POST")
+// The caller can inspect its own upload progress with ingest permission alone.
+// Log progress contains no archive contents or identifiers for other writers.
+func (handler *agentMCPHTTPHandler) mobileLogProgress(response http.ResponseWriter, request *http.Request, scope agentSourceScope) {
+	source := strings.TrimPrefix(request.URL.Path, "/app/ingest/")
+	if !scope.allowsIngestSource(source) {
+		writeMCPHTTPError(response, http.StatusForbidden, "this access token cannot ingest this source")
 		return
 	}
-	if !scope.allowsIngestSource("health") {
-		writeMCPHTTPError(response, http.StatusForbidden, "this access token is read-only and cannot ingest health batches")
+	query := request.URL.Query()
+	historical, err := strconv.ParseBool(query.Get("historical"))
+	stream := mobilelog.Stream{WriterID: query.Get("writer"), Historical: historical}
+	if err != nil || !stream.Valid() || (historical && source != "health") {
+		writeMCPHTTPError(response, http.StatusBadRequest, "invalid mobile log")
 		return
 	}
-	contentType := strings.ToLower(strings.TrimSpace(strings.Split(request.Header.Get("Content-Type"), ";")[0]))
-	if contentType != remoteAppProtobufMimeType {
-		writeMCPHTTPError(response, http.StatusUnsupportedMediaType, "Content-Type must be application/x-protobuf")
-		return
-	}
-	limitedBody, err := io.ReadAll(io.LimitReader(request.Body, remoteAppMaxIngestBytes+1))
+	progress, err := trawlkit.MobileLogProgress(request.Context(), handler.service.stateRoot, trawlkit.NewRegisteredTrawlerIdentity(source), stream)
 	if err != nil {
-		writeMCPHTTPError(response, http.StatusBadRequest, "could not read request body")
+		writeMCPHTTPError(response, http.StatusServiceUnavailable, "cannot read mobile log progress")
 		return
 	}
-	if len(limitedBody) == 0 {
-		writeMCPHTTPError(response, http.StatusBadRequest, "health ingest batch is empty")
-		return
-	}
-	if len(limitedBody) > remoteAppMaxIngestBytes {
-		writeMCPHTTPError(response, http.StatusRequestEntityTooLarge, "health ingest batch exceeded 16 MiB limit")
-		return
-	}
+	writeAppProtobufHTTPResponse(response, progress)
+}
 
+func (handler *agentMCPHTTPHandler) handleRemoteAppIngestHealth(response http.ResponseWriter, request *http.Request, scope agentSourceScope) {
 	batch := &healthcontract.HealthKitExportBatch{}
-	if err := proto.Unmarshal(limitedBody, batch); err != nil {
-		writeMCPHTTPError(response, http.StatusBadRequest, "health ingest payload is not a valid HealthKitExportBatch protobuf")
+	if !readRemoteAppIngestProtobufPayload(response, request, scope, "health", remoteAppMaxIngestBytes, batch, "HealthKitExportBatch") {
 		return
 	}
-
 	stateRoot, err := trawlkit.ResolveStateRoot(handler.service.stateRoot)
 	if err != nil {
 		writeMCPHTTPError(response, http.StatusInternalServerError, "archive state directory could not be resolved")
@@ -499,18 +500,12 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppIngestHealth(
 	importsDir := health.HealthImportsDirectoryForStateRoot(stateRoot)
 	batchID, duplicate, err := health.StageHealthKitExportBatchBinaryImport(importsDir, batch)
 	if err != nil {
-		if errors.Is(err, health.ErrInvalidHealthKitBatch) {
-			writeMCPHTTPError(response, http.StatusBadRequest, err.Error())
-			return
-		}
-		writeMCPHTTPError(response, http.StatusInternalServerError, "could not store health ingest batch on the archive Mac")
+		writeMobileLogError(response, "health", health.ErrInvalidHealthKitBatch, err)
 		return
 	}
-	if !duplicate {
-		handler.service.scheduleCoalescedTrawlerUpdate("health")
-	}
-
+	handler.service.scheduleCoalescedTrawlerUpdate("health")
 	writeAppProtobufHTTPResponse(response, &healthcontract.HealthKitExportBatchIngestResponse{
+		LogPosition:                   batch.GetLogPosition(),
 		StagedImportBatchIdentifier:   batchID,
 		DuplicateBatchAlreadyReceived: duplicate,
 		StagedSampleCount:             int64(len(batch.GetSamples())),
@@ -520,6 +515,17 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppIngestHealth(
 		StagedElectrocardiogramCount:  int64(len(batch.GetElectrocardiograms())),
 		StagedDeletedSampleCount:      int64(len(batch.GetDeletedHealthkitSampleUuids())),
 	})
+}
+
+func writeMobileLogError(response http.ResponseWriter, source string, invalidBatch, err error) {
+	switch {
+	case errors.Is(err, mobilelog.ErrInvalidPosition), errors.Is(err, invalidBatch):
+		writeMCPHTTPError(response, http.StatusBadRequest, err.Error())
+	case errors.Is(err, mobilelog.ErrMissingPredecessor), errors.Is(err, mobilelog.ErrSequenceConflict):
+		writeMCPHTTPError(response, http.StatusConflict, err.Error())
+	default:
+		writeMCPHTTPError(response, http.StatusInternalServerError, "could not store "+source+" ingest batch on the archive Mac")
+	}
 }
 
 func readRemoteAppIngestProtobufPayload(
@@ -532,7 +538,7 @@ func readRemoteAppIngestProtobufPayload(
 	payloadTypeName string,
 ) bool {
 	if request.Method != http.MethodPost {
-		response.Header().Set("Allow", http.MethodPost)
+		response.Header().Set("Allow", "GET, POST")
 		writeMCPHTTPError(response, http.StatusMethodNotAllowed, sourceIdentity+" ingest endpoint takes POST")
 		return false
 	}
@@ -584,17 +590,12 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppIngestReminders(
 	importsDir := reminders.RemindersImportsDirectoryForStateRoot(stateRoot)
 	batchID, duplicate, err := reminders.StageRemindersExportBatchBinaryImport(importsDir, batch)
 	if err != nil {
-		if errors.Is(err, reminders.ErrInvalidRemindersBatch) {
-			writeMCPHTTPError(response, http.StatusBadRequest, err.Error())
-			return
-		}
-		writeMCPHTTPError(response, http.StatusInternalServerError, "could not store reminders ingest batch on the archive Mac")
+		writeMobileLogError(response, "reminders", reminders.ErrInvalidRemindersBatch, err)
 		return
 	}
-	if !duplicate {
-		handler.service.scheduleCoalescedTrawlerUpdate("reminders")
-	}
+	handler.service.scheduleCoalescedTrawlerUpdate("reminders")
 	writeAppProtobufHTTPResponse(response, &reminderscontract.RemindersBatchIngestResponse{
+		LogPosition:           batch.GetLogPosition(),
 		BatchIdentifier:       batchID,
 		Duplicate:             duplicate,
 		AcceptedListCount:     int64(len(batch.GetLists())),
@@ -622,17 +623,12 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppIngestInbox(
 	importsDir := inbox.InboxImportsDirectoryForStateRoot(stateRoot)
 	batchID, duplicate, err := inbox.StageInboxDropBatchBinaryImport(importsDir, batch)
 	if err != nil {
-		if errors.Is(err, inbox.ErrInvalidInboxBatch) {
-			writeMCPHTTPError(response, http.StatusBadRequest, err.Error())
-			return
-		}
-		writeMCPHTTPError(response, http.StatusInternalServerError, "could not store inbox ingest batch on the archive Mac")
+		writeMobileLogError(response, "inbox", inbox.ErrInvalidInboxBatch, err)
 		return
 	}
-	if !duplicate {
-		handler.service.scheduleCoalescedTrawlerUpdate("inbox")
-	}
+	handler.service.scheduleCoalescedTrawlerUpdate("inbox")
 	writeAppProtobufHTTPResponse(response, &inboxcontract.InboxDropIngestResponse{
+		LogPosition:       batch.GetLogPosition(),
 		BatchIdentifier:   batchID,
 		Duplicate:         duplicate,
 		AcceptedItemCount: int64(len(batch.GetItems())),
@@ -659,17 +655,12 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppIngestLocation(
 	importsDir := location.LocationImportsDirectoryForStateRoot(stateRoot)
 	batchID, duplicate, err := location.StageLocationExportBatchBinaryImport(importsDir, batch)
 	if err != nil {
-		if errors.Is(err, location.ErrInvalidLocationBatch) {
-			writeMCPHTTPError(response, http.StatusBadRequest, err.Error())
-			return
-		}
-		writeMCPHTTPError(response, http.StatusInternalServerError, "could not store location ingest batch on the archive Mac")
+		writeMobileLogError(response, "location", location.ErrInvalidLocationBatch, err)
 		return
 	}
-	if !duplicate {
-		handler.service.scheduleCoalescedTrawlerUpdate("location")
-	}
+	handler.service.scheduleCoalescedTrawlerUpdate("location")
 	writeAppProtobufHTTPResponse(response, &locationcontract.LocationBatchIngestResponse{
+		LogPosition:        batch.GetLogPosition(),
 		BatchIdentifier:    batchID,
 		Duplicate:          duplicate,
 		AcceptedPointCount: int64(len(batch.GetPoints())),

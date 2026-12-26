@@ -24,3 +24,12 @@ message TrawlerArchiveUpdateEvent {
     trawl.federation.FederatedTrawlerArchiveUpdateOperation result = 2;
   }
 }
+
+// Contiguous positions for a single writer, source and lane.
+message MobileLogProgress {
+  uint64 received = 1;
+  uint64 applied = 2;
+  uint64 indexed = 3;
+  string writer_id = 4;
+  bool historical = 5;
+}

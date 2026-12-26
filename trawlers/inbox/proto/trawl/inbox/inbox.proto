@@ -5,6 +5,7 @@ syntax = "proto3";
 package trawl.inbox;
 
 import "google/protobuf/timestamp.proto";
+import "trawl/identity/identity.proto";
 
 option go_package = "github.com/opentrawl/opentrawl/trawlers/inbox/proto/trawl/inbox;inbox";
 
@@ -34,6 +35,7 @@ message InboxDropBatch {
   string device_name = 2;
   google.protobuf.Timestamp exported_at = 3;
   repeated InboxDropItem items = 4;
+  trawl.identity.MobileLogPosition log_position = 5;
 }
 
 // InboxDropIngestResponse confirms that the archive Mac validated and durably
@@ -43,4 +45,5 @@ message InboxDropIngestResponse {
   bool duplicate = 2;
   int64 accepted_item_count = 3;
   google.protobuf.Timestamp received_at = 4;
+  trawl.identity.MobileLogPosition log_position = 5;
 }

@@ -7,19 +7,9 @@ import TrawlClient
 /// or sealed cloud home implementing the same contract).
 public protocol RemoteArchiveHomeTransport: TrawlClient, Sendable {
     var endpointConfiguration: RemoteArchiveEndpointConfiguration { get }
-    func ingestHealthBatch(
-        _ batch: Trawl_Health_HealthKitExportBatch
-    ) async throws -> Trawl_Health_HealthKitExportBatchIngestResponse
-    func ingestRemindersBatch(
-        _ batch: Trawl_Reminders_RemindersExportBatch
-    ) async throws -> Trawl_Reminders_RemindersBatchIngestResponse
-    func ingestInboxBatch(
-        _ batch: Trawl_Inbox_InboxDropBatch,
-        timeout: TimeInterval
-    ) async throws -> Trawl_Inbox_InboxDropIngestResponse
-    func ingestLocationBatch(
-        _ batch: Trawl_Location_LocationExportBatch
-    ) async throws -> Trawl_Location_LocationBatchIngestResponse
+    func mobileLogProgress(
+        source: MobileIngestSource, writerID: String, historical: Bool
+    ) async throws -> Trawl_App_MobileLogProgress
 }
 
 extension HTTPTrawlClient: RemoteArchiveHomeTransport {

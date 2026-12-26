@@ -115,7 +115,7 @@ func TestStripServerLocalPicturePathNormalizesRemotePhotoPictureField(t *testing
 				},
 			},
 		}
-		stripServerLocalPicturePathFromRemoteAppOpenResponse(response)
+		stripServerLocalPathsFromRemoteAppOpenResponse(response)
 		got := response.GetRecord().GetTrawlerSpecificOpenedRecordPresentation().GetDetailPresentation().GetFieldsInDisplayOrder()[0].GetFieldValue().GetText()
 		if got != "Available via remote photo endpoint." {
 			t.Fatalf("initial %q -> got %q, want %q", initialText, got, "Available via remote photo endpoint.")

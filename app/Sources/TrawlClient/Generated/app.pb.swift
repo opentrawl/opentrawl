@@ -115,6 +115,27 @@ public nonisolated struct Trawl_App_TrawlerArchiveUpdateEvent: Sendable {
   public init() {}
 }
 
+/// Contiguous positions for a single writer, source and lane.
+public nonisolated struct Trawl_App_MobileLogProgress: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var received: UInt64 = 0
+
+  public var applied: UInt64 = 0
+
+  public var indexed: UInt64 = 0
+
+  public var writerID: String = String()
+
+  public var historical: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "trawl.app"
@@ -224,6 +245,56 @@ nonisolated extension Trawl_App_TrawlerArchiveUpdateEvent: SwiftProtobuf.Message
 
   public static func ==(lhs: Trawl_App_TrawlerArchiveUpdateEvent, rhs: Trawl_App_TrawlerArchiveUpdateEvent) -> Bool {
     if lhs.kind != rhs.kind {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Trawl_App_MobileLogProgress: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".MobileLogProgress"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}received\0\u{1}applied\0\u{1}indexed\0\u{3}writer_id\0\u{1}historical\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt64Field(value: &self.received) }()
+      case 2: try { try decoder.decodeSingularUInt64Field(value: &self.applied) }()
+      case 3: try { try decoder.decodeSingularUInt64Field(value: &self.indexed) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.writerID) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.historical) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.received != 0 {
+      try visitor.visitSingularUInt64Field(value: self.received, fieldNumber: 1)
+    }
+    if self.applied != 0 {
+      try visitor.visitSingularUInt64Field(value: self.applied, fieldNumber: 2)
+    }
+    if self.indexed != 0 {
+      try visitor.visitSingularUInt64Field(value: self.indexed, fieldNumber: 3)
+    }
+    if !self.writerID.isEmpty {
+      try visitor.visitSingularStringField(value: self.writerID, fieldNumber: 4)
+    }
+    if self.historical != false {
+      try visitor.visitSingularBoolField(value: self.historical, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Trawl_App_MobileLogProgress, rhs: Trawl_App_MobileLogProgress) -> Bool {
+    if lhs.received != rhs.received {return false}
+    if lhs.applied != rhs.applied {return false}
+    if lhs.indexed != rhs.indexed {return false}
+    if lhs.writerID != rhs.writerID {return false}
+    if lhs.historical != rhs.historical {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

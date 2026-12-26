@@ -206,6 +206,83 @@ func (*TrawlerArchiveUpdateEvent_Progress) isTrawlerArchiveUpdateEvent_Kind() {}
 
 func (*TrawlerArchiveUpdateEvent_Result) isTrawlerArchiveUpdateEvent_Kind() {}
 
+// Contiguous positions for a single writer, source and lane.
+type MobileLogProgress struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Received      uint64                 `protobuf:"varint,1,opt,name=received,proto3" json:"received,omitempty"`
+	Applied       uint64                 `protobuf:"varint,2,opt,name=applied,proto3" json:"applied,omitempty"`
+	Indexed       uint64                 `protobuf:"varint,3,opt,name=indexed,proto3" json:"indexed,omitempty"`
+	WriterId      string                 `protobuf:"bytes,4,opt,name=writer_id,json=writerId,proto3" json:"writer_id,omitempty"`
+	Historical    bool                   `protobuf:"varint,5,opt,name=historical,proto3" json:"historical,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MobileLogProgress) Reset() {
+	*x = MobileLogProgress{}
+	mi := &file_trawl_app_app_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MobileLogProgress) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MobileLogProgress) ProtoMessage() {}
+
+func (x *MobileLogProgress) ProtoReflect() protoreflect.Message {
+	mi := &file_trawl_app_app_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MobileLogProgress.ProtoReflect.Descriptor instead.
+func (*MobileLogProgress) Descriptor() ([]byte, []int) {
+	return file_trawl_app_app_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *MobileLogProgress) GetReceived() uint64 {
+	if x != nil {
+		return x.Received
+	}
+	return 0
+}
+
+func (x *MobileLogProgress) GetApplied() uint64 {
+	if x != nil {
+		return x.Applied
+	}
+	return 0
+}
+
+func (x *MobileLogProgress) GetIndexed() uint64 {
+	if x != nil {
+		return x.Indexed
+	}
+	return 0
+}
+
+func (x *MobileLogProgress) GetWriterId() string {
+	if x != nil {
+		return x.WriterId
+	}
+	return ""
+}
+
+func (x *MobileLogProgress) GetHistorical() bool {
+	if x != nil {
+		return x.Historical
+	}
+	return false
+}
+
 var File_trawl_app_app_proto protoreflect.FileDescriptor
 
 const file_trawl_app_app_proto_rawDesc = "" +
@@ -217,7 +294,15 @@ const file_trawl_app_app_proto_rawDesc = "" +
 	"\x19TrawlerArchiveUpdateEvent\x12E\n" +
 	"\bprogress\x18\x01 \x01(\v2'.trawl.app.TrawlerArchiveUpdateProgressH\x00R\bprogress\x12R\n" +
 	"\x06result\x18\x02 \x01(\v28.trawl.federation.FederatedTrawlerArchiveUpdateOperationH\x00R\x06resultB\x06\n" +
-	"\x04kind*~\n" +
+	"\x04kind\"\xa0\x01\n" +
+	"\x11MobileLogProgress\x12\x1a\n" +
+	"\breceived\x18\x01 \x01(\x04R\breceived\x12\x18\n" +
+	"\aapplied\x18\x02 \x01(\x04R\aapplied\x12\x18\n" +
+	"\aindexed\x18\x03 \x01(\x04R\aindexed\x12\x1b\n" +
+	"\twriter_id\x18\x04 \x01(\tR\bwriterId\x12\x1e\n" +
+	"\n" +
+	"historical\x18\x05 \x01(\bR\n" +
+	"historical*~\n" +
 	"\x11ArchiveBuildPhase\x12#\n" +
 	"\x1fARCHIVE_BUILD_PHASE_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cARCHIVE_BUILD_PHASE_BUILDING\x10\x01\x12\"\n" +
@@ -236,19 +321,20 @@ func file_trawl_app_app_proto_rawDescGZIP() []byte {
 }
 
 var file_trawl_app_app_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_trawl_app_app_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_trawl_app_app_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_trawl_app_app_proto_goTypes = []any{
 	(ArchiveBuildPhase)(0),                                    // 0: trawl.app.ArchiveBuildPhase
 	(*TrawlerArchiveUpdateProgress)(nil),                      // 1: trawl.app.TrawlerArchiveUpdateProgress
 	(*TrawlerArchiveUpdateEvent)(nil),                         // 2: trawl.app.TrawlerArchiveUpdateEvent
-	(*identity.RegisteredTrawlerIdentity)(nil),                // 3: trawl.identity.RegisteredTrawlerIdentity
-	(*federation.FederatedTrawlerArchiveUpdateOperation)(nil), // 4: trawl.federation.FederatedTrawlerArchiveUpdateOperation
+	(*MobileLogProgress)(nil),                                 // 3: trawl.app.MobileLogProgress
+	(*identity.RegisteredTrawlerIdentity)(nil),                // 4: trawl.identity.RegisteredTrawlerIdentity
+	(*federation.FederatedTrawlerArchiveUpdateOperation)(nil), // 5: trawl.federation.FederatedTrawlerArchiveUpdateOperation
 }
 var file_trawl_app_app_proto_depIdxs = []int32{
-	3, // 0: trawl.app.TrawlerArchiveUpdateProgress.updating_trawler:type_name -> trawl.identity.RegisteredTrawlerIdentity
+	4, // 0: trawl.app.TrawlerArchiveUpdateProgress.updating_trawler:type_name -> trawl.identity.RegisteredTrawlerIdentity
 	0, // 1: trawl.app.TrawlerArchiveUpdateProgress.phase:type_name -> trawl.app.ArchiveBuildPhase
 	1, // 2: trawl.app.TrawlerArchiveUpdateEvent.progress:type_name -> trawl.app.TrawlerArchiveUpdateProgress
-	4, // 3: trawl.app.TrawlerArchiveUpdateEvent.result:type_name -> trawl.federation.FederatedTrawlerArchiveUpdateOperation
+	5, // 3: trawl.app.TrawlerArchiveUpdateEvent.result:type_name -> trawl.federation.FederatedTrawlerArchiveUpdateOperation
 	4, // [4:4] is the sub-list for method output_type
 	4, // [4:4] is the sub-list for method input_type
 	4, // [4:4] is the sub-list for extension type_name
@@ -271,7 +357,7 @@ func file_trawl_app_app_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_trawl_app_app_proto_rawDesc), len(file_trawl_app_app_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

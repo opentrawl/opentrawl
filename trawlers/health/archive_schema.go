@@ -19,15 +19,16 @@ import (
 	"time"
 
 	contract "github.com/opentrawl/opentrawl/trawlers/health/proto/trawl/health"
+	"github.com/opentrawl/opentrawl/trawlkit"
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-const healthArchiveSchema = `
+const healthArchiveSchema = trawlkit.ArchiveIndexOriginSchema + `
 CREATE TABLE IF NOT EXISTS health_samples (
-  content_hash TEXT PRIMARY KEY,
-  sample_uuid TEXT NOT NULL DEFAULT '',
+  content_hash TEXT NOT NULL,
+  sample_uuid TEXT COLLATE NOCASE NOT NULL DEFAULT '',
   healthkit_type TEXT NOT NULL,
   calendar_date TEXT NOT NULL,
   start_unix INTEGER NOT NULL,
@@ -41,12 +42,79 @@ CREATE TABLE IF NOT EXISTS health_samples (
   source_version TEXT NOT NULL DEFAULT '',
   device TEXT NOT NULL DEFAULT '',
   metadata_json TEXT NOT NULL DEFAULT '',
-  import_origin TEXT NOT NULL DEFAULT ''
+  import_origin TEXT NOT NULL DEFAULT '',
+  utc_offset_from_device_time_zone INTEGER NOT NULL DEFAULT 0,
+  event_reference TEXT GENERATED ALWAYS AS (
+    CASE WHEN healthkit_type GLOB 'HKCategoryTypeIdentifier*' AND healthkit_type NOT IN (
+      'HKCategoryTypeIdentifierSleepAnalysis', 'HKCategoryTypeIdentifierAppleStandHour',
+      'HKCategoryTypeIdentifierHandwashingEvent', 'HKCategoryTypeIdentifierToothbrushingEvent'
+    ) THEN 'health:event/' || coalesce(nullif(lower(sample_uuid),''), content_hash) END
+  ) VIRTUAL
 );
 CREATE INDEX IF NOT EXISTS idx_health_samples_type_start ON health_samples(healthkit_type, start_unix DESC);
 CREATE INDEX IF NOT EXISTS idx_health_samples_type_date ON health_samples(healthkit_type, calendar_date DESC);
-CREATE INDEX IF NOT EXISTS idx_health_samples_date ON health_samples(calendar_date DESC);
-CREATE INDEX IF NOT EXISTS idx_health_samples_uuid ON health_samples(sample_uuid);
+CREATE UNIQUE INDEX IF NOT EXISTS health_sample_identity ON health_samples(sample_uuid) WHERE sample_uuid != '';
+CREATE UNIQUE INDEX IF NOT EXISTS health_xml_sample_identity ON health_samples(content_hash) WHERE sample_uuid = '';
+CREATE INDEX IF NOT EXISTS health_notable_events ON health_samples(event_reference) WHERE event_reference IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS health_deleted_uuids (
+  sample_uuid TEXT COLLATE NOCASE PRIMARY KEY
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS health_daily_samples (
+  calendar_date TEXT NOT NULL,
+  healthkit_type TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  sample_count INTEGER NOT NULL,
+  sum_value REAL,
+  average_value REAL,
+  minimum_value REAL,
+  maximum_value REAL,
+  total_seconds INTEGER NOT NULL,
+  newest_start_unix INTEGER NOT NULL,
+  PRIMARY KEY(calendar_date, healthkit_type)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS health_statistics_coverage (
+  healthkit_type TEXT NOT NULL,
+  first_date TEXT NOT NULL,
+  last_date TEXT NOT NULL,
+  PRIMARY KEY(healthkit_type,first_date)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS health_changed_metrics (
+  calendar_date TEXT NOT NULL,
+  healthkit_type TEXT NOT NULL,
+  PRIMARY KEY(calendar_date, healthkit_type)
+) WITHOUT ROWID;
+
+-- Replacing a reference gives it the next revision. Keep only the last
+-- change, including deletions, until the archive itself is removed.
+CREATE TABLE IF NOT EXISTS health_index_changes (
+  revision INTEGER PRIMARY KEY,
+  reference TEXT NOT NULL UNIQUE,
+  calendar_date TEXT
+);
+
+-- An XML export lacks UUIDs. Prefer identified samples in either import
+-- order, without conflating distinct objects that share a measurement.
+CREATE TRIGGER IF NOT EXISTS health_skip_duplicate_xml BEFORE INSERT ON health_samples
+WHEN NEW.sample_uuid = '' AND EXISTS (
+  SELECT 1 FROM health_samples WHERE healthkit_type = NEW.healthkit_type
+    AND start_unix = NEW.start_unix AND content_hash = NEW.content_hash
+) BEGIN
+  SELECT RAISE(IGNORE);
+END;
+
+CREATE TRIGGER IF NOT EXISTS health_sample_insert AFTER INSERT ON health_samples BEGIN
+  DELETE FROM health_samples WHERE sample_uuid = '' AND content_hash = NEW.content_hash AND NEW.sample_uuid != '';
+  INSERT OR IGNORE INTO health_changed_metrics VALUES (NEW.calendar_date, NEW.healthkit_type);
+  INSERT OR REPLACE INTO health_index_changes(reference) SELECT NEW.event_reference WHERE NEW.event_reference IS NOT NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS health_sample_delete AFTER DELETE ON health_samples BEGIN
+  INSERT OR IGNORE INTO health_changed_metrics VALUES (OLD.calendar_date, OLD.healthkit_type);
+  INSERT OR REPLACE INTO health_index_changes(reference) SELECT OLD.event_reference WHERE OLD.event_reference IS NOT NULL;
+END;
 
 CREATE TABLE IF NOT EXISTS health_records (
   reference TEXT PRIMARY KEY,
@@ -65,10 +133,40 @@ CREATE INDEX IF NOT EXISTS idx_health_records_kind_date ON health_records(record
 
 CREATE TABLE IF NOT EXISTS health_workout_aliases (
   alias_key TEXT PRIMARY KEY,
-  workout_reference TEXT NOT NULL
+  workout_reference TEXT NOT NULL,
+  source_workout BLOB NOT NULL
 );
+CREATE INDEX IF NOT EXISTS health_workout_contributors ON health_workout_aliases(workout_reference);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS health_search USING fts5(reference UNINDEXED, body);
+
+CREATE TRIGGER IF NOT EXISTS health_record_insert AFTER INSERT ON health_records BEGIN
+  INSERT OR REPLACE INTO health_index_changes(reference) SELECT NEW.reference WHERE NEW.record_kind NOT IN ('day','activity_summary');
+  INSERT OR REPLACE INTO health_index_changes(reference,calendar_date)
+    SELECT 'health:day/' || NEW.calendar_date, NEW.calendar_date WHERE NEW.record_kind IN ('day','activity_summary','workout','sleep');
+  INSERT OR REPLACE INTO health_index_changes(reference) SELECT 'health:sleep-night/' || NEW.calendar_date WHERE NEW.record_kind='sleep';
+END;
+CREATE TRIGGER IF NOT EXISTS health_record_delete AFTER DELETE ON health_records BEGIN
+  DELETE FROM health_search WHERE rowid=OLD.rowid;
+  INSERT OR REPLACE INTO health_index_changes(reference) SELECT OLD.reference WHERE OLD.record_kind NOT IN ('day','activity_summary');
+  INSERT OR REPLACE INTO health_index_changes(reference,calendar_date)
+    SELECT 'health:day/' || OLD.calendar_date, OLD.calendar_date WHERE OLD.record_kind IN ('day','activity_summary','workout','sleep');
+  INSERT OR REPLACE INTO health_index_changes(reference) SELECT 'health:sleep-night/' || OLD.calendar_date WHERE OLD.record_kind='sleep';
+END;
+CREATE TRIGGER IF NOT EXISTS health_record_update AFTER UPDATE ON health_records BEGIN
+  INSERT INTO health_index_changes(reference) SELECT NEW.reference WHERE NEW.record_kind NOT IN ('day','activity_summary')
+    ON CONFLICT(reference) DO UPDATE SET revision=excluded.revision;
+  INSERT INTO health_index_changes(reference,calendar_date)
+    SELECT 'health:day/' || NEW.calendar_date, NEW.calendar_date WHERE NEW.record_kind IN ('day','activity_summary','workout','sleep')
+    ON CONFLICT(reference) DO UPDATE SET revision=excluded.revision;
+  INSERT INTO health_index_changes(reference,calendar_date)
+    SELECT 'health:day/' || OLD.calendar_date, OLD.calendar_date WHERE OLD.calendar_date != NEW.calendar_date AND OLD.record_kind IN ('workout','sleep')
+    ON CONFLICT(reference) DO UPDATE SET revision=excluded.revision;
+  INSERT INTO health_index_changes(reference) SELECT 'health:sleep-night/' || NEW.calendar_date WHERE NEW.record_kind='sleep'
+    ON CONFLICT(reference) DO UPDATE SET revision=excluded.revision;
+  INSERT INTO health_index_changes(reference) SELECT 'health:sleep-night/' || OLD.calendar_date WHERE OLD.record_kind='sleep' AND OLD.calendar_date != NEW.calendar_date
+    ON CONFLICT(reference) DO UPDATE SET revision=excluded.revision;
+END;
 
 CREATE TABLE IF NOT EXISTS health_imports (
   name TEXT PRIMARY KEY,
@@ -126,6 +224,7 @@ type healthImportStatistics struct {
 	clinicalRecordsAdded   uint64
 	filesProcessed         uint64
 	filesSkipped           uint64
+	recordsRemoved         uint64
 }
 
 func (s healthImportStatistics) totalAdded() uint64 {
@@ -153,6 +252,7 @@ func (s *healthImportStatistics) merge(other healthImportStatistics) {
 	s.clinicalRecordsAdded += other.clinicalRecordsAdded
 	s.filesProcessed += other.filesProcessed
 	s.filesSkipped += other.filesSkipped
+	s.recordsRemoved += other.recordsRemoved
 }
 
 func ensureHealthArchiveSchema(ctx context.Context, db *sql.DB) error {
@@ -168,10 +268,6 @@ func healthSleepNightReference(calendarDate string) string {
 	return healthReferencePrefixSleepNight + strings.TrimSpace(calendarDate)
 }
 
-func healthNotableEventReference(contentHash string) string {
-	return healthReferencePrefixEvent + strings.ToLower(strings.TrimSpace(contentHash))
-}
-
 func deterministicHealthHash(parts ...string) string {
 	hasher := sha256.New()
 	for _, part := range parts {
@@ -181,11 +277,6 @@ func deterministicHealthHash(parts ...string) string {
 	return hex.EncodeToString(hasher.Sum(nil))[:24]
 }
 
-// healthSampleContentHash computes a unified deterministic content key across
-// Apple Health XML exports (which carry no HKObject UUID) and live HealthKit
-// device batches so importing both never duplicates identical samples. The
-// original HKObject UUID is still indexed in health_samples.sample_uuid for
-// anchored deletions.
 // normalizeHealthSampleForStorage converts equivalent Apple Health XML and
 // live HealthKit units, number formats, and category value names into one
 // canonical representation before hashing and storing so importing both never
@@ -293,9 +384,7 @@ func healthSampleContentHashNormalized(sample *contract.HealthSample, unit, rawV
 	)
 }
 
-// healthSleepSessionCanonicalID computes one deterministic primary key across
-// Apple Health XML exports and live HealthKit batches so importing both never
-// duplicates the same sleep stage.
+// Match XML sleep stages, which have no HealthKit UUID, against device exports.
 func healthSleepSessionCanonicalID(session *contract.HealthSleepSession) string {
 	return deterministicHealthHash(
 		"sleep",
@@ -368,15 +457,9 @@ func parseMetadataJSON(raw string) []*contract.HealthMetadataEntry {
 	return entries
 }
 
-// localCalendarDateForUnixAndOffset returns YYYY-MM-DD in the sample's observed
-// timezone offset (falling back to time.Local when offset is zero and no
-// explicit calendar date was recorded).
-func localCalendarDateForUnixAndOffset(unixSeconds int64, utcOffsetSeconds int32, hasOffset bool) string {
-	if hasOffset {
-		loc := time.FixedZone("", int(utcOffsetSeconds))
-		return time.Unix(unixSeconds, 0).In(loc).Format("2006-01-02")
-	}
-	return time.Unix(unixSeconds, 0).In(time.Local).Format("2006-01-02")
+// UTC is a valid observation, including when the Mac is in another zone.
+func localCalendarDateForUnixAndOffset(unixSeconds int64, utcOffsetSeconds int32) string {
+	return time.Unix(unixSeconds, 0).In(time.FixedZone("", int(utcOffsetSeconds))).Format(time.DateOnly)
 }
 
 // parseAppleHealthTimestamp parses Apple Health export.xml / ECG CSV timestamps
@@ -526,7 +609,8 @@ func upsertStoredHealthRecord(
 	if !added && !changed {
 		return false, false, nil
 	}
-	if _, err := runner.ExecContext(ctx, `
+	var rowID int64
+	if err := runner.QueryRowContext(ctx, `
 		INSERT INTO health_records(reference, record_kind, start_unix, end_unix, utc_offset_seconds, calendar_date, record, device_name, exported_at, source_provenance)
 		VALUES(?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(reference) DO UPDATE SET
@@ -537,16 +621,11 @@ func upsertStoredHealthRecord(
 			record=excluded.record,
 			device_name=CASE WHEN excluded.device_name != '' THEN excluded.device_name ELSE health_records.device_name END,
 			exported_at=CASE WHEN excluded.exported_at != '' THEN excluded.exported_at ELSE health_records.exported_at END,
-			source_provenance=CASE WHEN excluded.source_provenance != '' THEN excluded.source_provenance ELSE health_records.source_provenance END`,
-		reference, string(kind), startUnix, endUnix, utcOffsetSeconds, calendarDate, encoded, deviceName, exportedAt, sourceProvenance); err != nil {
+			source_provenance=CASE WHEN excluded.source_provenance != '' THEN excluded.source_provenance ELSE health_records.source_provenance END RETURNING rowid`,
+		reference, string(kind), startUnix, endUnix, utcOffsetSeconds, calendarDate, encoded, deviceName, exportedAt, sourceProvenance).Scan(&rowID); err != nil {
 		return false, false, err
 	}
-	if !added {
-		if _, err := runner.ExecContext(ctx, "DELETE FROM health_search WHERE reference=?", reference); err != nil {
-			return false, false, err
-		}
-	}
-	if _, err := runner.ExecContext(ctx, "INSERT INTO health_search(reference, body) VALUES(?,?)", reference, healthRecordSearchableText(record)); err != nil {
+	if _, err := runner.ExecContext(ctx, "INSERT OR REPLACE INTO health_search(rowid, reference, body) VALUES(?,?,?)", rowID, reference, healthRecordSearchableText(record)); err != nil {
 		return false, false, err
 	}
 	return added, changed, nil
@@ -570,7 +649,7 @@ func insertHealthSampleRow(ctx context.Context, stmt *sql.Stmt, sample *contract
 	}
 	calendarDate := strings.TrimSpace(sample.GetCalendarDate())
 	if calendarDate == "" && startUnix > 0 {
-		calendarDate = localCalendarDateForUnixAndOffset(startUnix, sample.GetUtcOffsetSeconds(), sample.GetUtcOffsetSeconds() != 0)
+		calendarDate = localCalendarDateForUnixAndOffset(startUnix, sample.GetUtcOffsetSeconds())
 	}
 	unit, rawValue, numericValue := normalizeHealthSampleForStorage(sample)
 	hash := healthSampleContentHashNormalized(sample, unit, rawValue)
@@ -591,12 +670,13 @@ func insertHealthSampleRow(ctx context.Context, stmt *sql.Stmt, sample *contract
 		strings.TrimSpace(sample.GetDevice()),
 		canonicalMetadataJSON(sample.GetMetadataEntries()),
 		importOrigin,
+		sample.GetUtcOffsetFromDeviceTimeZone(),
 	)
 	if err != nil {
 		return false, err
 	}
-	affected, _ := result.RowsAffected()
-	return affected > 0, nil
+	affected, err := result.RowsAffected()
+	return affected > 0, err
 }
 
 const insertHealthSampleSQL = `
@@ -604,10 +684,29 @@ INSERT INTO health_samples(
   content_hash, sample_uuid, healthkit_type, calendar_date,
   start_unix, end_unix, creation_unix, utc_offset_seconds,
   unit, raw_value, numeric_value,
-  source_name, source_version, device, metadata_json, import_origin
-) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-ON CONFLICT(content_hash) DO UPDATE SET
-  sample_uuid = CASE WHEN excluded.sample_uuid != '' THEN excluded.sample_uuid ELSE health_samples.sample_uuid END`
+  source_name, source_version, device, metadata_json, import_origin, utc_offset_from_device_time_zone
+)
+SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+WHERE NOT EXISTS (SELECT 1 FROM health_deleted_uuids WHERE sample_uuid=?2)
+ON CONFLICT DO NOTHING`
+
+// Recompute just the metric/day pairs changed in this transaction. This
+// also handles deletion of a day's minimum, maximum or final reading.
+func refreshDailyHealthSamples(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `
+    DELETE FROM health_daily_samples WHERE (calendar_date, healthkit_type) IN health_changed_metrics;
+    INSERT INTO health_daily_samples
+      SELECT s.calendar_date, s.healthkit_type, max(s.unit), count(*), sum(s.numeric_value),
+        avg(s.numeric_value), min(s.numeric_value), max(s.numeric_value),
+        sum(max(s.end_unix - s.start_unix, 0)), max(s.start_unix)
+      FROM health_changed_metrics d CROSS JOIN health_samples s
+      WHERE s.healthkit_type=d.healthkit_type AND s.calendar_date=d.calendar_date
+      GROUP BY d.calendar_date,d.healthkit_type;
+    INSERT OR REPLACE INTO health_index_changes(reference, calendar_date)
+      SELECT DISTINCT 'health:day/' || calendar_date, calendar_date FROM health_changed_metrics;
+    DELETE FROM health_changed_metrics;`)
+	return err
+}
 
 func recordHealthUpdateCompletion(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx,
@@ -665,24 +764,4 @@ func healthImportDigestAlreadyApplied(ctx context.Context, runner interface {
 		return false, nil
 	}
 	return err == nil, err
-}
-
-// healthArchiveCursor returns a deterministic revision cursor reflecting all
-// archived records, samples, and imports so core index.db knows when to refresh.
-func healthArchiveCursor(ctx context.Context, db *sql.DB) (string, error) {
-	var sampleCount, recordCount, importCount, workoutAliasCount int64
-	var completedTime string
-	if err := db.QueryRowContext(ctx, `
-		SELECT
-			(SELECT count(*) FROM health_samples),
-			(SELECT count(*) FROM health_records),
-			(SELECT count(*) FROM health_imports),
-			(SELECT count(*) FROM health_workout_aliases),
-			COALESCE((SELECT completed_time FROM health_update_completion WHERE singleton=1), '')`).Scan(
-		&sampleCount, &recordCount, &importCount, &workoutAliasCount, &completedTime,
-	); err != nil {
-		return "", fmt.Errorf("read health archive cursor: %w", err)
-	}
-	digest := deterministicHealthHash(completedTime)
-	return fmt.Sprintf("health:s%d:r%d:i%d:w%d:%s", sampleCount, recordCount, importCount, workoutAliasCount, digest[:8]), nil
 }

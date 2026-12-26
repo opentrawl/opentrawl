@@ -23,3 +23,14 @@ message GloballyRoutableTrawlLink {
 message RecordAnchorIdentifier {
   string record_anchor_identifier = 1;
 }
+
+// One contiguous sequence per writer, source and collection lane. HTTP uploads
+// start at one and retry the same batch until the archive echoes its position
+// and ID. This confirms durable receipt. Import and indexing progress separately.
+message MobileLogPosition {
+  // 16 random bytes in lowercase hexadecimal, stable across app launches.
+  string writer_id = 1;
+  // Only Health uses a separate sequence for historical observations.
+  bool historical = 2;
+  uint64 sequence_number = 3;
+}

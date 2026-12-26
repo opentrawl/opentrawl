@@ -31,18 +31,13 @@ struct SaveFileToOpenTrawlIntent: AppIntent {
         let deviceName = await MainActor.run { UIDevice.current.name }
         let result = try await InboxDropSubmissionService.submit(
             drafts: [draft],
-            deviceName: deviceName,
-            immediateUploadTimeout: 6
+            deviceName: deviceName
         )
         switch result {
-        case let .uploadedImmediately(hostName, _):
-            return .result(dialog: "Saved \(filename) to \(hostName).")
-        case .queuedOffline:
-            return .result(dialog: "Saved \(filename) offline. It will upload when Tailscale reconnects.")
+        case .queued:
+            return .result(dialog: "Saved \(filename) on iPhone and queued for upload.")
         case .savedPendingPairing:
             return .result(dialog: "Saved \(filename) on iPhone. Pair OpenTrawl with your archive Mac to upload.")
-        case let .rejectedByServer(reason):
-            return .result(dialog: "Archive Mac rejected \(filename): \(reason)")
         }
     }
 }
@@ -73,18 +68,13 @@ struct SaveNoteToOpenTrawlIntent: AppIntent {
         let deviceName = await MainActor.run { UIDevice.current.name }
         let result = try await InboxDropSubmissionService.submit(
             drafts: [draft],
-            deviceName: deviceName,
-            immediateUploadTimeout: 6
+            deviceName: deviceName
         )
         switch result {
-        case let .uploadedImmediately(hostName, _):
-            return .result(dialog: "Saved note to \(hostName).")
-        case .queuedOffline:
-            return .result(dialog: "Saved note offline. It will upload when Tailscale reconnects.")
+        case .queued:
+            return .result(dialog: "Saved note on iPhone and queued for upload.")
         case .savedPendingPairing:
             return .result(dialog: "Saved note on iPhone. Pair OpenTrawl with your archive Mac to upload.")
-        case let .rejectedByServer(reason):
-            return .result(dialog: "Archive Mac rejected note: \(reason)")
         }
     }
 }

@@ -6,6 +6,7 @@ syntax = "proto3";
 package trawl.reminders;
 
 import "google/protobuf/timestamp.proto";
+import "trawl/identity/identity.proto";
 
 option go_package = "github.com/opentrawl/opentrawl/trawlers/reminders/proto/trawl/reminders;reminders";
 
@@ -65,6 +66,7 @@ message RemindersExportBatch {
   repeated ReminderList lists = 4;
   repeated ReminderItem reminders = 5;
   repeated string deleted_external_identifiers = 6;
+  trawl.identity.MobileLogPosition log_position = 7;
 }
 
 // RemindersBatchIngestResponse confirms that an archive home validated and
@@ -75,4 +77,5 @@ message RemindersBatchIngestResponse {
   int64 accepted_list_count = 3;
   int64 accepted_reminder_count = 4;
   google.protobuf.Timestamp received_at = 5;
+  trawl.identity.MobileLogPosition log_position = 6;
 }

@@ -16,21 +16,24 @@ struct OpenTrawlApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
+                MobileLogUploads.isInBackground = false
+                Task { await delegate.store.syncHealthToHome(timeBudget: .seconds(30)) }
                 Task {
                     await delegate.store.bootstrapPairFromEnvironmentIfPresent()
                     await delegate.store.adoptICloudPairingIfAvailable()
-                    await delegate.store.refreshHomeStatus()
                     await delegate.store.flushAllPendingOutboxes()
+                    delegate.store.followMobileLogProgress()
+                    await delegate.store.refreshHomeStatus()
                     if delegate.store.isRemindersPushEnabled {
                         await delegate.store.syncRemindersToHome()
                     }
-                    if delegate.store.isHealthPushEnabled, !delegate.store.isHealthSyncRunning {
-                        await delegate.store.syncHealthToHome(timeBudget: .seconds(30))
-                    }
                 }
             case .background:
+                MobileLogUploads.isInBackground = true
+                delegate.store.pauseMobileLogProgress()
                 Task { @MainActor in
                     await delegate.store.flushLocationBufferNow()
+                    await delegate.store.flushAllPendingOutboxes()
                 }
                 MobileBackgroundSyncScheduler.schedule()
             default:
@@ -77,6 +80,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        MobileLogUploads.onChange = { [weak self] in
+            await self?.store.mobileUploadFinished()
+        }
         MobileBackgroundSyncScheduler.register(store: store)
         store.startHealthKitBackgroundObservers()
         store.startConnectivityMonitor()
@@ -90,6 +96,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             }
         }
         return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        MobileLogUploads.handleEvents(for: identifier, completionHandler: completionHandler)
     }
 }
 
@@ -120,7 +134,7 @@ enum MobileBackgroundSyncScheduler {
 
     static func schedule() {
         let request = BGProcessingTaskRequest(identifier: identifier)
-        request.requiresNetworkConnectivity = true
+        request.requiresNetworkConnectivity = false
         request.requiresExternalPower = false
         request.earliestBeginDate = Date().addingTimeInterval(3600)
         if #available(iOS 27, *) {

@@ -2,21 +2,18 @@ package reminders
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
 	contract "github.com/opentrawl/opentrawl/trawlers/reminders/proto/trawl/reminders"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	"github.com/opentrawl/opentrawl/trawlkit/mobilelog"
 	update "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/prototext"
@@ -32,15 +29,9 @@ func RemindersImportsDirectoryForStateRoot(stateRoot string) string {
 var (
 	// ErrInvalidRemindersBatch marks caller-supplied batch validation failures
 	// so HTTP endpoints can separate 400 client errors from 500 storage errors.
-	ErrInvalidRemindersBatch             = errors.New("invalid reminders ingest batch")
-	safeRemindersBatchIdentifierPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$`)
+	ErrInvalidRemindersBatch = errors.New("invalid reminders ingest batch")
 )
 
-// StageRemindersExportBatchBinaryImport validates batch and writes it as one
-// immutable binary protobuf import directory under importsDirectory. When a
-// client supplies client_batch_identifier (or retries the exact same payload),
-// an already-staged or already-applied batch is reported as a duplicate without
-// rewriting disk state.
 func StageRemindersExportBatchBinaryImport(
 	importsDirectory string,
 	batch *contract.RemindersExportBatch,
@@ -48,53 +39,10 @@ func StageRemindersExportBatchBinaryImport(
 	if err := validateRemindersExportBatch(batch); err != nil {
 		return "", false, fmt.Errorf("%w: %w", ErrInvalidRemindersBatch, err)
 	}
-	clientID := strings.TrimSpace(batch.GetClientBatchIdentifier())
-	if clientID != "" {
-		if !safeRemindersBatchIdentifierPattern.MatchString(clientID) || strings.EqualFold(clientID, "applied") {
-			return "", false, fmt.Errorf("%w: client_batch_identifier must use letters, digits, dots, underscores, or hyphens (max 80 chars, not \"applied\")", ErrInvalidRemindersBatch)
-		}
+	if batch.GetLogPosition().GetHistorical() {
+		return "", false, mobilelog.ErrInvalidPosition
 	}
-	if err := os.MkdirAll(importsDirectory, 0o700); err != nil {
-		return "", false, err
-	}
-	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(batch)
-	if err != nil {
-		return "", false, err
-	}
-	if clientID != "" {
-		batchIdentifier = clientID
-	} else {
-		digest := sha256.Sum256(encoded)
-		batchIdentifier = batch.GetExportedAt().AsTime().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(digest[:6])
-	}
-	finalDirectory := filepath.Join(importsDirectory, batchIdentifier)
-	appliedDirectory := filepath.Join(importsDirectory, "applied", batchIdentifier)
-	if _, statErr := os.Stat(finalDirectory); statErr == nil {
-		return batchIdentifier, true, nil
-	}
-	if _, statErr := os.Stat(appliedDirectory); statErr == nil {
-		return batchIdentifier, true, nil
-	}
-	suffix := make([]byte, 4)
-	if _, err := rand.Read(suffix); err != nil {
-		return "", false, err
-	}
-	staging := filepath.Join(importsDirectory, ".incoming-"+batchIdentifier+"-"+hex.EncodeToString(suffix))
-	if err := os.Mkdir(staging, 0o700); err != nil {
-		return "", false, err
-	}
-	if err := os.WriteFile(filepath.Join(staging, reminderImportBinaryProtobufFileName), encoded, 0o600); err != nil {
-		_ = os.RemoveAll(staging)
-		return "", false, err
-	}
-	if err := os.Rename(staging, finalDirectory); err != nil {
-		_ = os.RemoveAll(staging)
-		if _, statErr := os.Stat(finalDirectory); statErr == nil {
-			return batchIdentifier, true, nil
-		}
-		return "", false, err
-	}
-	return batchIdentifier, false, nil
+	return mobilelog.Append(importsDirectory, batch)
 }
 
 func validateRemindersExportBatch(batch *contract.RemindersExportBatch) error {
@@ -253,6 +201,10 @@ func readPendingRemindersDrops(
 	var batches []pendingRemindersBatchDrop
 	var failures []error
 
+	applied, err := trawlkit.ReadAppliedArchiveImportNames(db.QueryContext(ctx, "SELECT batch_name FROM reminders_imports"))
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, base := range []string{importsDirectory, filepath.Join(importsDirectory, "applied")} {
 		entries, err := os.ReadDir(base)
 		if err != nil {
@@ -261,20 +213,11 @@ func readPendingRemindersDrops(
 		retained := base != importsDirectory
 		for _, entry := range entries {
 			name := entry.Name()
-			if name == "applied" || strings.HasPrefix(name, ".") {
+			if name == "applied" || strings.HasPrefix(name, ".") || (retained && applied[name]) {
 				continue
 			}
 			fullPath := filepath.Join(base, name)
 			if entry.IsDir() {
-				if retained {
-					applied, err := remindersImportWasApplied(ctx, db, name)
-					if err != nil {
-						return nil, nil, err
-					}
-					if applied {
-						continue
-					}
-				}
 				batchFile := filepath.Join(fullPath, reminderImportBinaryProtobufFileName)
 				if _, statErr := os.Stat(batchFile); errors.Is(statErr, os.ErrNotExist) {
 					batchFile = filepath.Join(fullPath, reminderImportPrototextFileName)
@@ -298,15 +241,6 @@ func readPendingRemindersDrops(
 
 			switch strings.ToLower(filepath.Ext(name)) {
 			case ".pb", ".txtpb", ".json":
-				if retained {
-					applied, err := remindersImportWasApplied(ctx, db, name)
-					if err != nil {
-						return nil, nil, err
-					}
-					if applied {
-						continue
-					}
-				}
 				batch, decErr := decodeRemindersExportBatchFile(fullPath)
 				if decErr != nil {
 					failures = append(failures, fmt.Errorf("read reminders import %s: %w", name, decErr))
@@ -323,6 +257,10 @@ func readPendingRemindersDrops(
 	}
 
 	sort.Slice(batches, func(i, j int) bool {
+		lhs, rhs := batches[i].batch.GetLogPosition(), batches[j].batch.GetLogPosition()
+		if lhs != nil || rhs != nil {
+			return mobilelog.Before(lhs, rhs)
+		}
 		left, right := batches[i].batch.GetExportedAt().AsTime(), batches[j].batch.GetExportedAt().AsTime()
 		if left.Equal(right) {
 			return batches[i].name < batches[j].name
@@ -347,6 +285,9 @@ func applyRemindersExportBatch(
 
 	alreadyApplied, err := remindersImportWasApplied(ctx, tx, batchName)
 	if err != nil || alreadyApplied {
+		return stats, err
+	}
+	if err := mobilelog.Advance(ctx, tx, batch.GetLogPosition()); err != nil {
 		return stats, err
 	}
 
@@ -377,7 +318,11 @@ func applyRemindersExportBatch(
 	}
 
 	for _, deletedID := range batch.GetDeletedExternalIdentifiers() {
-		removed, err := deleteReminderByIdentifier(ctx, tx, deletedID)
+		id, err := reminderIdentifierForReference(ctx, tx, reminderReferencePrefix, deletedID)
+		if err != nil {
+			return stats, err
+		}
+		removed, err := deleteReminderByIdentifier(ctx, tx, ReminderCanonicalIdentifier(id), batch.GetExportedAt())
 		if err != nil {
 			return stats, err
 		}
@@ -436,8 +381,14 @@ func applyLocalMacRemindersSnapshot(
 	}
 
 	// Remove reminders explicitly soft-deleted in Apple Reminders (ZMARKEDFORDELETION = 1).
-	for _, deletedID := range snapshot.deletedExternalIdentifiers {
-		removed, err := deleteReminderByIdentifier(ctx, tx, deletedID)
+	for _, deletion := range snapshot.deletions {
+		id, err := reminderIdentifierForReference(ctx, tx, reminderReferencePrefix, deletion.identifier)
+		if err != nil {
+			return stats, err
+		}
+		// A stale soft deletion must not also count as an absent Mac record.
+		observedMacCanonicalIDs[ReminderCanonicalIdentifier(id)] = struct{}{}
+		removed, err := deleteReminderByIdentifier(ctx, tx, ReminderCanonicalIdentifier(id), deletion.modifiedAt)
 		if err != nil {
 			return stats, err
 		}

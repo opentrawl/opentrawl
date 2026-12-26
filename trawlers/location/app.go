@@ -127,9 +127,6 @@ func (a *App) TrawlerCommands() []trawlkit.TrawlerCommand {
 					}
 					totalStats.merge(stats)
 				}
-				if err := refreshLocationDailySearchIndex(ctx, db); err != nil {
-					return nil, err
-				}
 				if err := recordLocationUpdateCompletion(ctx, db); err != nil {
 					return nil, err
 				}
@@ -163,9 +160,6 @@ func (a *App) TrawlerCommands() []trawlkit.TrawlerCommand {
 						return nil, err
 					}
 					totalStats.merge(stats)
-				}
-				if err := refreshLocationDailySearchIndex(ctx, db); err != nil {
-					return nil, err
 				}
 				if err := recordLocationUpdateCompletion(ctx, db); err != nil {
 					return nil, err
@@ -441,18 +435,9 @@ func (*App) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecutionReq
 	}
 
 	var pointCount, visitCount, distinctDays uint64
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM location_points").Scan(&pointCount); err != nil {
-		return nil, err
-	}
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM location_visits").Scan(&visitCount); err != nil {
-		return nil, err
-	}
 	if err := db.QueryRowContext(ctx, `
-		SELECT count(*) FROM (
-			SELECT calendar_date FROM location_points WHERE calendar_date != ''
-			UNION
-			SELECT calendar_date FROM location_visits WHERE calendar_date != ''
-		)`).Scan(&distinctDays); err != nil {
+        SELECT coalesce(sum(point_count),0), coalesce(sum(visit_count),0), count(*)
+        FROM location_day_counts`).Scan(&pointCount, &visitCount, &distinctDays); err != nil {
 		return nil, err
 	}
 

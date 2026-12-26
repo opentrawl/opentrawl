@@ -1,5 +1,6 @@
 import BackgroundTasks
 import OpenTrawlMobileCore
+import TrawlClient
 import SwiftUI
 import UIKit
 
@@ -25,6 +26,7 @@ struct HealthPushView: View {
             .refreshable {
                 await store.refreshOutboxSummary()
                 await store.flushAllPendingOutboxes()
+                store.followMobileLogProgress()
                 if store.isRemindersPushEnabled {
                     await store.syncRemindersToHome(force: true)
                 }
@@ -61,7 +63,7 @@ struct HealthPushView: View {
                             tint: store.isConnectedToHome ? TrawlDesign.Colors.selectBlue : TrawlDesign.Colors.warningAmber
                         )
                     }
-                    Text("Workouts, sleep, ECGs, activity rings, and all allowed Apple Health metrics are queued as immutable protobuf batches and pushed straight to \(store.isConnectedToHome ? store.homeHostName : "your archive Mac").")
+                    Text("Workouts, sleep, ECGs, activity rings and other permitted readings go directly to \(store.isConnectedToHome ? store.homeHostName : "your archive Mac").")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -118,17 +120,17 @@ struct HealthPushView: View {
                 .padding(.vertical, 4)
             case let .waitingForUnlock(pending):
                 Label(
-                    "Paused while iPhone is locked (\(pending) queued). Resumes automatically on unlock.",
+                    "Waiting to read Health while unlocked (\(pending) queued).",
                     systemImage: "lock.fill"
                 )
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             case let .backfillIncomplete(summary):
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("History backfill in progress", systemImage: "clock.arrow.circlepath")
+                    Label("Older readings still pending", systemImage: "clock.arrow.circlepath")
                         .foregroundStyle(TrawlDesign.Colors.selectBlue)
                         .font(.headline)
-                    Text("Uploaded \(summary.uploadedBatchCount.formatted()) batches so far, with older Apple Health history still remaining. Tap Sync New Health Data Now while unlocked to continue.")
+                    Text("\(summary.uploadedBatchCount.formatted()) batches received. History resumes when Apple Health is available.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -147,7 +149,7 @@ struct HealthPushView: View {
                         .textSelection(.enabled)
                 }
                 .padding(.vertical, 4)
-            case let .queuedOffline(pendingBatches, lastError):
+            case let .queued(pendingBatches, lastError):
                 VStack(alignment: .leading, spacing: 6) {
                     Label("\(pendingBatches) \(pendingBatches == 1 ? "batch" : "batches") queued on iPhone", systemImage: "tray.full.fill")
                         .foregroundStyle(TrawlDesign.Colors.warningAmberText)
@@ -157,36 +159,12 @@ struct HealthPushView: View {
                     }
                 }
                 .padding(.vertical, 4)
-            case let .upToDate(summary):
-                VStack(alignment: .leading, spacing: 4) {
-                    if summary.quarantinedBatchCount > 0 {
-                        Label(
-                            "\(summary.quarantinedBatchCount) rejected \(summary.quarantinedBatchCount == 1 ? "batch" : "batches") quarantined",
-                            systemImage: "exclamationmark.triangle.fill"
-                        )
-                        .foregroundStyle(TrawlDesign.Colors.warningAmberText)
-                        .font(.headline)
-                        if let detail = summary.lastUploadFailureMessage, !detail.isEmpty {
-                            Text(detail)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Label("Up to date with \(store.homeHostName)", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                            .font(.headline)
-                    }
-                    if let last = summary.lastUploadedTime {
-                        Text("Last uploaded " + last.formatted(.relative(presentation: .named)))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    } else if summary.quarantinedBatchCount == 0 {
-                        Text("Tap Sync Now to send your Apple Health history.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
+            case .collectionChecked:
+                if let last = store.healthDeliverySummary.lastUploadedTime {
+                    LabeledContent("Last upload", value: last.formatted(.relative(presentation: .named)))
+                } else {
+                    Text("No readings sent yet").foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 4)
             case let .failed(message):
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(TrawlDesign.Colors.matchRed)
@@ -194,21 +172,36 @@ struct HealthPushView: View {
         }
     }
 
+    @ViewBuilder
+    private func archiveProgress(_ source: MobileIngestSource, uploaded: Int) -> some View {
+        if let position = store.mobileLogProgress[source], position.received >= UInt64(uploaded) {
+            if position.applied < position.received {
+                LabeledContent("Waiting for import", value: (position.received - position.applied).formatted())
+            }
+            if position.indexed < position.applied {
+                LabeledContent("Waiting for search", value: (position.applied - position.indexed).formatted())
+            }
+            LabeledContent("Indexed batches", value: position.indexed.formatted())
+        } else if uploaded > 0 {
+            Text("Search status unconfirmed").foregroundStyle(.secondary)
+        }
+    }
+
     private var countsSection: some View {
         let summary = store.healthDeliverySummary
-        return Section("Delivered to \(store.homeHostName)") {
-            LabeledContent("Workouts", value: summary.uploadedWorkoutCount.formatted())
-            LabeledContent("Sleep stages", value: summary.uploadedSleepSessionCount.formatted())
-            LabeledContent("Metric samples", value: summary.uploadedSampleCount.formatted())
-            if summary.uploadedElectrocardiogramCount > 0 {
-                LabeledContent("ECGs", value: summary.uploadedElectrocardiogramCount.formatted())
-            }
-            LabeledContent("Uploaded batches", value: summary.uploadedBatchCount.formatted())
+        return Section("Health delivery") {
             if summary.pendingBatchCount > 0 {
-                LabeledContent("Pending in outbox", value: "\(summary.pendingBatchCount) (\(summary.pendingSampleCount.formatted()) records)")
+                LabeledContent("Queued on iPhone", value: summary.pendingBatchCount.formatted())
             }
-            if summary.quarantinedBatchCount > 0 {
-                LabeledContent("Quarantined batches", value: summary.quarantinedBatchCount.formatted())
+            LabeledContent("Batches received", value: summary.uploadedBatchCount.formatted())
+            archiveProgress(.health, uploaded: summary.uploadedBatchCount)
+            if summary.uploadedBatchCount > 0 {
+                LabeledContent("Samples sent", value: summary.uploadedSampleCount.formatted())
+                LabeledContent("Workouts sent", value: summary.uploadedWorkoutCount.formatted())
+                LabeledContent("Sleep stages sent", value: summary.uploadedSleepSessionCount.formatted())
+                if summary.uploadedElectrocardiogramCount > 0 {
+                    LabeledContent("ECGs sent", value: summary.uploadedElectrocardiogramCount.formatted())
+                }
             }
         }
         .monospacedDigit()
@@ -247,12 +240,10 @@ struct HealthPushView: View {
     private var inboxSection: some View {
         let summary = store.inboxOutboxSummary
         return Section {
-            LabeledContent("Delivered drops", value: summary.uploadedItemCount.formatted())
+            LabeledContent("Items received", value: summary.uploadedItemCount.formatted())
+            archiveProgress(.inbox, uploaded: summary.uploadedBatchCount)
             if summary.pendingBatchCount > 0 {
-                LabeledContent("Queued offline", value: "\(summary.pendingBatchCount) (\(summary.pendingItemCount) items)")
-            }
-            if summary.quarantinedBatchCount > 0 {
-                LabeledContent("Quarantined", value: summary.quarantinedBatchCount.formatted())
+                LabeledContent("Queued on iPhone", value: summary.pendingItemCount.formatted())
             }
             if let error = summary.lastUploadFailureMessage, !error.isEmpty {
                 Text(error)
@@ -270,7 +261,7 @@ struct HealthPushView: View {
         } header: {
             Text("Agent Inbox (Share Sheet & Shortcuts)")
         } footer: {
-            Text("Share PDFs, photos, voice memos, links, or notes from any app into OpenTrawl Inbox. Drops queue offline when Tailscale is off and upload automatically on reconnect.")
+            Text("Share PDFs, photos, voice memos, links, or notes from any app into OpenTrawl Inbox. Offline items remain on this iPhone until delivery is confirmed.")
         }
         .monospacedDigit()
     }
@@ -285,9 +276,10 @@ struct HealthPushView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.orange)
             } else {
-                LabeledContent("Delivered batches", value: summary.uploadedBatchCount.formatted())
+                LabeledContent("Batches received", value: summary.uploadedBatchCount.formatted())
+                archiveProgress(.reminders, uploaded: summary.uploadedBatchCount)
                 if summary.pendingBatchCount > 0 {
-                    LabeledContent("Queued offline", value: summary.pendingBatchCount.formatted())
+                    LabeledContent("Queued on iPhone", value: summary.pendingBatchCount.formatted())
                 }
                 if let error = store.remindersSyncError ?? summary.lastUploadFailureMessage, !error.isEmpty {
                     Text(error)
@@ -316,16 +308,17 @@ struct HealthPushView: View {
         let summary = store.locationOutboxSummary
         return Section {
             Toggle(
-                "Passive Location (5m walking tracks)",
+                "Passive Location",
                 isOn: Binding(
                     get: { store.isLocationTrackingEnabled },
                     set: { store.setLocationTrackingEnabled($0) }
                 )
             )
             LabeledContent("Permission", value: store.locationAuthorizationText)
-            LabeledContent("Delivered points", value: summary.uploadedItemCount.formatted())
+            LabeledContent("Points and visits received", value: summary.uploadedItemCount.formatted())
+            archiveProgress(.location, uploaded: summary.uploadedBatchCount)
             if summary.pendingBatchCount > 0 {
-                LabeledContent("Queued offline", value: "\(summary.pendingBatchCount) (\(summary.pendingItemCount) points)")
+                LabeledContent("Queued on iPhone", value: "\(summary.pendingBatchCount) (\(summary.pendingItemCount) points)")
             }
             if let error = summary.lastUploadFailureMessage, !error.isEmpty {
                 Text(error)
@@ -343,7 +336,7 @@ struct HealthPushView: View {
         } header: {
             Text("Location History")
         } footer: {
-            Text("Single automatic mode: 5m walking fidelity while moving, auto-pause when stationary, Visit and Significant Location wakeups, and Always permission hides the blue Dynamic Island pill.")
+            Text("Uses a 5 m movement filter. iOS controls when updates pause and resume.")
         }
         .monospacedDigit()
     }

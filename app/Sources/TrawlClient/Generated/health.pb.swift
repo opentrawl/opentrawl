@@ -27,6 +27,64 @@ fileprivate nonisolated struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobu
   typealias Version = _2
 }
 
+public nonisolated enum Trawl_Health_HealthStatistic: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+  case stepCount // = 1
+  case activeEnergyBurnedKilocalories // = 2
+  case exerciseMinutes // = 3
+  case walkingRunningDistanceMeters // = 4
+  case flightsClimbed // = 5
+  case restingHeartRateBeatsPerMinute // = 6
+  case heartRateVariabilitySdnnMilliseconds // = 7
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .stepCount
+    case 2: self = .activeEnergyBurnedKilocalories
+    case 3: self = .exerciseMinutes
+    case 4: self = .walkingRunningDistanceMeters
+    case 5: self = .flightsClimbed
+    case 6: self = .restingHeartRateBeatsPerMinute
+    case 7: self = .heartRateVariabilitySdnnMilliseconds
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .stepCount: return 1
+    case .activeEnergyBurnedKilocalories: return 2
+    case .exerciseMinutes: return 3
+    case .walkingRunningDistanceMeters: return 4
+    case .flightsClimbed: return 5
+    case .restingHeartRateBeatsPerMinute: return 6
+    case .heartRateVariabilitySdnnMilliseconds: return 7
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Trawl_Health_HealthStatistic] = [
+    .unspecified,
+    .stepCount,
+    .activeEnergyBurnedKilocalories,
+    .exerciseMinutes,
+    .walkingRunningDistanceMeters,
+    .flightsClimbed,
+    .restingHeartRateBeatsPerMinute,
+    .heartRateVariabilitySdnnMilliseconds,
+  ]
+
+}
+
 public nonisolated enum Trawl_Health_HealthSleepStage: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
   case unspecified // = 0
@@ -85,52 +143,123 @@ public nonisolated enum Trawl_Health_HealthSleepStage: SwiftProtobuf.Enum, Swift
 /// tool. Its binary protobuf form is accepted by POST /app/ingest/health and
 /// its binary protobuf, prototext, or JSON form can be dropped into
 /// <stateRoot>/health/imports/.
-public nonisolated struct Trawl_Health_HealthKitExportBatch: Sendable {
+public nonisolated struct Trawl_Health_HealthKitExportBatch: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
   public var exportedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
-    get {_exportedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
-    set {_exportedAt = newValue}
+    get {_storage._exportedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_uniqueStorage()._exportedAt = newValue}
   }
   /// Returns true if `exportedAt` has been explicitly set.
-  public var hasExportedAt: Bool {self._exportedAt != nil}
+  public var hasExportedAt: Bool {_storage._exportedAt != nil}
   /// Clears the value of `exportedAt`. Subsequent reads from it will return its default value.
-  public mutating func clearExportedAt() {self._exportedAt = nil}
+  public mutating func clearExportedAt() {_uniqueStorage()._exportedAt = nil}
 
-  public var deviceName: String = String()
+  public var deviceName: String {
+    get {_storage._deviceName}
+    set {_uniqueStorage()._deviceName = newValue}
+  }
 
-  public var workouts: [Trawl_Health_HealthWorkout] = []
+  public var workouts: [Trawl_Health_HealthWorkout] {
+    get {_storage._workouts}
+    set {_uniqueStorage()._workouts = newValue}
+  }
 
-  public var sleepSessions: [Trawl_Health_HealthSleepSession] = []
+  public var sleepSessions: [Trawl_Health_HealthSleepSession] {
+    get {_storage._sleepSessions}
+    set {_uniqueStorage()._sleepSessions = newValue}
+  }
 
-  public var dailyMetrics: [Trawl_Health_HealthDailyMetrics] = []
+  public var dailyMetrics: [Trawl_Health_HealthDailyMetrics] {
+    get {_storage._dailyMetrics}
+    set {_uniqueStorage()._dailyMetrics = newValue}
+  }
 
-  public var samples: [Trawl_Health_HealthSample] = []
+  public var samples: [Trawl_Health_HealthSample] {
+    get {_storage._samples}
+    set {_uniqueStorage()._samples = newValue}
+  }
 
-  public var correlations: [Trawl_Health_HealthCorrelation] = []
+  public var correlations: [Trawl_Health_HealthCorrelation] {
+    get {_storage._correlations}
+    set {_uniqueStorage()._correlations = newValue}
+  }
 
-  public var activitySummaries: [Trawl_Health_HealthActivitySummary] = []
+  public var activitySummaries: [Trawl_Health_HealthActivitySummary] {
+    get {_storage._activitySummaries}
+    set {_uniqueStorage()._activitySummaries = newValue}
+  }
 
-  public var electrocardiograms: [Trawl_Health_HealthElectrocardiogram] = []
+  public var electrocardiograms: [Trawl_Health_HealthElectrocardiogram] {
+    get {_storage._electrocardiograms}
+    set {_uniqueStorage()._electrocardiograms = newValue}
+  }
 
-  public var audiograms: [Trawl_Health_HealthAudiogram] = []
+  public var audiograms: [Trawl_Health_HealthAudiogram] {
+    get {_storage._audiograms}
+    set {_uniqueStorage()._audiograms = newValue}
+  }
 
-  public var clinicalRecords: [Trawl_Health_HealthClinicalRecord] = []
+  public var clinicalRecords: [Trawl_Health_HealthClinicalRecord] {
+    get {_storage._clinicalRecords}
+    set {_uniqueStorage()._clinicalRecords = newValue}
+  }
 
   /// HKObject UUIDs reported as deleted by anchored HealthKit queries.
-  public var deletedHealthkitSampleUuids: [String] = []
+  public var deletedHealthkitSampleUuids: [String] {
+    get {_storage._deletedHealthkitSampleUuids}
+    set {_uniqueStorage()._deletedHealthkitSampleUuids = newValue}
+  }
 
-  /// Optional deterministic batch identifier supplied by a device outbox so
-  /// retried uploads deduplicate cleanly before staging.
-  public var clientBatchIdentifier: String = String()
+  /// HTTP uploads require both fields. Retries reuse the same ID and position.
+  public var clientBatchIdentifier: String {
+    get {_storage._clientBatchIdentifier}
+    set {_uniqueStorage()._clientBatchIdentifier = newValue}
+  }
+
+  public var logPosition: Trawl_Identity_MobileLogPosition {
+    get {_storage._logPosition ?? Trawl_Identity_MobileLogPosition()}
+    set {_uniqueStorage()._logPosition = newValue}
+  }
+  /// Returns true if `logPosition` has been explicitly set.
+  public var hasLogPosition: Bool {_storage._logPosition != nil}
+  /// Clears the value of `logPosition`. Subsequent reads from it will return its default value.
+  public mutating func clearLogPosition() {_uniqueStorage()._logPosition = nil}
+
+  public var statisticsWindow: Trawl_Health_HealthStatisticsWindow {
+    get {_storage._statisticsWindow ?? Trawl_Health_HealthStatisticsWindow()}
+    set {_uniqueStorage()._statisticsWindow = newValue}
+  }
+  /// Returns true if `statisticsWindow` has been explicitly set.
+  public var hasStatisticsWindow: Bool {_storage._statisticsWindow != nil}
+  /// Clears the value of `statisticsWindow`. Subsequent reads from it will return its default value.
+  public mutating func clearStatisticsWindow() {_uniqueStorage()._statisticsWindow = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
-  fileprivate var _exportedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+public nonisolated struct Trawl_Health_HealthStatisticsWindow: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var firstCalendarDate: String = String()
+
+  public var lastCalendarDate: String = String()
+
+  public var timeZoneIdentifier: String = String()
+
+  public var authoritativeStatistics: [Trawl_Health_HealthStatistic] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 /// HealthKitExportBatchIngestResponse confirms that an archive home validated
@@ -156,9 +285,20 @@ public nonisolated struct Trawl_Health_HealthKitExportBatchIngestResponse: Senda
 
   public var stagedDeletedSampleCount: Int64 = 0
 
+  public var logPosition: Trawl_Identity_MobileLogPosition {
+    get {_logPosition ?? Trawl_Identity_MobileLogPosition()}
+    set {_logPosition = newValue}
+  }
+  /// Returns true if `logPosition` has been explicitly set.
+  public var hasLogPosition: Bool {self._logPosition != nil}
+  /// Clears the value of `logPosition`. Subsequent reads from it will return its default value.
+  public mutating func clearLogPosition() {self._logPosition = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+
+  fileprivate var _logPosition: Trawl_Identity_MobileLogPosition? = nil
 }
 
 /// HealthMetadataEntry preserves one key-value HealthKit metadata attribute.
@@ -271,6 +411,11 @@ public nonisolated struct Trawl_Health_HealthSample: @unchecked Sendable {
   public var metadataEntries: [Trawl_Health_HealthMetadataEntry] {
     get {_storage._metadataEntries}
     set {_uniqueStorage()._metadataEntries = newValue}
+  }
+
+  public var utcOffsetFromDeviceTimeZone: Bool {
+    get {_storage._utcOffsetFromDeviceTimeZone}
+    set {_uniqueStorage()._utcOffsetFromDeviceTimeZone = newValue}
   }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -708,6 +853,11 @@ public nonisolated struct Trawl_Health_HealthWorkout: @unchecked Sendable {
   /// Clears the value of `averageSpeedMetersPerSecond`. Subsequent reads from it will return its default value.
   public mutating func clearAverageSpeedMetersPerSecond() {_uniqueStorage()._averageSpeedMetersPerSecond = nil}
 
+  public var utcOffsetFromDeviceTimeZone: Bool {
+    get {_storage._utcOffsetFromDeviceTimeZone}
+    set {_uniqueStorage()._utcOffsetFromDeviceTimeZone = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -751,6 +901,8 @@ public nonisolated struct Trawl_Health_HealthSleepSession: Sendable {
 
   public var utcOffsetSeconds: Int32 = 0
 
+  public var utcOffsetFromDeviceTimeZone: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -760,7 +912,7 @@ public nonisolated struct Trawl_Health_HealthSleepSession: Sendable {
 }
 
 /// HealthDailyMetrics are HKStatistics totals or averages for one local day.
-/// A later export of the same day replaces only the fields it sets.
+/// A complete statistics window also clears missing authoritative fields.
 public nonisolated struct Trawl_Health_HealthDailyMetrics: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -831,6 +983,8 @@ public nonisolated struct Trawl_Health_HealthDailyMetrics: Sendable {
   public var hasHeartRateVariabilitySdnnMilliseconds: Bool {self._heartRateVariabilitySdnnMilliseconds != nil}
   /// Clears the value of `heartRateVariabilitySdnnMilliseconds`. Subsequent reads from it will return its default value.
   public mutating func clearHeartRateVariabilitySdnnMilliseconds() {self._heartRateVariabilitySdnnMilliseconds = nil}
+
+  public var statisticsTimeZoneIdentifier: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1053,6 +1207,8 @@ public nonisolated struct Trawl_Health_HealthElectrocardiogram: Sendable {
 
   public var metadataEntries: [Trawl_Health_HealthMetadataEntry] = []
 
+  public var utcOffsetFromDeviceTimeZone: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1196,13 +1352,185 @@ public nonisolated struct Trawl_Health_HealthClinicalRecord: Sendable {
 
 fileprivate nonisolated let _protobuf_package = "trawl.health"
 
+nonisolated extension Trawl_Health_HealthStatistic: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0HEALTH_STATISTIC_UNSPECIFIED\0\u{1}HEALTH_STATISTIC_STEP_COUNT\0\u{1}HEALTH_STATISTIC_ACTIVE_ENERGY_BURNED_KILOCALORIES\0\u{1}HEALTH_STATISTIC_EXERCISE_MINUTES\0\u{1}HEALTH_STATISTIC_WALKING_RUNNING_DISTANCE_METERS\0\u{1}HEALTH_STATISTIC_FLIGHTS_CLIMBED\0\u{1}HEALTH_STATISTIC_RESTING_HEART_RATE_BEATS_PER_MINUTE\0\u{1}HEALTH_STATISTIC_HEART_RATE_VARIABILITY_SDNN_MILLISECONDS\0")
+}
+
 nonisolated extension Trawl_Health_HealthSleepStage: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0HEALTH_SLEEP_STAGE_UNSPECIFIED\0\u{1}HEALTH_SLEEP_STAGE_IN_BED\0\u{1}HEALTH_SLEEP_STAGE_ASLEEP_UNSPECIFIED\0\u{1}HEALTH_SLEEP_STAGE_AWAKE\0\u{1}HEALTH_SLEEP_STAGE_ASLEEP_CORE\0\u{1}HEALTH_SLEEP_STAGE_ASLEEP_DEEP\0\u{1}HEALTH_SLEEP_STAGE_ASLEEP_REM\0")
 }
 
 nonisolated extension Trawl_Health_HealthKitExportBatch: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HealthKitExportBatch"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}exported_at\0\u{3}device_name\0\u{1}workouts\0\u{3}sleep_sessions\0\u{3}daily_metrics\0\u{1}samples\0\u{1}correlations\0\u{3}activity_summaries\0\u{1}electrocardiograms\0\u{1}audiograms\0\u{3}clinical_records\0\u{3}deleted_healthkit_sample_uuids\0\u{3}client_batch_identifier\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}exported_at\0\u{3}device_name\0\u{1}workouts\0\u{3}sleep_sessions\0\u{3}daily_metrics\0\u{1}samples\0\u{1}correlations\0\u{3}activity_summaries\0\u{1}electrocardiograms\0\u{1}audiograms\0\u{3}clinical_records\0\u{3}deleted_healthkit_sample_uuids\0\u{3}client_batch_identifier\0\u{3}log_position\0\u{3}statistics_window\0")
+
+  fileprivate class _StorageClass {
+    var _exportedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+    var _deviceName: String = String()
+    var _workouts: [Trawl_Health_HealthWorkout] = []
+    var _sleepSessions: [Trawl_Health_HealthSleepSession] = []
+    var _dailyMetrics: [Trawl_Health_HealthDailyMetrics] = []
+    var _samples: [Trawl_Health_HealthSample] = []
+    var _correlations: [Trawl_Health_HealthCorrelation] = []
+    var _activitySummaries: [Trawl_Health_HealthActivitySummary] = []
+    var _electrocardiograms: [Trawl_Health_HealthElectrocardiogram] = []
+    var _audiograms: [Trawl_Health_HealthAudiogram] = []
+    var _clinicalRecords: [Trawl_Health_HealthClinicalRecord] = []
+    var _deletedHealthkitSampleUuids: [String] = []
+    var _clientBatchIdentifier: String = String()
+    var _logPosition: Trawl_Identity_MobileLogPosition? = nil
+    var _statisticsWindow: Trawl_Health_HealthStatisticsWindow? = nil
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _exportedAt = source._exportedAt
+      _deviceName = source._deviceName
+      _workouts = source._workouts
+      _sleepSessions = source._sleepSessions
+      _dailyMetrics = source._dailyMetrics
+      _samples = source._samples
+      _correlations = source._correlations
+      _activitySummaries = source._activitySummaries
+      _electrocardiograms = source._electrocardiograms
+      _audiograms = source._audiograms
+      _clinicalRecords = source._clinicalRecords
+      _deletedHealthkitSampleUuids = source._deletedHealthkitSampleUuids
+      _clientBatchIdentifier = source._clientBatchIdentifier
+      _logPosition = source._logPosition
+      _statisticsWindow = source._statisticsWindow
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularMessageField(value: &_storage._exportedAt) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._deviceName) }()
+        case 3: try { try decoder.decodeRepeatedMessageField(value: &_storage._workouts) }()
+        case 4: try { try decoder.decodeRepeatedMessageField(value: &_storage._sleepSessions) }()
+        case 5: try { try decoder.decodeRepeatedMessageField(value: &_storage._dailyMetrics) }()
+        case 6: try { try decoder.decodeRepeatedMessageField(value: &_storage._samples) }()
+        case 7: try { try decoder.decodeRepeatedMessageField(value: &_storage._correlations) }()
+        case 8: try { try decoder.decodeRepeatedMessageField(value: &_storage._activitySummaries) }()
+        case 9: try { try decoder.decodeRepeatedMessageField(value: &_storage._electrocardiograms) }()
+        case 10: try { try decoder.decodeRepeatedMessageField(value: &_storage._audiograms) }()
+        case 11: try { try decoder.decodeRepeatedMessageField(value: &_storage._clinicalRecords) }()
+        case 12: try { try decoder.decodeRepeatedStringField(value: &_storage._deletedHealthkitSampleUuids) }()
+        case 13: try { try decoder.decodeSingularStringField(value: &_storage._clientBatchIdentifier) }()
+        case 14: try { try decoder.decodeSingularMessageField(value: &_storage._logPosition) }()
+        case 15: try { try decoder.decodeSingularMessageField(value: &_storage._statisticsWindow) }()
+        default: break
+        }
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      try { if let v = _storage._exportedAt {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+      } }()
+      if !_storage._deviceName.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._deviceName, fieldNumber: 2)
+      }
+      if !_storage._workouts.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._workouts, fieldNumber: 3)
+      }
+      if !_storage._sleepSessions.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._sleepSessions, fieldNumber: 4)
+      }
+      if !_storage._dailyMetrics.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._dailyMetrics, fieldNumber: 5)
+      }
+      if !_storage._samples.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._samples, fieldNumber: 6)
+      }
+      if !_storage._correlations.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._correlations, fieldNumber: 7)
+      }
+      if !_storage._activitySummaries.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._activitySummaries, fieldNumber: 8)
+      }
+      if !_storage._electrocardiograms.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._electrocardiograms, fieldNumber: 9)
+      }
+      if !_storage._audiograms.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._audiograms, fieldNumber: 10)
+      }
+      if !_storage._clinicalRecords.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._clinicalRecords, fieldNumber: 11)
+      }
+      if !_storage._deletedHealthkitSampleUuids.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._deletedHealthkitSampleUuids, fieldNumber: 12)
+      }
+      if !_storage._clientBatchIdentifier.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._clientBatchIdentifier, fieldNumber: 13)
+      }
+      try { if let v = _storage._logPosition {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 14)
+      } }()
+      try { if let v = _storage._statisticsWindow {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 15)
+      } }()
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Trawl_Health_HealthKitExportBatch, rhs: Trawl_Health_HealthKitExportBatch) -> Bool {
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._exportedAt != rhs_storage._exportedAt {return false}
+        if _storage._deviceName != rhs_storage._deviceName {return false}
+        if _storage._workouts != rhs_storage._workouts {return false}
+        if _storage._sleepSessions != rhs_storage._sleepSessions {return false}
+        if _storage._dailyMetrics != rhs_storage._dailyMetrics {return false}
+        if _storage._samples != rhs_storage._samples {return false}
+        if _storage._correlations != rhs_storage._correlations {return false}
+        if _storage._activitySummaries != rhs_storage._activitySummaries {return false}
+        if _storage._electrocardiograms != rhs_storage._electrocardiograms {return false}
+        if _storage._audiograms != rhs_storage._audiograms {return false}
+        if _storage._clinicalRecords != rhs_storage._clinicalRecords {return false}
+        if _storage._deletedHealthkitSampleUuids != rhs_storage._deletedHealthkitSampleUuids {return false}
+        if _storage._clientBatchIdentifier != rhs_storage._clientBatchIdentifier {return false}
+        if _storage._logPosition != rhs_storage._logPosition {return false}
+        if _storage._statisticsWindow != rhs_storage._statisticsWindow {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Trawl_Health_HealthStatisticsWindow: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".HealthStatisticsWindow"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}first_calendar_date\0\u{3}last_calendar_date\0\u{3}time_zone_identifier\0\u{3}authoritative_statistics\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1210,85 +1538,36 @@ nonisolated extension Trawl_Health_HealthKitExportBatch: SwiftProtobuf.Message, 
       // allocates stack space for every case branch when no optimizations are
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
-      case 1: try { try decoder.decodeSingularMessageField(value: &self._exportedAt) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self.deviceName) }()
-      case 3: try { try decoder.decodeRepeatedMessageField(value: &self.workouts) }()
-      case 4: try { try decoder.decodeRepeatedMessageField(value: &self.sleepSessions) }()
-      case 5: try { try decoder.decodeRepeatedMessageField(value: &self.dailyMetrics) }()
-      case 6: try { try decoder.decodeRepeatedMessageField(value: &self.samples) }()
-      case 7: try { try decoder.decodeRepeatedMessageField(value: &self.correlations) }()
-      case 8: try { try decoder.decodeRepeatedMessageField(value: &self.activitySummaries) }()
-      case 9: try { try decoder.decodeRepeatedMessageField(value: &self.electrocardiograms) }()
-      case 10: try { try decoder.decodeRepeatedMessageField(value: &self.audiograms) }()
-      case 11: try { try decoder.decodeRepeatedMessageField(value: &self.clinicalRecords) }()
-      case 12: try { try decoder.decodeRepeatedStringField(value: &self.deletedHealthkitSampleUuids) }()
-      case 13: try { try decoder.decodeSingularStringField(value: &self.clientBatchIdentifier) }()
+      case 1: try { try decoder.decodeSingularStringField(value: &self.firstCalendarDate) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.lastCalendarDate) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.timeZoneIdentifier) }()
+      case 4: try { try decoder.decodeRepeatedEnumField(value: &self.authoritativeStatistics) }()
       default: break
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    // The use of inline closures is to circumvent an issue where the compiler
-    // allocates stack space for every if/case branch local when no optimizations
-    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
-    // https://github.com/apple/swift-protobuf/issues/1182
-    try { if let v = self._exportedAt {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
-    } }()
-    if !self.deviceName.isEmpty {
-      try visitor.visitSingularStringField(value: self.deviceName, fieldNumber: 2)
+    if !self.firstCalendarDate.isEmpty {
+      try visitor.visitSingularStringField(value: self.firstCalendarDate, fieldNumber: 1)
     }
-    if !self.workouts.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.workouts, fieldNumber: 3)
+    if !self.lastCalendarDate.isEmpty {
+      try visitor.visitSingularStringField(value: self.lastCalendarDate, fieldNumber: 2)
     }
-    if !self.sleepSessions.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.sleepSessions, fieldNumber: 4)
+    if !self.timeZoneIdentifier.isEmpty {
+      try visitor.visitSingularStringField(value: self.timeZoneIdentifier, fieldNumber: 3)
     }
-    if !self.dailyMetrics.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.dailyMetrics, fieldNumber: 5)
-    }
-    if !self.samples.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.samples, fieldNumber: 6)
-    }
-    if !self.correlations.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.correlations, fieldNumber: 7)
-    }
-    if !self.activitySummaries.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.activitySummaries, fieldNumber: 8)
-    }
-    if !self.electrocardiograms.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.electrocardiograms, fieldNumber: 9)
-    }
-    if !self.audiograms.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.audiograms, fieldNumber: 10)
-    }
-    if !self.clinicalRecords.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.clinicalRecords, fieldNumber: 11)
-    }
-    if !self.deletedHealthkitSampleUuids.isEmpty {
-      try visitor.visitRepeatedStringField(value: self.deletedHealthkitSampleUuids, fieldNumber: 12)
-    }
-    if !self.clientBatchIdentifier.isEmpty {
-      try visitor.visitSingularStringField(value: self.clientBatchIdentifier, fieldNumber: 13)
+    if !self.authoritativeStatistics.isEmpty {
+      try visitor.visitPackedEnumField(value: self.authoritativeStatistics, fieldNumber: 4)
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
-  public static func ==(lhs: Trawl_Health_HealthKitExportBatch, rhs: Trawl_Health_HealthKitExportBatch) -> Bool {
-    if lhs._exportedAt != rhs._exportedAt {return false}
-    if lhs.deviceName != rhs.deviceName {return false}
-    if lhs.workouts != rhs.workouts {return false}
-    if lhs.sleepSessions != rhs.sleepSessions {return false}
-    if lhs.dailyMetrics != rhs.dailyMetrics {return false}
-    if lhs.samples != rhs.samples {return false}
-    if lhs.correlations != rhs.correlations {return false}
-    if lhs.activitySummaries != rhs.activitySummaries {return false}
-    if lhs.electrocardiograms != rhs.electrocardiograms {return false}
-    if lhs.audiograms != rhs.audiograms {return false}
-    if lhs.clinicalRecords != rhs.clinicalRecords {return false}
-    if lhs.deletedHealthkitSampleUuids != rhs.deletedHealthkitSampleUuids {return false}
-    if lhs.clientBatchIdentifier != rhs.clientBatchIdentifier {return false}
+  public static func ==(lhs: Trawl_Health_HealthStatisticsWindow, rhs: Trawl_Health_HealthStatisticsWindow) -> Bool {
+    if lhs.firstCalendarDate != rhs.firstCalendarDate {return false}
+    if lhs.lastCalendarDate != rhs.lastCalendarDate {return false}
+    if lhs.timeZoneIdentifier != rhs.timeZoneIdentifier {return false}
+    if lhs.authoritativeStatistics != rhs.authoritativeStatistics {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1296,7 +1575,7 @@ nonisolated extension Trawl_Health_HealthKitExportBatch: SwiftProtobuf.Message, 
 
 nonisolated extension Trawl_Health_HealthKitExportBatchIngestResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HealthKitExportBatchIngestResponse"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}staged_import_batch_identifier\0\u{3}duplicate_batch_already_received\0\u{3}staged_sample_count\0\u{3}staged_workout_count\0\u{3}staged_sleep_session_count\0\u{3}staged_daily_metric_count\0\u{3}staged_electrocardiogram_count\0\u{3}staged_deleted_sample_count\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}staged_import_batch_identifier\0\u{3}duplicate_batch_already_received\0\u{3}staged_sample_count\0\u{3}staged_workout_count\0\u{3}staged_sleep_session_count\0\u{3}staged_daily_metric_count\0\u{3}staged_electrocardiogram_count\0\u{3}staged_deleted_sample_count\0\u{3}log_position\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1312,12 +1591,17 @@ nonisolated extension Trawl_Health_HealthKitExportBatchIngestResponse: SwiftProt
       case 6: try { try decoder.decodeSingularInt64Field(value: &self.stagedDailyMetricCount) }()
       case 7: try { try decoder.decodeSingularInt64Field(value: &self.stagedElectrocardiogramCount) }()
       case 8: try { try decoder.decodeSingularInt64Field(value: &self.stagedDeletedSampleCount) }()
+      case 9: try { try decoder.decodeSingularMessageField(value: &self._logPosition) }()
       default: break
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.stagedImportBatchIdentifier.isEmpty {
       try visitor.visitSingularStringField(value: self.stagedImportBatchIdentifier, fieldNumber: 1)
     }
@@ -1342,6 +1626,9 @@ nonisolated extension Trawl_Health_HealthKitExportBatchIngestResponse: SwiftProt
     if self.stagedDeletedSampleCount != 0 {
       try visitor.visitSingularInt64Field(value: self.stagedDeletedSampleCount, fieldNumber: 8)
     }
+    try { if let v = self._logPosition {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1354,6 +1641,7 @@ nonisolated extension Trawl_Health_HealthKitExportBatchIngestResponse: SwiftProt
     if lhs.stagedDailyMetricCount != rhs.stagedDailyMetricCount {return false}
     if lhs.stagedElectrocardiogramCount != rhs.stagedElectrocardiogramCount {return false}
     if lhs.stagedDeletedSampleCount != rhs.stagedDeletedSampleCount {return false}
+    if lhs._logPosition != rhs._logPosition {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1396,7 +1684,7 @@ nonisolated extension Trawl_Health_HealthMetadataEntry: SwiftProtobuf.Message, S
 
 nonisolated extension Trawl_Health_HealthSample: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HealthSample"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}healthkit_sample_uuid\0\u{3}healthkit_type_identifier\0\u{1}unit\0\u{3}raw_value\0\u{3}numeric_value\0\u{3}source_name\0\u{3}source_version\0\u{1}device\0\u{3}start_time\0\u{3}end_time\0\u{3}creation_time\0\u{3}utc_offset_seconds\0\u{3}calendar_date\0\u{3}metadata_entries\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}healthkit_sample_uuid\0\u{3}healthkit_type_identifier\0\u{1}unit\0\u{3}raw_value\0\u{3}numeric_value\0\u{3}source_name\0\u{3}source_version\0\u{1}device\0\u{3}start_time\0\u{3}end_time\0\u{3}creation_time\0\u{3}utc_offset_seconds\0\u{3}calendar_date\0\u{3}metadata_entries\0\u{3}utc_offset_from_device_time_zone\0")
 
   fileprivate class _StorageClass {
     var _healthkitSampleUuid: String = String()
@@ -1413,6 +1701,7 @@ nonisolated extension Trawl_Health_HealthSample: SwiftProtobuf.Message, SwiftPro
     var _utcOffsetSeconds: Int32 = 0
     var _calendarDate: String = String()
     var _metadataEntries: [Trawl_Health_HealthMetadataEntry] = []
+    var _utcOffsetFromDeviceTimeZone: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1437,6 +1726,7 @@ nonisolated extension Trawl_Health_HealthSample: SwiftProtobuf.Message, SwiftPro
       _utcOffsetSeconds = source._utcOffsetSeconds
       _calendarDate = source._calendarDate
       _metadataEntries = source._metadataEntries
+      _utcOffsetFromDeviceTimeZone = source._utcOffsetFromDeviceTimeZone
     }
   }
 
@@ -1469,6 +1759,7 @@ nonisolated extension Trawl_Health_HealthSample: SwiftProtobuf.Message, SwiftPro
         case 12: try { try decoder.decodeSingularInt32Field(value: &_storage._utcOffsetSeconds) }()
         case 13: try { try decoder.decodeSingularStringField(value: &_storage._calendarDate) }()
         case 14: try { try decoder.decodeRepeatedMessageField(value: &_storage._metadataEntries) }()
+        case 15: try { try decoder.decodeSingularBoolField(value: &_storage._utcOffsetFromDeviceTimeZone) }()
         default: break
         }
       }
@@ -1523,6 +1814,9 @@ nonisolated extension Trawl_Health_HealthSample: SwiftProtobuf.Message, SwiftPro
       if !_storage._metadataEntries.isEmpty {
         try visitor.visitRepeatedMessageField(value: _storage._metadataEntries, fieldNumber: 14)
       }
+      if _storage._utcOffsetFromDeviceTimeZone != false {
+        try visitor.visitSingularBoolField(value: _storage._utcOffsetFromDeviceTimeZone, fieldNumber: 15)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1546,6 +1840,7 @@ nonisolated extension Trawl_Health_HealthSample: SwiftProtobuf.Message, SwiftPro
         if _storage._utcOffsetSeconds != rhs_storage._utcOffsetSeconds {return false}
         if _storage._calendarDate != rhs_storage._calendarDate {return false}
         if _storage._metadataEntries != rhs_storage._metadataEntries {return false}
+        if _storage._utcOffsetFromDeviceTimeZone != rhs_storage._utcOffsetFromDeviceTimeZone {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -1809,7 +2104,7 @@ nonisolated extension Trawl_Health_HealthWorkoutSourceProvenance: SwiftProtobuf.
 
 nonisolated extension Trawl_Health_HealthWorkout: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HealthWorkout"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}healthkit_sample_uuid\0\u{3}healthkit_workout_activity_type_name\0\u{3}start_time\0\u{3}end_time\0\u{3}duration_seconds\0\u{3}total_energy_burned_kilocalories\0\u{3}total_distance_meters\0\u{3}average_heart_rate_beats_per_minute\0\u{3}source_name\0\u{3}source_version\0\u{1}device\0\u{3}creation_time\0\u{3}utc_offset_seconds\0\u{3}metadata_entries\0\u{1}statistics\0\u{1}events\0\u{3}route_summary\0\u{3}contributing_sources\0\u{3}sport_sub_type\0\u{3}max_heart_rate_beats_per_minute\0\u{3}total_ascent_meters\0\u{3}average_power_watts\0\u{3}average_cadence\0\u{3}average_speed_meters_per_second\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}healthkit_sample_uuid\0\u{3}healthkit_workout_activity_type_name\0\u{3}start_time\0\u{3}end_time\0\u{3}duration_seconds\0\u{3}total_energy_burned_kilocalories\0\u{3}total_distance_meters\0\u{3}average_heart_rate_beats_per_minute\0\u{3}source_name\0\u{3}source_version\0\u{1}device\0\u{3}creation_time\0\u{3}utc_offset_seconds\0\u{3}metadata_entries\0\u{1}statistics\0\u{1}events\0\u{3}route_summary\0\u{3}contributing_sources\0\u{3}sport_sub_type\0\u{3}max_heart_rate_beats_per_minute\0\u{3}total_ascent_meters\0\u{3}average_power_watts\0\u{3}average_cadence\0\u{3}average_speed_meters_per_second\0\u{3}utc_offset_from_device_time_zone\0")
 
   fileprivate class _StorageClass {
     var _healthkitSampleUuid: String = String()
@@ -1836,6 +2131,7 @@ nonisolated extension Trawl_Health_HealthWorkout: SwiftProtobuf.Message, SwiftPr
     var _averagePowerWatts: Double? = nil
     var _averageCadence: Double? = nil
     var _averageSpeedMetersPerSecond: Double? = nil
+    var _utcOffsetFromDeviceTimeZone: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1870,6 +2166,7 @@ nonisolated extension Trawl_Health_HealthWorkout: SwiftProtobuf.Message, SwiftPr
       _averagePowerWatts = source._averagePowerWatts
       _averageCadence = source._averageCadence
       _averageSpeedMetersPerSecond = source._averageSpeedMetersPerSecond
+      _utcOffsetFromDeviceTimeZone = source._utcOffsetFromDeviceTimeZone
     }
   }
 
@@ -1912,6 +2209,7 @@ nonisolated extension Trawl_Health_HealthWorkout: SwiftProtobuf.Message, SwiftPr
         case 22: try { try decoder.decodeSingularDoubleField(value: &_storage._averagePowerWatts) }()
         case 23: try { try decoder.decodeSingularDoubleField(value: &_storage._averageCadence) }()
         case 24: try { try decoder.decodeSingularDoubleField(value: &_storage._averageSpeedMetersPerSecond) }()
+        case 25: try { try decoder.decodeSingularBoolField(value: &_storage._utcOffsetFromDeviceTimeZone) }()
         default: break
         }
       }
@@ -1996,6 +2294,9 @@ nonisolated extension Trawl_Health_HealthWorkout: SwiftProtobuf.Message, SwiftPr
       try { if let v = _storage._averageSpeedMetersPerSecond {
         try visitor.visitSingularDoubleField(value: v, fieldNumber: 24)
       } }()
+      if _storage._utcOffsetFromDeviceTimeZone != false {
+        try visitor.visitSingularBoolField(value: _storage._utcOffsetFromDeviceTimeZone, fieldNumber: 25)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2029,6 +2330,7 @@ nonisolated extension Trawl_Health_HealthWorkout: SwiftProtobuf.Message, SwiftPr
         if _storage._averagePowerWatts != rhs_storage._averagePowerWatts {return false}
         if _storage._averageCadence != rhs_storage._averageCadence {return false}
         if _storage._averageSpeedMetersPerSecond != rhs_storage._averageSpeedMetersPerSecond {return false}
+        if _storage._utcOffsetFromDeviceTimeZone != rhs_storage._utcOffsetFromDeviceTimeZone {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -2040,7 +2342,7 @@ nonisolated extension Trawl_Health_HealthWorkout: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Trawl_Health_HealthSleepSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HealthSleepSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}healthkit_sample_uuid\0\u{3}start_time\0\u{3}end_time\0\u{3}sleep_stage\0\u{3}source_name\0\u{3}source_version\0\u{1}device\0\u{3}utc_offset_seconds\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}healthkit_sample_uuid\0\u{3}start_time\0\u{3}end_time\0\u{3}sleep_stage\0\u{3}source_name\0\u{3}source_version\0\u{1}device\0\u{3}utc_offset_seconds\0\u{3}utc_offset_from_device_time_zone\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2056,6 +2358,7 @@ nonisolated extension Trawl_Health_HealthSleepSession: SwiftProtobuf.Message, Sw
       case 6: try { try decoder.decodeSingularStringField(value: &self.sourceVersion) }()
       case 7: try { try decoder.decodeSingularStringField(value: &self.device) }()
       case 8: try { try decoder.decodeSingularInt32Field(value: &self.utcOffsetSeconds) }()
+      case 9: try { try decoder.decodeSingularBoolField(value: &self.utcOffsetFromDeviceTimeZone) }()
       default: break
       }
     }
@@ -2090,6 +2393,9 @@ nonisolated extension Trawl_Health_HealthSleepSession: SwiftProtobuf.Message, Sw
     if self.utcOffsetSeconds != 0 {
       try visitor.visitSingularInt32Field(value: self.utcOffsetSeconds, fieldNumber: 8)
     }
+    if self.utcOffsetFromDeviceTimeZone != false {
+      try visitor.visitSingularBoolField(value: self.utcOffsetFromDeviceTimeZone, fieldNumber: 9)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2102,6 +2408,7 @@ nonisolated extension Trawl_Health_HealthSleepSession: SwiftProtobuf.Message, Sw
     if lhs.sourceVersion != rhs.sourceVersion {return false}
     if lhs.device != rhs.device {return false}
     if lhs.utcOffsetSeconds != rhs.utcOffsetSeconds {return false}
+    if lhs.utcOffsetFromDeviceTimeZone != rhs.utcOffsetFromDeviceTimeZone {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2109,7 +2416,7 @@ nonisolated extension Trawl_Health_HealthSleepSession: SwiftProtobuf.Message, Sw
 
 nonisolated extension Trawl_Health_HealthDailyMetrics: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HealthDailyMetrics"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}calendar_date\0\u{3}step_count\0\u{3}active_energy_burned_kilocalories\0\u{3}exercise_minutes\0\u{3}walking_running_distance_meters\0\u{3}flights_climbed\0\u{3}resting_heart_rate_beats_per_minute\0\u{3}heart_rate_variability_sdnn_milliseconds\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}calendar_date\0\u{3}step_count\0\u{3}active_energy_burned_kilocalories\0\u{3}exercise_minutes\0\u{3}walking_running_distance_meters\0\u{3}flights_climbed\0\u{3}resting_heart_rate_beats_per_minute\0\u{3}heart_rate_variability_sdnn_milliseconds\0\u{3}statistics_time_zone_identifier\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2125,6 +2432,7 @@ nonisolated extension Trawl_Health_HealthDailyMetrics: SwiftProtobuf.Message, Sw
       case 6: try { try decoder.decodeSingularInt64Field(value: &self._flightsClimbed) }()
       case 7: try { try decoder.decodeSingularDoubleField(value: &self._restingHeartRateBeatsPerMinute) }()
       case 8: try { try decoder.decodeSingularDoubleField(value: &self._heartRateVariabilitySdnnMilliseconds) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.statisticsTimeZoneIdentifier) }()
       default: break
       }
     }
@@ -2159,6 +2467,9 @@ nonisolated extension Trawl_Health_HealthDailyMetrics: SwiftProtobuf.Message, Sw
     try { if let v = self._heartRateVariabilitySdnnMilliseconds {
       try visitor.visitSingularDoubleField(value: v, fieldNumber: 8)
     } }()
+    if !self.statisticsTimeZoneIdentifier.isEmpty {
+      try visitor.visitSingularStringField(value: self.statisticsTimeZoneIdentifier, fieldNumber: 9)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2171,6 +2482,7 @@ nonisolated extension Trawl_Health_HealthDailyMetrics: SwiftProtobuf.Message, Sw
     if lhs._flightsClimbed != rhs._flightsClimbed {return false}
     if lhs._restingHeartRateBeatsPerMinute != rhs._restingHeartRateBeatsPerMinute {return false}
     if lhs._heartRateVariabilitySdnnMilliseconds != rhs._heartRateVariabilitySdnnMilliseconds {return false}
+    if lhs.statisticsTimeZoneIdentifier != rhs.statisticsTimeZoneIdentifier {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2336,7 +2648,7 @@ nonisolated extension Trawl_Health_HealthActivitySummary: SwiftProtobuf.Message,
 
 nonisolated extension Trawl_Health_HealthElectrocardiogram: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HealthElectrocardiogram"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}reference_identifier\0\u{1}classification\0\u{3}average_heart_rate_beats_per_minute\0\u{3}sampling_frequency_hertz\0\u{3}voltage_measurement_count\0\u{3}symptoms_status\0\u{3}source_name\0\u{3}source_version\0\u{1}device\0\u{3}recorded_time\0\u{3}utc_offset_seconds\0\u{3}csv_file_reference\0\u{3}metadata_entries\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}reference_identifier\0\u{1}classification\0\u{3}average_heart_rate_beats_per_minute\0\u{3}sampling_frequency_hertz\0\u{3}voltage_measurement_count\0\u{3}symptoms_status\0\u{3}source_name\0\u{3}source_version\0\u{1}device\0\u{3}recorded_time\0\u{3}utc_offset_seconds\0\u{3}csv_file_reference\0\u{3}metadata_entries\0\u{3}utc_offset_from_device_time_zone\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2357,6 +2669,7 @@ nonisolated extension Trawl_Health_HealthElectrocardiogram: SwiftProtobuf.Messag
       case 11: try { try decoder.decodeSingularInt32Field(value: &self.utcOffsetSeconds) }()
       case 12: try { try decoder.decodeSingularStringField(value: &self.csvFileReference) }()
       case 13: try { try decoder.decodeRepeatedMessageField(value: &self.metadataEntries) }()
+      case 14: try { try decoder.decodeSingularBoolField(value: &self.utcOffsetFromDeviceTimeZone) }()
       default: break
       }
     }
@@ -2406,6 +2719,9 @@ nonisolated extension Trawl_Health_HealthElectrocardiogram: SwiftProtobuf.Messag
     if !self.metadataEntries.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.metadataEntries, fieldNumber: 13)
     }
+    if self.utcOffsetFromDeviceTimeZone != false {
+      try visitor.visitSingularBoolField(value: self.utcOffsetFromDeviceTimeZone, fieldNumber: 14)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2423,6 +2739,7 @@ nonisolated extension Trawl_Health_HealthElectrocardiogram: SwiftProtobuf.Messag
     if lhs.utcOffsetSeconds != rhs.utcOffsetSeconds {return false}
     if lhs.csvFileReference != rhs.csvFileReference {return false}
     if lhs.metadataEntries != rhs.metadataEntries {return false}
+    if lhs.utcOffsetFromDeviceTimeZone != rhs.utcOffsetFromDeviceTimeZone {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

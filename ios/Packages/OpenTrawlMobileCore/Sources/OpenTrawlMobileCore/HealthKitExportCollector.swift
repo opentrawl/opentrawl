@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import OSLog
 import SwiftProtobuf
 import TrawlClient
 
@@ -48,30 +47,30 @@ public struct HealthKitCollectionPassResult: Sendable, Equatable {
     public var deletedSampleCount: Int = 0
     public var waitingForDeviceUnlock: Bool = false
     public var moreHistoryRemaining: Bool = false
+    public var historyPausedForUpload: Bool = false
 }
 
-/// Reads Apple Health directly into `Trawl_Health_HealthKitExportBatch` binary
-/// protobufs spooled into `DurableHealthIngestOutbox`.
-///
-/// Key design choices informed by real device runs:
-/// 1. Priority Tier 1 (source-priority deduplicated daily metrics via
-///    `HKStatisticsCollectionQuery`, Activity Rings, Workouts, Sleep, ECGs,
-///    and core vitals) runs FIRST so high-signal history lands cleanly without
-///    iPhone + Apple Watch double counting.
-/// 2. Snapshot feeds (daily metrics & Activity Rings) are SHA-256 hash-gated so
-///    unchanged foreground/hourly wakeups emit zero redundant batches.
-/// 3. Collection spools locally first (never blocking HealthKit reads on
-///    network timeouts) with both a record count cap and a serialized byte cap
-///    safely under the server's 16 MiB limit.
-/// 4. Every quantity sample is converted via canonical `HKUnit`s (or
-///    `preferredUnits(for:)`) rather than parsing `.description`.
-/// 5. Anchors commit ONLY after the batch is durably spooled to disk.
+private enum HealthKitConversionError: LocalizedError {
+    case invalidDay
+    case invalidSample
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidDay: "Invalid HealthKit calendar date"
+        case .invalidSample: "Cannot convert HealthKit sample with its reporting unit"
+        }
+    }
+}
+
+/// A filtered query delivers recent readings while the unfiltered query
+/// catches up. The latter remains the source of truth for changes and deletions.
 public struct HealthKitExportCollector: Sendable {
     public let healthStore: HKHealthStore
     public let deviceName: String
 
-    private static let logger = Logger(subsystem: "org.opentrawl.ios", category: "health-export")
-    private static let anchoredQueryPageSize = 20_000
+    private static let dailyHistoryDays = 3650
+    private static let maximumPendingBatchesForBackfill = 64
+    public static let resumeHistoryBelowPendingBatchCount = maximumPendingBatchesForBackfill / 2
     private static let maximumRecordsPerUploadedBatch = 4_000
     private static let maximumEstimatedBytesPerUploadedBatch = 3_500_000
 
@@ -345,334 +344,404 @@ public struct HealthKitExportCollector: Sendable {
         let clock = ContinuousClock()
         let started = clock.now
         let orderedTypes = Self.priorityOrderedSampleTypes
-        let tier1Count = 2 + Self.priorityCategoryIdentifiers.count + Self.priorityQuantityIdentifiers.count
+        try Task.checkCancellation()
+        var schedule = try await anchorStore.readSchedule()
         var result = HealthKitCollectionPassResult()
-        var batchesSinceLastCheckpoint = 0
+        var completedTypeCount = 0
 
-        await diagnosticLog?.record(category: "health", message: "collection pass started (types=\(orderedTypes.count), tier1=\(tier1Count))")
-
-        // Step 1: Collect source-priority deduplicated daily metrics via
-        // HKStatisticsCollectionQuery. Run the 10-year query once (or during
-        // explicit/weekly full reconciliation) so normal foreground opens only
-        // scan the recent 14 days (~0.2 s instead of 15-20 s) and preserve
-        // budget for anchored historical sample collection.
-        let existingFullDigest = await anchorStore.readSnapshotDigest(named: "daily-metrics-full")
-        let fullDigestDate = await anchorStore.snapshotDigestModificationDate(named: "daily-metrics-full")
-        let fullReconciliationIntervalSeconds: TimeInterval = 7 * 24 * 60 * 60
-        let fullDigestStale = fullDigestDate.map { Date().timeIntervalSince($0) >= fullReconciliationIntervalSeconds } ?? true
-        let shouldQueryFullDailyHistory =
-            existingFullDigest == nil
-            || reconcileFullDailyHistory
-            || (timeBudget == nil && fullDigestStale)
-        let dailyMetricsDaysBack = shouldQueryFullDailyHistory ? 3650 : 14
-        let dailyMetricsDigestKey = shouldQueryFullDailyHistory ? "daily-metrics-full" : "daily-metrics-recent"
-        do {
-            let dailyMetrics = try await fetchDeduplicatedDailyMetrics(daysBack: dailyMetricsDaysBack)
-            if !dailyMetrics.isEmpty {
-                var digestBatch = Trawl_Health_HealthKitExportBatch()
-                digestBatch.dailyMetrics = dailyMetrics
-                let digest = Self.sha256Hex(try digestBatch.serializedData())
-                let previousDigest = await anchorStore.readSnapshotDigest(named: dailyMetricsDigestKey)
-                if digest != previousDigest {
-                    var metricsBatch = newEmptyBatch()
-                    metricsBatch.dailyMetrics = dailyMetrics
-                    try await outbox.enqueue(metricsBatch)
-                    try await anchorStore.saveSnapshotDigest(digest, named: dailyMetricsDigestKey)
-                    result.spooledBatchCount += 1
-                    result.readDailyMetricDayCount += dailyMetrics.count
-                    batchesSinceLastCheckpoint += 1
-                    await diagnosticLog?.record(category: "health", message: "spooled \(dailyMetricsDigestKey) days=\(dailyMetrics.count)")
-                }
-            }
-        } catch let error as HKError where error.code == .errorDatabaseInaccessible {
-            result.waitingForDeviceUnlock = true
-            result.moreHistoryRemaining = true
-            await diagnosticLog?.record(category: "health", message: "paused during daily-metrics: device locked")
-            return result
-        } catch {
-            Self.logger.notice("daily statistics read skipped: \(error.localizedDescription, privacy: .public)")
-            await diagnosticLog?.record(category: "health", message: "daily-metrics skipped: \(error.localizedDescription)")
-        }
-
-        // Step 2: Collect recent Activity Summaries (last 90 days), hash-gated so
-        // unchanged rings emit 0 batches on foreground and hourly wakeups.
-        do {
-            let summaries = try await fetchRecentActivitySummaries(daysBack: 90)
-            if !summaries.isEmpty {
-                var digestBatch = Trawl_Health_HealthKitExportBatch()
-                digestBatch.activitySummaries = summaries
-                let digest = Self.sha256Hex(try digestBatch.serializedData())
-                let previousDigest = await anchorStore.readSnapshotDigest(named: "activity-summaries-90d")
-                if digest != previousDigest {
-                    var summaryBatch = newEmptyBatch()
-                    summaryBatch.activitySummaries = summaries
-                    try await outbox.enqueue(summaryBatch)
-                    try await anchorStore.saveSnapshotDigest(digest, named: "activity-summaries-90d")
-                    result.spooledBatchCount += 1
-                    result.readActivitySummaryCount += summaries.count
-                    batchesSinceLastCheckpoint += 1
-                    await diagnosticLog?.record(category: "health", message: "spooled activity-summaries-90d count=\(summaries.count)")
-                }
-            }
-        } catch let error as HKError where error.code == .errorDatabaseInaccessible {
-            result.waitingForDeviceUnlock = true
-            result.moreHistoryRemaining = true
-            await diagnosticLog?.record(category: "health", message: "paused during activity-summaries: device locked")
-            return result
-        } catch {
-            Self.logger.notice("activity summary read skipped: \(error.localizedDescription, privacy: .public)")
-            await diagnosticLog?.record(category: "health", message: "activity-summaries skipped: \(error.localizedDescription)")
-        }
-
-        // Step 3: Walk every HealthKit type in priority order, spooling locally
-        // while unlocked and checkpoint-draining after Tier 1 and every 12 batches
-        // during Tier 2 so high-signal data lands within seconds and disk stays bounded.
-        outer: for (index, sampleType) in orderedTypes.enumerated() {
-            if index == tier1Count, batchesSinceLastCheckpoint > 0, let onDrainCheckpoint {
-                await diagnosticLog?.record(category: "health", message: "tier1 complete; draining \(batchesSinceLastCheckpoint) spooled batches")
-                await onDrainCheckpoint()
-                batchesSinceLastCheckpoint = 0
-            }
-
-            let displayLabel = Self.humanLabel(for: sampleType.identifier)
-            var currentAnchor = await anchorStore.readAnchorData(forTypeIdentifier: sampleType.identifier).flatMap {
-                try? NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: $0)
-            }
-            let canonicalUnit: HKUnit?
-            do {
-                canonicalUnit = try await resolveUnit(for: sampleType)
-            } catch let error as HKError where error.code == .errorDatabaseInaccessible {
-                result.waitingForDeviceUnlock = true
-                result.moreHistoryRemaining = true
-                await diagnosticLog?.record(category: "health", message: "paused on \(sampleType.identifier) unit lookup: device locked")
-                break outer
-            } catch {
-                await diagnosticLog?.record(category: "health", message: "unit lookup skipped for \(sampleType.identifier): \(error.localizedDescription)")
-                canonicalUnit = nil
-            }
-
-            while true {
-                if let timeBudget, clock.now - started > timeBudget {
-                    result.moreHistoryRemaining = true
-                    await diagnosticLog?.record(category: "health", message: "time budget reached at \(sampleType.identifier)")
-                    break outer
-                }
-                try Task.checkCancellation()
-
-                let page: HKAnchoredObjectQueryDescriptor<HKSample>.Result
-                do {
-                    page = try await HKAnchoredObjectQueryDescriptor(
-                        predicates: [.sample(type: sampleType)],
-                        anchor: currentAnchor,
-                        limit: Self.anchoredQueryPageSize
-                    ).result(for: healthStore)
-                } catch let error as HKError where error.code == .errorDatabaseInaccessible {
+        func recordReadFailure(_ error: Error, for identifier: String) async throws {
+            try Task.checkCancellation()
+            if let healthError = error as? HKError {
+                if healthError.code == .errorDatabaseInaccessible {
                     result.waitingForDeviceUnlock = true
-                    result.moreHistoryRemaining = true
-                    await diagnosticLog?.record(category: "health", message: "paused on \(sampleType.identifier): device locked")
-                    break outer
-                } catch let error as HKError {
-                    await diagnosticLog?.record(category: "health", message: "skipped \(sampleType.identifier): HKError(\(error.code.rawValue)) \(error.localizedDescription)")
-                    break
-                } catch {
-                    await diagnosticLog?.record(category: "health", message: "skipped \(sampleType.identifier): \(error.localizedDescription)")
-                    break
                 }
+            } else if !(error is HealthKitConversionError) {
+                // Outbox and checkpoint failures must reach the caller.
+                throw error
+            }
+            result.moreHistoryRemaining = true
+            await diagnosticLog?.record(category: "health", message: "\(identifier) deferred: \(error.localizedDescription)")
+        }
 
-                let addedCount = page.addedSamples.count
-                let deletedCount = page.deletedObjects.count
+        func spoolSnapshots(_ snapshots: [Trawl_Health_HealthKitExportBatch], key: String, fullHistory: Bool) async throws {
+            let digest = try snapshots.map { Self.sha256Hex(try $0.serializedData()) }.joined()
+            let changed = await anchorStore.readSnapshotDigest(named: key) != digest
+            for var batch in snapshots where changed {
+                batch.exportedAt = Google_Protobuf_Timestamp(date: Date())
+                batch.deviceName = deviceName
+                try await outbox.enqueue(batch)
+                result.spooledBatchCount += 1
+                result.readDailyMetricDayCount += batch.dailyMetrics.count
+                result.readActivitySummaryCount += batch.activitySummaries.count
+                await onDrainCheckpoint?()
+            }
+            if changed || fullHistory {
+                try await anchorStore.saveSnapshotDigest(digest, named: key)
+            }
+        }
 
-                if addedCount > 0 || deletedCount > 0 {
-                    let batches = buildBatches(
-                        from: page.addedSamples,
-                        canonicalUnit: canonicalUnit,
-                        deletedUUIDs: page.deletedObjects.map(\.uuid.uuidString)
-                    )
-                    for batch in batches {
-                        try await outbox.enqueue(batch)
-                        result.spooledBatchCount += 1
-                        batchesSinceLastCheckpoint += 1
-                        result.readSampleCount += batch.samples.count
-                        result.readWorkoutCount += batch.workouts.count
-                        result.readSleepSessionCount += batch.sleepSessions.count
-                        result.readElectrocardiogramCount += batch.electrocardiograms.count
-                        result.deletedSampleCount += batch.deletedHealthkitSampleUuids.count
-                    }
-                }
+        func fullHistoryDue(_ key: String) async -> Bool {
+            guard !reconcileFullDailyHistory,
+                  let lastRead = await anchorStore.snapshotDigestModificationDate(named: key) else { return true }
+            return Date().timeIntervalSince(lastRead) >= 7 * 24 * 60 * 60
+        }
 
-                let encodedAnchor = try NSKeyedArchiver.archivedData(
-                    withRootObject: page.newAnchor,
-                    requiringSecureCoding: true
+        func collectDailyMetrics(fullHistory: Bool) async throws {
+            let key = fullHistory ? "daily-statistics-full" : "daily-statistics-recent"
+            do {
+                let windows = try await fetchDailyStatisticsWindows(
+                    daysBack: fullHistory ? Self.dailyHistoryDays : 14, anchorStore: anchorStore
                 )
-                try await anchorStore.saveAnchorData(encodedAnchor, forTypeIdentifier: sampleType.identifier)
-                currentAnchor = page.newAnchor
+                try await spoolSnapshots(windows, key: key, fullHistory: fullHistory)
+            } catch {
+                try await recordReadFailure(error, for: key)
+            }
+        }
 
+        await diagnosticLog?.record(category: "health", message: "collection started types=\(orderedTypes.count) backfilling=\(schedule.recentQueries.count)")
+        do {
+            let fullHistory = await fullHistoryDue("activity-summaries-full")
+            var snapshot = Trawl_Health_HealthKitExportBatch()
+            snapshot.activitySummaries = try await fetchActivitySummaries(fullHistory: fullHistory)
+            let key = fullHistory ? "activity-summaries-full" : "activity-summaries-recent"
+            try await spoolSnapshots(snapshot.activitySummaries.isEmpty ? [] : [snapshot], key: key, fullHistory: fullHistory)
+        } catch {
+            try await recordReadFailure(error, for: "activity summaries")
+        }
+        if !result.waitingForDeviceUnlock {
+            try await collectDailyMetrics(fullHistory: false)
+        }
+
+        func collectPage(for type: HKSampleType, historical: Bool) async throws -> Bool {
+            let identifier = type.identifier
+            var recentIndex = schedule.recentQueries.firstIndex { $0.typeIdentifier == identifier }
+            let (page, recent) = try await readPage(
+                type, anchorStore: anchorStore, historical: historical,
+                recent: recentIndex.map { schedule.recentQueries[$0] }
+            )
+            if let recent, recentIndex == nil {
+                // Even if this recent page fails conversion, the independent
+                // unfiltered query can keep collecting earlier records.
+                recentIndex = schedule.recentQueries.endIndex
+                schedule.recentQueries.append(recent)
+            }
+            if !page.addedSamples.isEmpty || !page.deletedObjects.isEmpty {
+                let unit = page.addedSamples.isEmpty ? nil : try await resolveUnit(for: type)
+                let batches = try buildBatches(
+                    from: page.addedSamples,
+                    canonicalUnit: unit,
+                    deletedUUIDs: page.deletedObjects.map(\.uuid.uuidString)
+                )
+                for batch in batches {
+                    try await outbox.enqueue(batch, historical: historical)
+                    result.spooledBatchCount += 1
+                    result.readSampleCount += batch.samples.count
+                    result.readWorkoutCount += batch.workouts.count
+                    result.readSleepSessionCount += batch.sleepSessions.count
+                    result.readElectrocardiogramCount += batch.electrocardiograms.count
+                    result.deletedSampleCount += batch.deletedHealthkitSampleUuids.count
+                }
+                await onDrainCheckpoint?()
+            }
+
+            let encoded = try NSKeyedArchiver.archivedData(withRootObject: page.newAnchor, requiringSecureCoding: true)
+            if let recent, let recentIndex {
+                if recent.anchorData != encoded {
+                    schedule.recentQueries[recentIndex].anchorData = encoded
+                    try await anchorStore.saveSchedule(schedule)
+                }
+            } else {
+                try await anchorStore.saveAnchorData(encoded, forTypeIdentifier: identifier)
+            }
+            let full = page.addedSamples.count + page.deletedObjects.count >= Self.maximumRecordsPerUploadedBatch
+            if recent == nil && !full { completedTypeCount += 1 }
+            if let onProgress {
                 let totalRead = result.readSampleCount + result.readWorkoutCount + result.readSleepSessionCount + result.readElectrocardiogramCount
-                if let onProgress {
-                    await onProgress(HealthKitCollectionProgress(
-                        phaseDescription: "Reading \(displayLabel)",
-                        completedTypeCount: index + 1,
-                        totalTypeCount: orderedTypes.count,
-                        readRecordCount: totalRead,
-                        spooledBatchCount: result.spooledBatchCount
-                    ))
-                }
+                await onProgress(HealthKitCollectionProgress(
+                    phaseDescription: "Reading \(Self.humanLabel(for: identifier))",
+                    completedTypeCount: completedTypeCount,
+                    totalTypeCount: orderedTypes.count,
+                    readRecordCount: totalRead,
+                    spooledBatchCount: result.spooledBatchCount
+                ))
+            }
+            return full
+        }
 
-                if index >= tier1Count, batchesSinceLastCheckpoint >= 12, let onDrainCheckpoint {
-                    await onDrainCheckpoint()
-                    batchesSinceLastCheckpoint = 0
-                }
-
-                if addedCount + deletedCount < Self.anchoredQueryPageSize {
+        // Rotate interrupted sweeps and reserve some of each short wake for
+        // history. A busy sensor gets one page per round, like every other type.
+        let start = orderedTypes.firstIndex { $0.identifier == schedule.nextLiveTypeIdentifier } ?? 0
+        var liveQueue = Array(orderedTypes[start...] + orderedTypes[..<start])
+        let previousStart = schedule.nextLiveTypeIdentifier
+        schedule.nextLiveTypeIdentifier = nil
+        while let type = liveQueue.first {
+            try Task.checkCancellation()
+            if result.waitingForDeviceUnlock || timeBudget.map({ clock.now - started >= $0 * 4 / 5 }) == true {
+                schedule.nextLiveTypeIdentifier = type.identifier
+                result.moreHistoryRemaining = true
+                break
+            }
+            liveQueue.removeFirst()
+            do {
+                if try await collectPage(for: type, historical: false) { liveQueue.append(type) }
+            } catch {
+                try await recordReadFailure(error, for: type.identifier)
+                if result.waitingForDeviceUnlock {
+                    schedule.nextLiveTypeIdentifier = type.identifier
                     break
                 }
             }
         }
+        if previousStart != schedule.nextLiveTypeIdentifier {
+            try await anchorStore.saveSchedule(schedule)
+        }
 
+        // The ten-year statistics scan takes up to 20 seconds on device.
+        if !result.waitingForDeviceUnlock, await fullHistoryDue("daily-statistics-full") {
+            if timeBudget.map({ $0 - (clock.now - started) >= .seconds(20) }) ?? true {
+                try await collectDailyMetrics(fullHistory: true)
+            } else {
+                result.moreHistoryRemaining = true
+            }
+        }
+
+        var deferredTypes = Set<String>()
+        while !result.waitingForDeviceUnlock,
+              let index = schedule.recentQueries.firstIndex(where: { !deferredTypes.contains($0.typeIdentifier) }) {
+            try Task.checkCancellation()
+            if await outbox.currentSummary().pendingBatchCount >= Self.maximumPendingBatchesForBackfill {
+                result.historyPausedForUpload = true
+                break
+            }
+            if timeBudget.map({ clock.now - started >= $0 }) == true { break }
+            let query = schedule.recentQueries[index]
+            guard let type = orderedTypes.first(where: { $0.identifier == query.typeIdentifier }) else {
+                deferredTypes.insert(query.typeIdentifier)
+                continue
+            }
+            var more = true
+            do {
+                more = try await collectPage(for: type, historical: true)
+            } catch {
+                try await recordReadFailure(error, for: type.identifier)
+                deferredTypes.insert(type.identifier)
+            }
+            schedule.recentQueries.remove(at: index)
+            if more { schedule.recentQueries.append(query) }
+            try await anchorStore.saveSchedule(schedule)
+        }
+        if !schedule.recentQueries.isEmpty { result.moreHistoryRemaining = true }
         await diagnosticLog?.record(
             category: "health",
-            message: "collection pass finished spooled=\(result.spooledBatchCount) samples=\(result.readSampleCount) workouts=\(result.readWorkoutCount) sleep=\(result.readSleepSessionCount) locked=\(result.waitingForDeviceUnlock) more=\(result.moreHistoryRemaining)"
+            message: "collection finished spooled=\(result.spooledBatchCount) samples=\(result.readSampleCount) deleted=\(result.deletedSampleCount) backfilling=\(schedule.recentQueries.count) locked=\(result.waitingForDeviceUnlock) pausedForUpload=\(result.historyPausedForUpload) more=\(result.moreHistoryRemaining)"
         )
         return result
     }
 
+    private static func decodeAnchor(_ data: Data) throws -> HKQueryAnchor {
+        guard let anchor = try NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: data) else {
+            throw CocoaError(.coderReadCorrupt)
+        }
+        return anchor
+    }
+
+    /// Never reuse a date-filtered anchor for the unfiltered query. Probe new
+    /// types with one record so empty types finish without a second query.
+    private func readPage(
+        _ type: HKSampleType,
+        anchorStore: HealthKitAnchorStore,
+        historical: Bool,
+        recent: HealthKitCollectionSchedule.RecentQuery?
+    ) async throws -> (HKAnchoredObjectQueryDescriptor<HKSample>.Result, HealthKitCollectionSchedule.RecentQuery?) {
+        func query(
+            anchorData: Data?, startDate: Date? = nil, limit: Int = Self.maximumRecordsPerUploadedBatch
+        ) async throws -> HKAnchoredObjectQueryDescriptor<HKSample>.Result {
+            let anchor = try anchorData.map(Self.decodeAnchor)
+            let predicate = startDate.map { HKQuery.predicateForSamples(withStart: $0, end: nil) }
+            return try await HKAnchoredObjectQueryDescriptor(
+                predicates: [.sample(type: type, predicate: predicate)], anchor: anchor, limit: limit
+            ).result(for: healthStore)
+        }
+
+        if historical || recent == nil {
+            let anchor = try await anchorStore.readAnchorData(forTypeIdentifier: type.identifier)
+            let limit = !historical && anchor == nil ? 1 : Self.maximumRecordsPerUploadedBatch
+            let page = try await query(anchorData: anchor, limit: limit)
+            if historical || page.addedSamples.count + page.deletedObjects.count < limit {
+                return (page, nil)
+            }
+        }
+        let window = recent ?? .init(typeIdentifier: type.identifier, startDate: Date().addingTimeInterval(-24 * 60 * 60))
+        return (try await query(anchorData: window.anchorData, startDate: window.startDate), window)
+    }
+
     // MARK: Source-priority deduplicated daily statistics
 
-    private func fetchDeduplicatedDailyMetrics(daysBack: Int) async throws -> [Trawl_Health_HealthDailyMetrics] {
-        let calendar = Calendar.current
-        let todayStart = calendar.startOfDay(for: Date())
-        guard let startDate = calendar.date(byAdding: .day, value: -daysBack, to: todayStart) else {
-            return []
-        }
-        let endDate = Date()
-        var byDate: [String: Trawl_Health_HealthDailyMetrics] = [:]
+    private struct DailyStatisticQuery {
+        let statistic: Trawl_Health_HealthStatistic
+        let type: HKQuantityType
+        let options: HKStatisticsOptions
+        let unit: HKUnit
 
-        func ensureDay(_ date: Date) -> String {
-            let key = Self.localCalendarDateString(date, timeZone: calendar.timeZone)
-            if byDate[key] == nil {
-                var entry = Trawl_Health_HealthDailyMetrics()
-                entry.calendarDate = key
-                byDate[key] = entry
+        init(_ statistic: Trawl_Health_HealthStatistic, _ type: HKQuantityTypeIdentifier, _ options: HKStatisticsOptions, _ unit: HKUnit) {
+            self.statistic = statistic
+            self.type = HKQuantityType(type)
+            self.options = options
+            self.unit = unit
+        }
+    }
+
+    private func fetchDailyStatisticsWindows(
+        daysBack: Int, anchorStore: HealthKitAnchorStore
+    ) async throws -> [Trawl_Health_HealthKitExportBatch] {
+        let queries: [DailyStatisticQuery] = [
+            .init(.stepCount, .stepCount, .cumulativeSum, .count()),
+            .init(.activeEnergyBurnedKilocalories, .activeEnergyBurned, .cumulativeSum, .kilocalorie()),
+            .init(.exerciseMinutes, .appleExerciseTime, .cumulativeSum, .minute()),
+            .init(.walkingRunningDistanceMeters, .distanceWalkingRunning, .cumulativeSum, .meter()),
+            .init(.flightsClimbed, .flightsClimbed, .cumulativeSum, .count()),
+            .init(.restingHeartRateBeatsPerMinute, .restingHeartRate, .discreteAverage, .count().unitDivided(by: .minute())),
+            .init(.heartRateVariabilitySdnnMilliseconds, .heartRateVariabilitySDNN, .discreteAverage, .secondUnit(with: .milli)),
+        ]
+        let limitedAccess: [HKObjectType: Date]
+        if #available(iOS 27, macOS 27, *) {
+            limitedAccess = try await healthStore.earliestAuthorizedSampleDate(for: Set(queries.map(\.type)))
+        } else {
+            limitedAccess = [:]
+        }
+
+        // A limited grant can start part-way through a day. That incomplete
+        // bucket cannot replace the total from an earlier, wider grant.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let now = Date()
+        let today = calendar.startOfDay(for: now)
+        guard let requestedStart = calendar.date(byAdding: .day, value: -daysBack, to: today),
+              let historyStart = calendar.date(byAdding: .day, value: -Self.dailyHistoryDays, to: today) else {
+            throw HealthKitConversionError.invalidDay
+        }
+        let earliest = max(historyStart, healthStore.earliestPermittedSampleDate())
+        var windows: [Date: [DailyStatisticRead]] = [:]
+        for query in queries {
+            try Task.checkCancellation()
+            let accessStart = max(earliest, limitedAccess[query.type] ?? earliest)
+            guard let day = calendar.dateInterval(of: .day, for: accessStart) else {
+                throw HealthKitConversionError.invalidDay
             }
-            return key
+            let firstDay = accessStart == day.start ? day.start : day.end
+            var start = max(firstDay, requestedStart)
+            guard start <= today else { continue }
+            do {
+                let readings = try await fetchDailyStatistics(query, startDate: start, endDate: now, anchorDate: today)
+                if readings.isEmpty, limitedAccess[query.type] == nil {
+                    guard let confirmedStart = try await confirmedEmptyWindowStart(
+                        query.type, requestedStart: start, firstDay: firstDay, anchorStore: anchorStore
+                    ) else { continue }
+                    start = confirmedStart
+                }
+                windows[start, default: []].append(DailyStatisticRead(statistic: query.statistic, readings: readings))
+            } catch let error as HKError where [.errorAuthorizationDenied, .errorAuthorizationNotDetermined, .errorNoData].contains(error.code) {
+                continue
+            }
         }
 
-        for (date, value) in try await fetchDailyStatistics(
-            quantityType: HKQuantityType(.stepCount),
-            options: .cumulativeSum,
-            unit: .count(),
-            startDate: startDate,
-            endDate: endDate,
-            anchorDate: todayStart
-        ) {
-            byDate[ensureDay(date)]?.stepCount = Int64(value.rounded())
+        var snapshots: [Trawl_Health_HealthKitExportBatch] = []
+        for start in windows.keys.sorted() {
+            var window = Trawl_Health_HealthStatisticsWindow()
+            window.firstCalendarDate = Self.localCalendarDateString(start, timeZone: calendar.timeZone)
+            window.lastCalendarDate = Self.localCalendarDateString(today, timeZone: calendar.timeZone)
+            window.timeZoneIdentifier = calendar.timeZone.identifier
+            var days: [String: Trawl_Health_HealthDailyMetrics] = [:]
+            for read in windows[start] ?? [] {
+                window.authoritativeStatistics.append(read.statistic)
+                for (date, value) in read.readings {
+                    let key = Self.localCalendarDateString(date, timeZone: calendar.timeZone)
+                    var day = days[key] ?? Trawl_Health_HealthDailyMetrics()
+                    day.calendarDate = key
+                    day.statisticsTimeZoneIdentifier = window.timeZoneIdentifier
+                    switch read.statistic {
+                    case .stepCount: day.stepCount = Int64(value.rounded())
+                    case .activeEnergyBurnedKilocalories: day.activeEnergyBurnedKilocalories = value
+                    case .exerciseMinutes: day.exerciseMinutes = value
+                    case .walkingRunningDistanceMeters: day.walkingRunningDistanceMeters = value
+                    case .flightsClimbed: day.flightsClimbed = Int64(value.rounded())
+                    case .restingHeartRateBeatsPerMinute: day.restingHeartRateBeatsPerMinute = value
+                    case .heartRateVariabilitySdnnMilliseconds: day.heartRateVariabilitySdnnMilliseconds = value
+                    case .unspecified, .UNRECOGNIZED: throw HealthKitConversionError.invalidSample
+                    }
+                    days[key] = day
+                }
+            }
+            guard !window.authoritativeStatistics.isEmpty else { continue }
+            var batch = Trawl_Health_HealthKitExportBatch()
+            batch.statisticsWindow = window
+            batch.dailyMetrics = days.values.sorted { $0.calendarDate < $1.calendarDate }
+            snapshots.append(batch)
         }
+        return snapshots
+    }
 
-        for (date, value) in try await fetchDailyStatistics(
-            quantityType: HKQuantityType(.activeEnergyBurned),
-            options: .cumulativeSum,
-            unit: .kilocalorie(),
-            startDate: startDate,
-            endDate: endDate,
-            anchorDate: todayStart
-        ) {
-            byDate[ensureDay(date)]?.activeEnergyBurnedKilocalories = value
+    private struct DailyStatisticRead {
+        let statistic: Trawl_Health_HealthStatistic
+        let readings: [(Date, Double)]
+    }
+
+    /// Denial also gives empty results. This app never writes samples, so
+    /// another visible sample or a pending deletion proves read access.
+    private func confirmedEmptyWindowStart(
+        _ type: HKQuantityType, requestedStart: Date, firstDay: Date, anchorStore: HealthKitAnchorStore
+    ) async throws -> Date? {
+        let probe = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: type)], sortDescriptors: [], limit: 1
+        )
+        if let sample = try await probe.result(for: healthStore).first {
+            return sample.startDate < requestedStart ? requestedStart : nil
         }
-
-        for (date, value) in try await fetchDailyStatistics(
-            quantityType: HKQuantityType(.appleExerciseTime),
-            options: .cumulativeSum,
-            unit: .minute(),
-            startDate: startDate,
-            endDate: endDate,
-            anchorDate: todayStart
-        ) {
-            byDate[ensureDay(date)]?.exerciseMinutes = value
-        }
-
-        for (date, value) in try await fetchDailyStatistics(
-            quantityType: HKQuantityType(.distanceWalkingRunning),
-            options: .cumulativeSum,
-            unit: .meter(),
-            startDate: startDate,
-            endDate: endDate,
-            anchorDate: todayStart
-        ) {
-            byDate[ensureDay(date)]?.walkingRunningDistanceMeters = value
-        }
-
-        for (date, value) in try await fetchDailyStatistics(
-            quantityType: HKQuantityType(.flightsClimbed),
-            options: .cumulativeSum,
-            unit: .count(),
-            startDate: startDate,
-            endDate: endDate,
-            anchorDate: todayStart
-        ) {
-            byDate[ensureDay(date)]?.flightsClimbed = Int64(value.rounded())
-        }
-
-        for (date, value) in try await fetchDailyStatistics(
-            quantityType: HKQuantityType(.restingHeartRate),
-            options: .discreteAverage,
-            unit: .count().unitDivided(by: .minute()),
-            startDate: startDate,
-            endDate: endDate,
-            anchorDate: todayStart
-        ) {
-            byDate[ensureDay(date)]?.restingHeartRateBeatsPerMinute = value
-        }
-
-        for (date, value) in try await fetchDailyStatistics(
-            quantityType: HKQuantityType(.heartRateVariabilitySDNN),
-            options: .discreteAverage,
-            unit: .secondUnit(with: .milli),
-            startDate: startDate,
-            endDate: endDate,
-            anchorDate: todayStart
-        ) {
-            byDate[ensureDay(date)]?.heartRateVariabilitySdnnMilliseconds = value
-        }
-
-        return byDate.keys.sorted().compactMap { byDate[$0] }
+        // No samples are visible. Check for the last deletion before
+        // the normal unfiltered pass commits its anchor and consumes it.
+        guard let data = try await anchorStore.readAnchorData(forTypeIdentifier: type.identifier) else { return nil }
+        let changes = HKAnchoredObjectQueryDescriptor(
+            predicates: [.sample(type: type)], anchor: try Self.decodeAnchor(data), limit: 1
+        )
+        let page = try await changes.result(for: healthStore)
+        return page.deletedObjects.isEmpty ? nil : firstDay
     }
 
     private func fetchDailyStatistics(
-        quantityType: HKQuantityType,
-        options: HKStatisticsOptions,
-        unit: HKUnit,
+        _ query: DailyStatisticQuery,
         startDate: Date,
         endDate: Date,
         anchorDate: Date
     ) async throws -> [(Date, Double)] {
         let predicate = HKSamplePredicate.quantitySample(
-            type: quantityType,
+            type: query.type,
             predicate: HKQuery.predicateForSamples(withStart: startDate, end: endDate, options: .strictStartDate)
         )
         let descriptor = HKStatisticsCollectionQueryDescriptor(
             predicate: predicate,
-            options: options,
+            options: query.options,
             anchorDate: anchorDate,
             intervalComponents: DateComponents(day: 1)
         )
         let collection: HKStatisticsCollection
         do {
             collection = try await descriptor.result(for: healthStore)
-        } catch let error as HKError where [
-            .errorNoData,
-            .errorAuthorizationDenied,
-            .errorAuthorizationNotDetermined,
-        ].contains(error.code) {
+        } catch let error as HKError where error.code == .errorNoData {
+            // Confirm the window really is empty. The caller separately
+            // requires evidence of read access before clearing any totals.
+            let probe = HKSampleQueryDescriptor(predicates: [predicate], sortDescriptors: [], limit: 1)
+            guard try await probe.result(for: healthStore).isEmpty else { throw error }
             return []
         }
-        var results: [(Date, Double)] = []
-        collection.enumerateStatistics(from: startDate, to: endDate) { statistics, _ in
-            let quantity = options.contains(.cumulativeSum) ? statistics.sumQuantity() : statistics.averageQuantity()
-            if let value = quantity?.doubleValue(for: unit), value.isFinite {
-                results.append((statistics.startDate, value))
-            }
+        return try collection.statistics().compactMap { statistics in
+            guard statistics.startDate >= startDate, statistics.startDate <= endDate else { return nil }
+            let quantity = query.options.contains(.cumulativeSum) ? statistics.sumQuantity() : statistics.averageQuantity()
+            guard let quantity else { return nil }
+            guard quantity.is(compatibleWith: query.unit) else { throw HealthKitConversionError.invalidSample }
+            let value = quantity.doubleValue(for: query.unit)
+            guard value.isFinite else { throw HealthKitConversionError.invalidSample }
+            return (statistics.startDate, value)
         }
-        return results
     }
 
     // MARK: Protobuf conversion & byte-capped batching
@@ -688,23 +757,15 @@ public struct HealthKitExportCollector: Sendable {
         from samples: [HKSample],
         canonicalUnit: HKUnit?,
         deletedUUIDs: [String]
-    ) -> [Trawl_Health_HealthKitExportBatch] {
+    ) throws -> [Trawl_Health_HealthKitExportBatch] {
         var result: [Trawl_Health_HealthKitExportBatch] = []
         var current = newEmptyBatch()
         var currentCount = 0
         var estimatedBytes = 128
 
         func flushIfNeeded(force: Bool = false) {
-            let overCount = currentCount >= Self.maximumRecordsPerUploadedBatch
-            let overBytes = estimatedBytes >= Self.maximumEstimatedBytesPerUploadedBatch
-            if force {
-                if currentCount > 0 || !current.deletedHealthkitSampleUuids.isEmpty {
-                    result.append(current)
-                    current = newEmptyBatch()
-                    currentCount = 0
-                    estimatedBytes = 128
-                }
-            } else if overCount || overBytes {
+            guard currentCount > 0 else { return }
+            if force || currentCount >= Self.maximumRecordsPerUploadedBatch || estimatedBytes >= Self.maximumEstimatedBytesPerUploadedBatch {
                 result.append(current)
                 current = newEmptyBatch()
                 currentCount = 0
@@ -713,38 +774,33 @@ public struct HealthKitExportCollector: Sendable {
         }
 
         for sample in samples {
+            currentCount += 1
             switch sample {
             case let workout as HKWorkout:
                 let converted = Self.convertWorkout(workout)
                 current.workouts.append(converted)
-                currentCount += 1
                 estimatedBytes += 512 + Self.estimatedMetadataBytes(converted.metadataEntries)
             case let ecg as HKElectrocardiogram:
                 let converted = Self.convertElectrocardiogram(ecg)
                 current.electrocardiograms.append(converted)
-                currentCount += 1
                 estimatedBytes += 384 + Self.estimatedMetadataBytes(converted.metadataEntries)
             case let category as HKCategorySample
                 where category.categoryType.identifier == HKCategoryTypeIdentifier.sleepAnalysis.rawValue:
                 current.sleepSessions.append(Self.convertSleepSession(category))
-                currentCount += 1
                 estimatedBytes += 192
             default:
-                if let converted = Self.convertGenericSample(sample, canonicalUnit: canonicalUnit) {
-                    current.samples.append(converted)
-                    currentCount += 1
-                    estimatedBytes += 256 + Self.estimatedMetadataBytes(converted.metadataEntries)
-                }
+                let converted = try Self.convertGenericSample(sample, canonicalUnit: canonicalUnit)
+                current.samples.append(converted)
+                estimatedBytes += 256 + Self.estimatedMetadataBytes(converted.metadataEntries)
             }
             flushIfNeeded()
         }
 
         for deletedUUID in deletedUUIDs {
             current.deletedHealthkitSampleUuids.append(deletedUUID)
+            currentCount += 1
             estimatedBytes += 48
-            if estimatedBytes >= Self.maximumEstimatedBytesPerUploadedBatch {
-                flushIfNeeded(force: true)
-            }
+            flushIfNeeded()
         }
         flushIfNeeded(force: true)
         return result
@@ -873,49 +929,47 @@ public struct HealthKitExportCollector: Sendable {
         }
     }
 
-    private func fetchRecentActivitySummaries(daysBack: Int) async throws -> [Trawl_Health_HealthActivitySummary] {
-        let calendar = Calendar.current
-        let now = Date()
-        guard let startDate = calendar.date(byAdding: .day, value: -daysBack, to: now) else {
-            return []
-        }
-        var startComponents = calendar.dateComponents([.era, .year, .month, .day], from: startDate)
-        startComponents.calendar = calendar
-        var endComponents = calendar.dateComponents([.era, .year, .month, .day], from: now)
-        endComponents.calendar = calendar
-        let predicate = HKQuery.predicate(forActivitySummariesBetweenStart: startComponents, end: endComponents)
-
-        let rawSummaries: [HKActivitySummary] = try await withCheckedThrowingContinuation { continuation in
-            let query = HKActivitySummaryQuery(predicate: predicate) { _, summaries, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: summaries ?? [])
-                }
+    private func fetchActivitySummaries(fullHistory: Bool) async throws -> [Trawl_Health_HealthActivitySummary] {
+        let calendar = Calendar(identifier: .gregorian)
+        var predicate: NSPredicate?
+        if !fullHistory {
+            let today = Date()
+            guard let start = calendar.date(byAdding: .day, value: -14, to: today) else {
+                throw HealthKitConversionError.invalidDay
             }
-            healthStore.execute(query)
+            let fields: Set<Calendar.Component> = [.calendar, .era, .year, .month, .day]
+            predicate = HKQuery.predicate(
+                forActivitySummariesBetweenStart: calendar.dateComponents(fields, from: start),
+                end: calendar.dateComponents(fields, from: today)
+            )
         }
-
-        return rawSummaries.compactMap { summary in
+        let summaries = try await HKActivitySummaryQueryDescriptor(predicate: predicate).result(for: healthStore)
+        return try summaries.map { summary in
             let components = summary.dateComponents(for: calendar)
             guard let year = components.year, let month = components.month, let day = components.day else {
-                return nil
+                throw HealthKitConversionError.invalidDay
             }
             var proto = Trawl_Health_HealthActivitySummary()
             proto.calendarDate = String(format: "%04d-%02d-%02d", year, month, day)
             proto.activeEnergyBurnedKilocalories = summary.activeEnergyBurned.doubleValue(for: .kilocalorie())
             proto.activeEnergyBurnedGoalKilocalories = summary.activeEnergyBurnedGoal.doubleValue(for: .kilocalorie())
+            proto.appleMoveTimeMinutes = summary.appleMoveTime.doubleValue(for: .minute())
+            proto.appleMoveTimeGoalMinutes = summary.appleMoveTimeGoal.doubleValue(for: .minute())
             proto.appleExerciseTimeMinutes = summary.appleExerciseTime.doubleValue(for: .minute())
-            proto.appleExerciseTimeGoalMinutes = summary.appleExerciseTimeGoal.doubleValue(for: .minute())
+            if let goal = summary.exerciseTimeGoal {
+                proto.appleExerciseTimeGoalMinutes = goal.doubleValue(for: .minute())
+            }
             proto.appleStandHours = summary.appleStandHours.doubleValue(for: .count())
-            proto.appleStandHoursGoal = summary.appleStandHoursGoal.doubleValue(for: .count())
+            if let goal = summary.standHoursGoal {
+                proto.appleStandHoursGoal = goal.doubleValue(for: .count())
+            }
             return proto
         }
         .sorted { $0.calendarDate < $1.calendarDate }
     }
 
     private static func convertWorkout(_ workout: HKWorkout) -> Trawl_Health_HealthWorkout {
-        let zone = timeZone(for: workout)
+        let (zone, fromDevice) = timeZone(for: workout)
         var proto = Trawl_Health_HealthWorkout()
         proto.healthkitSampleUuid = workout.uuid.uuidString
         proto.healthkitWorkoutActivityTypeName = workoutActivityName(workout.workoutActivityType)
@@ -925,6 +979,7 @@ public struct HealthKitExportCollector: Sendable {
         proto.sourceName = workout.sourceRevision.source.name
         proto.sourceVersion = workout.sourceRevision.version ?? ""
         proto.device = workout.device?.name ?? ""
+        proto.utcOffsetFromDeviceTimeZone = fromDevice
         proto.utcOffsetSeconds = Int32(zone.secondsFromGMT(for: workout.startDate))
         proto.metadataEntries = convertMetadata(workout.metadata)
 
@@ -961,7 +1016,7 @@ public struct HealthKitExportCollector: Sendable {
     }
 
     private static func convertSleepSession(_ sample: HKCategorySample) -> Trawl_Health_HealthSleepSession {
-        let zone = timeZone(for: sample)
+        let (zone, fromDevice) = timeZone(for: sample)
         var proto = Trawl_Health_HealthSleepSession()
         proto.healthkitSampleUuid = sample.uuid.uuidString
         proto.startTime = Google_Protobuf_Timestamp(date: sample.startDate)
@@ -970,6 +1025,7 @@ public struct HealthKitExportCollector: Sendable {
         proto.sourceName = sample.sourceRevision.source.name
         proto.sourceVersion = sample.sourceRevision.version ?? ""
         proto.device = sample.device?.name ?? ""
+        proto.utcOffsetFromDeviceTimeZone = fromDevice
         proto.utcOffsetSeconds = Int32(zone.secondsFromGMT(for: sample.startDate))
         return proto
     }
@@ -987,7 +1043,7 @@ public struct HealthKitExportCollector: Sendable {
     }
 
     private static func convertElectrocardiogram(_ ecg: HKElectrocardiogram) -> Trawl_Health_HealthElectrocardiogram {
-        let zone = timeZone(for: ecg)
+        let (zone, fromDevice) = timeZone(for: ecg)
         var proto = Trawl_Health_HealthElectrocardiogram()
         proto.referenceIdentifier = ecg.uuid.uuidString
         proto.classification = ecgClassificationName(ecg.classification)
@@ -1003,6 +1059,7 @@ public struct HealthKitExportCollector: Sendable {
         proto.sourceVersion = ecg.sourceRevision.version ?? ""
         proto.device = ecg.device?.name ?? ""
         proto.recordedTime = Google_Protobuf_Timestamp(date: ecg.startDate)
+        proto.utcOffsetFromDeviceTimeZone = fromDevice
         proto.utcOffsetSeconds = Int32(zone.secondsFromGMT(for: ecg.startDate))
         proto.metadataEntries = convertMetadata(ecg.metadata)
         return proto
@@ -1011,8 +1068,8 @@ public struct HealthKitExportCollector: Sendable {
     private static func convertGenericSample(
         _ sample: HKSample,
         canonicalUnit: HKUnit?
-    ) -> Trawl_Health_HealthSample? {
-        let zone = timeZone(for: sample)
+    ) throws -> Trawl_Health_HealthSample {
+        let (zone, fromDevice) = timeZone(for: sample)
         var proto = Trawl_Health_HealthSample()
         proto.healthkitSampleUuid = sample.uuid.uuidString
         proto.healthkitTypeIdentifier = sample.sampleType.identifier
@@ -1021,6 +1078,7 @@ public struct HealthKitExportCollector: Sendable {
         proto.device = sample.device?.name ?? ""
         proto.startTime = Google_Protobuf_Timestamp(date: sample.startDate)
         proto.endTime = Google_Protobuf_Timestamp(date: sample.endDate)
+        proto.utcOffsetFromDeviceTimeZone = fromDevice
         proto.utcOffsetSeconds = Int32(zone.secondsFromGMT(for: sample.startDate))
         proto.calendarDate = localCalendarDateString(sample.startDate, timeZone: zone)
         proto.metadataEntries = convertMetadata(sample.metadata)
@@ -1028,10 +1086,10 @@ public struct HealthKitExportCollector: Sendable {
         switch sample {
         case let quantity as HKQuantitySample:
             guard let canonicalUnit, quantity.quantity.is(compatibleWith: canonicalUnit) else {
-                return nil
+                throw HealthKitConversionError.invalidSample
             }
             let numeric = quantity.quantity.doubleValue(for: canonicalUnit)
-            guard numeric.isFinite else { return nil }
+            guard numeric.isFinite else { throw HealthKitConversionError.invalidSample }
             proto.numericValue = numeric
             proto.rawValue = formatCanonicalNumeric(numeric)
             proto.unit = canonicalUnit.unitString
@@ -1039,7 +1097,7 @@ public struct HealthKitExportCollector: Sendable {
             proto.rawValue = categoryValueName(typeIdentifier: category.categoryType.identifier, value: category.value)
             proto.numericValue = Double(category.value)
         default:
-            break
+            throw HealthKitConversionError.invalidSample
         }
         return proto
     }
@@ -1065,12 +1123,12 @@ public struct HealthKitExportCollector: Sendable {
         }
     }
 
-    private static func timeZone(for sample: HKSample) -> TimeZone {
+    private static func timeZone(for sample: HKSample) -> (zone: TimeZone, fromDevice: Bool) {
         if let identifier = sample.metadata?[HKMetadataKeyTimeZone] as? String,
            let parsed = TimeZone(identifier: identifier) {
-            return parsed
+            return (parsed, false)
         }
-        return .current
+        return (.current, true)
     }
 
     private static func localCalendarDateString(_ date: Date, timeZone: TimeZone) -> String {

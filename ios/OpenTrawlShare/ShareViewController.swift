@@ -49,6 +49,14 @@ private struct ShareInboxSheetView: View {
     @State private var warningText: String?
     @State private var submissionState: ShareSubmissionState = .loadingItems
 
+    private var canSave: Bool {
+        guard !drafts.isEmpty else { return false }
+        switch submissionState {
+        case .ready, .failed: return true
+        default: return false
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -102,7 +110,7 @@ private struct ShareInboxSheetView: View {
                         Task { await submitDrops() }
                     }
                     .fontWeight(.semibold)
-                    .disabled(drafts.isEmpty || submissionState == .loadingItems || submissionState == .saving)
+                    .disabled(!canSave)
                 }
             }
             .task {
@@ -149,9 +157,8 @@ private struct ShareInboxSheetView: View {
             submissionState = .ready
             return
         }
-        // Keep Share Extension total memory comfortably below iOS's ~120 MB
-        // app-extension ceiling by capping total in-memory payload bytes.
-        let extensionMemoryBudgetBytes = 64 * 1024 * 1024
+        // Reserve room in a single server batch for notes and metadata.
+        let maximumPayloadBytes = 58 * 1024 * 1024
         var usedBytes = 0
         var skippedLargeCount = 0
         var collected: [PendingInboxDropDraft] = []
@@ -160,7 +167,10 @@ private struct ShareInboxSheetView: View {
             let attributedTitle = item.attributedTitle?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let attributedContent = item.attributedContentText?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard let providers = item.attachments, !providers.isEmpty else {
-                if !attributedContent.isEmpty {
+                if attributedContent.utf8.count > maximumPayloadBytes - usedBytes {
+                    skippedLargeCount += 1
+                } else if !attributedContent.isEmpty {
+                    usedBytes += attributedContent.utf8.count
                     collected.append(PendingInboxDropDraft(
                         title: attributedTitle.isEmpty ? String(attributedContent.prefix(80)) : attributedTitle,
                         sourceApplicationName: "iOS Share Sheet",
@@ -171,7 +181,7 @@ private struct ShareInboxSheetView: View {
                 continue
             }
             for provider in providers {
-                let remainingBudget = max(0, extensionMemoryBudgetBytes - usedBytes)
+                let remainingBudget = max(0, maximumPayloadBytes - usedBytes)
                 let (draft, skippedTooLarge) = await extractDraft(
                     from: provider,
                     fallbackTitle: attributedTitle,
@@ -180,19 +190,20 @@ private struct ShareInboxSheetView: View {
                 if skippedTooLarge {
                     skippedLargeCount += 1
                 } else if let draft {
-                    usedBytes += draft.contentData.count
+                    usedBytes += draft.contentData.count + draft.plainText.utf8.count
                     collected.append(draft)
                 }
             }
         }
         if skippedLargeCount > 0 {
-            warningText = "Skipped \(skippedLargeCount) attachment(s) exceeding the 50 MB / Share Sheet memory limit."
+            warningText = "Skipped \(skippedLargeCount) attachment(s) exceeding the 50 MB per file or 58 MB total limit."
         }
         drafts = collected
         submissionState = .ready
     }
 
     private func submitDrops() async {
+        guard canSave else { return }
         submissionState = .saving
         let trimmedNote = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
         let annotated = drafts.map { draft -> PendingInboxDropDraft in
@@ -205,21 +216,14 @@ private struct ShareInboxSheetView: View {
         do {
             let result = try await InboxDropSubmissionService.submit(
                 drafts: annotated,
-                deviceName: UIDevice.current.name,
-                immediateUploadTimeout: 4.5
+                deviceName: UIDevice.current.name
             )
             switch result {
-            case let .uploadedImmediately(hostName, count):
+            case let .queued(count):
                 submissionState = .done(
-                    headline: "Sent to \(hostName)",
-                    detail: "\(count) \(count == 1 ? "item" : "items") archived and queued for extraction.",
+                    headline: "Saved on iPhone",
+                    detail: "\(count) \(count == 1 ? "item" : "items") queued for upload.",
                     isOffline: false
-                )
-            case let .queuedOffline(count, reason):
-                submissionState = .done(
-                    headline: "Saved offline on iPhone",
-                    detail: "\(count) \(count == 1 ? "item" : "items") queued securely. \(reason)",
-                    isOffline: true
                 )
             case let .savedPendingPairing(count):
                 submissionState = .done(
@@ -227,9 +231,6 @@ private struct ShareInboxSheetView: View {
                     detail: "\(count) \(count == 1 ? "item" : "items") queued. Open OpenTrawl to pair with your archive Mac.",
                     isOffline: true
                 )
-            case let .rejectedByServer(reason):
-                submissionState = .failed("Archive Mac rejected this drop: \(reason)")
-                return
             }
             try? await Task.sleep(for: .milliseconds(900))
             onDismiss()
@@ -299,7 +300,8 @@ private struct ShareInboxSheetView: View {
                 if fileSize > maxBytes {
                     return (nil, true)
                 }
-                if let data = try? Data(contentsOf: url), !data.isEmpty {
+                if let data = try? Self.mapAttachment(at: url), !data.isEmpty {
+                    guard data.count <= maxBytes else { return (nil, true) }
                     let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
                     return (PendingInboxDropDraft(
                         title: fallbackTitle.isEmpty ? url.lastPathComponent : fallbackTitle,
@@ -322,6 +324,7 @@ private struct ShareInboxSheetView: View {
         if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
            let text = await loadPlainText(provider: provider),
            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard text.utf8.count <= maxBytes else { return (nil, true) }
             return (PendingInboxDropDraft(
                 title: fallbackTitle.isEmpty ? String(text.prefix(80)) : fallbackTitle,
                 sourceApplicationName: "iOS Share Sheet",
@@ -342,6 +345,16 @@ private struct ShareInboxSheetView: View {
         return (nil, false)
     }
 
+    // The provider may remove or modify its file as soon as the callback
+    // returns. Map a private copy so the extension need not retain all files
+    // on the heap alongside the encoded protobuf.
+    private nonisolated static func mapAttachment(at url: URL) throws -> Data {
+        let copy = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.copyItem(at: url, to: copy)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        return try Data(contentsOf: copy, options: .alwaysMapped)
+    }
+
     private func loadFileRepresentationDraft(
         provider: NSItemProvider,
         type: UTType,
@@ -359,7 +372,7 @@ private struct ShareInboxSheetView: View {
                     continuation.resume(returning: (nil, true))
                     return
                 }
-                guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+                guard let data = try? Self.mapAttachment(at: url), !data.isEmpty else {
                     continuation.resume(returning: (nil, false))
                     return
                 }

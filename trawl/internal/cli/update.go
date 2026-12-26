@@ -126,7 +126,25 @@ func (r *Runtime) runTrawlerUpdateContext(
 	trawler InstalledTrawler,
 	trawlerArguments []string,
 ) (*updatecontract.TrawlerArchiveUpdateReport, error) {
-	return r.trawlerExecutor().Update(ctx, trawler.Trawler, trawlerArguments)
+	executor := r.trawlerExecutor()
+	report, err := executor.Update(ctx, trawler.Trawler, trawlerArguments)
+	for err == nil && report.GetHasPendingMobileImports() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		next, runErr := executor.Update(ctx, trawler.Trawler, trawlerArguments)
+		if runErr != nil {
+			return nil, runErr
+		}
+		added := report.GetArchiveRecordCountAddedByThisUpdate() + next.GetArchiveRecordCountAddedByThisUpdate()
+		changed := report.GetArchiveRecordCountUpdatedByThisUpdate() + next.GetArchiveRecordCountUpdatedByThisUpdate()
+		removed := report.GetArchiveRecordCountRemovedByThisUpdate() + next.GetArchiveRecordCountRemovedByThisUpdate()
+		report = &updatecontract.TrawlerArchiveUpdateReport{
+			ArchiveRecordCountAddedByThisUpdate: &added, ArchiveRecordCountUpdatedByThisUpdate: &changed,
+			ArchiveRecordCountRemovedByThisUpdate: &removed, HasPendingMobileImports: next.GetHasPendingMobileImports(),
+		}
+	}
+	return report, err
 }
 
 func updateHelpRequested(arguments []string) bool {

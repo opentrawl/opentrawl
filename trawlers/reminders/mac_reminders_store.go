@@ -23,11 +23,16 @@ const (
 	macRemindersStoresRelativeDirectory = "Library/Group Containers/group.com.apple.reminders/Container_v1/Stores"
 )
 
+type macReminderDeletion struct {
+	identifier string
+	modifiedAt *timestamppb.Timestamp
+}
+
 type localMacRemindersSnapshot struct {
-	storeFound                 bool
-	lists                      []*contract.ReminderList
-	reminders                  []*contract.ReminderItem
-	deletedExternalIdentifiers []string
+	storeFound bool
+	lists      []*contract.ReminderList
+	reminders  []*contract.ReminderItem
+	deletions  []macReminderDeletion
 }
 
 func defaultMacRemindersStoresDirectory() (string, error) {
@@ -84,7 +89,7 @@ func readLocalMacRemindersStores(ctx context.Context, storesDirectory string) (l
 		}
 		result.lists = append(result.lists, storeData.lists...)
 		result.reminders = append(result.reminders, storeData.reminders...)
-		result.deletedExternalIdentifiers = append(result.deletedExternalIdentifiers, storeData.deletedExternalIdentifiers...)
+		result.deletions = append(result.deletions, storeData.deletions...)
 	}
 	return result, nil
 }
@@ -141,7 +146,7 @@ func readSingleMacRemindersSQLiteStore(ctx context.Context, sourcePath string) (
 		return localMacRemindersSnapshot{}, err
 	}
 	out.reminders = reminders
-	out.deletedExternalIdentifiers = deletedIDs
+	out.deletions = deletedIDs
 	return out, nil
 }
 
@@ -227,8 +232,7 @@ func readMacRemindersListsFromDB(
 		optionalTextColumnExpr(cols, "ZCKIDENTIFIER") + ", " +
 		optionalIntColumnExpr(cols, "ZMARKEDFORDELETION") + ", " +
 		optionalIntColumnExpr(cols, "ZISGROUP") + ", " +
-		optionalTextColumnExpr(cols, "ZSMARTLISTTYPE") + ", " +
-		optionalNullableFloatColumnExpr(cols, "ZLASTUSERACCESSDATE") +
+		optionalTextColumnExpr(cols, "ZSMARTLISTTYPE") +
 		" FROM ZREMCDBASELIST ORDER BY Z_PK"
 
 	rows, err := db.QueryContext(ctx, query)
@@ -243,8 +247,7 @@ func readMacRemindersListsFromDB(
 		var pk int64
 		var name, extID, ckID, smartListType string
 		var markedForDeletion, isGroup int64
-		var lastAccessCoreData sql.NullFloat64
-		if err := rows.Scan(&pk, &name, &extID, &ckID, &markedForDeletion, &isGroup, &smartListType, &lastAccessCoreData); err != nil {
+		if err := rows.Scan(&pk, &name, &extID, &ckID, &markedForDeletion, &isGroup, &smartListType); err != nil {
 			return nil, nil, nil, err
 		}
 		if markedForDeletion != 0 {
@@ -265,7 +268,6 @@ func readMacRemindersListsFromDB(
 			CloudkitIdentifier: ckID,
 			Title:              name,
 			SourceOrigin:       contract.ReminderSourceOrigin_REMINDER_SOURCE_ORIGIN_MAC_REMINDERS_SQLITE,
-			LastModifiedAt:     coreDataNullTimestamp(lastAccessCoreData),
 		}
 		lists = append(lists, list)
 		listByPK[pk] = list
@@ -274,30 +276,30 @@ func readMacRemindersListsFromDB(
 }
 
 type rawMacReminderRow struct {
-	pk                    int64
-	title                 string
-	notes                 string
-	completed             bool
-	completionDate        sql.NullFloat64
-	creationDate          sql.NullFloat64
-	lastModifiedDate      sql.NullFloat64
-	dueDate               sql.NullFloat64
-	displayDate           sql.NullFloat64
-	startDate             sql.NullFloat64
-	allDay                bool
-	displayDateAllDay     bool
-	timeZone              string
-	displayDateTimeZone   string
-	flagged               bool
-	priority              int32
-	listPK                sql.NullInt64
-	parentPK              sql.NullInt64
-	ckParentIdentifier    string
-	externalIdentifier    string
-	daUniqueIdentifier    string
-	cloudKitIdentifier    string
-	icsURL                string
-	markedForDeletion     bool
+	pk                  int64
+	title               string
+	notes               string
+	completed           bool
+	completionDate      sql.NullFloat64
+	creationDate        sql.NullFloat64
+	lastModifiedDate    sql.NullFloat64
+	dueDate             sql.NullFloat64
+	displayDate         sql.NullFloat64
+	startDate           sql.NullFloat64
+	allDay              bool
+	displayDateAllDay   bool
+	timeZone            string
+	displayDateTimeZone string
+	flagged             bool
+	priority            int32
+	listPK              sql.NullInt64
+	parentPK            sql.NullInt64
+	ckParentIdentifier  string
+	externalIdentifier  string
+	daUniqueIdentifier  string
+	cloudKitIdentifier  string
+	icsURL              string
+	markedForDeletion   bool
 }
 
 func readMacRemindersItemsFromDB(
@@ -305,7 +307,7 @@ func readMacRemindersItemsFromDB(
 	db *sql.DB,
 	listByPK map[int64]*contract.ReminderList,
 	deletedListPKs map[int64]bool,
-) (items []*contract.ReminderItem, deletedIdentifiers []string, err error) {
+) (items []*contract.ReminderItem, deletedIdentifiers []macReminderDeletion, err error) {
 	cols, err := readSQLiteTableColumns(ctx, db, "ZREMCDREMINDER")
 	if err != nil {
 		return nil, nil, err
@@ -400,7 +402,7 @@ func readMacRemindersItemsFromDB(
 		ckID := strings.TrimSpace(r.cloudKitIdentifier)
 		if r.markedForDeletion || (r.listPK.Valid && deletedListPKs[r.listPK.Int64]) {
 			if deletedID := firstNonEmptyString(effectiveExternalID, ckID); deletedID != "" {
-				deletedIdentifiers = append(deletedIdentifiers, deletedID)
+				deletedIdentifiers = append(deletedIdentifiers, macReminderDeletion{identifier: deletedID, modifiedAt: coreDataNullTimestamp(r.lastModifiedDate)})
 			}
 			continue
 		}

@@ -2,6 +2,7 @@ package health
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -34,21 +35,50 @@ func (*App) ExportArchiveIndexChanges(
 	if err := ensureHealthArchiveSchema(ctx, db); err != nil {
 		return err
 	}
-	nextCursor, err := healthArchiveCursor(ctx, db)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
-	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
-		return nil
+	defer func() { _ = tx.Rollback() }()
+	var revision trawlkit.ArchiveIndexRevision
+	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(revision),0) FROM health_index_changes").Scan(&revision); err != nil {
+		return err
 	}
-
+	batch, since, err := trawlkit.StartArchiveIndexBatch(ctx, tx, sinceOpaqueCursor, revision)
+	if err != nil || batch == nil {
+		return err
+	}
+	var days healthDaySelection
+	changed := make(map[string]bool)
+	var recordFilter string
+	var args []any
+	if !batch.CompleteSnapshotReplacement {
+		days.changedAfter = &since
+		recordFilter = "WHERE reference IN (SELECT reference FROM health_index_changes WHERE revision>?) "
+		args = append(args, since)
+		rows, err := tx.QueryContext(ctx, "SELECT reference FROM health_index_changes WHERE revision>?", since)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var reference string
+			if err := rows.Scan(&reference); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			changed[reference] = true
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
 	var upserts []*indexcontract.IndexedArchiveRecordUpsert
 	var shortRefOnly []*indexcontract.ShortReferenceOnlyRegistrationEntry
 
 	// 1. Stored structured records (workouts, correlations, ECGs, audiograms, clinical records).
 	// Individual sleep stages are registered as short-ref-only so `trawl health sleep --stages`
 	// links open cleanly while search indexes nightly rollups.
-	records, err := readStoredHealthRecords(ctx, db, "ORDER BY start_unix ASC")
+	records, err := readStoredHealthRecords(ctx, tx, recordFilter+"ORDER BY start_unix ASC", args...)
 	if err != nil {
 		return err
 	}
@@ -92,12 +122,19 @@ func (*App) ExportArchiveIndexChanges(
 	}
 
 	// 2. Nightly sleep rollups (one high-signal document per night).
-	sleepNights, err := buildSleepNightRollups(ctx, db, "", "")
+	dailyRollups, err := buildDailyHealthRollups(ctx, tx, days)
 	if err != nil {
 		return err
 	}
-	for _, night := range sleepNights {
+	for _, day := range dailyRollups {
+		if day.sleepNight == nil {
+			continue
+		}
+		night := *day.sleepNight
 		ref := healthSleepNightReference(night.calendarDate)
+		if days.changedAfter != nil && !changed[ref] {
+			continue
+		}
 		canonical := trawlkit.NewCanonicalArchiveRecordReference(ref)
 		asleepText := healthDurationText(night.totalAsleep)
 		breakdown := formatSleepNightBreakdown(night)
@@ -126,10 +163,6 @@ func (*App) ExportArchiveIndexChanges(
 	}
 
 	// 3. Unified daily health rollups (one bounded document per day across all metrics).
-	dailyRollups, err := buildDailyHealthRollups(ctx, db, "", "")
-	if err != nil {
-		return err
-	}
 	for _, day := range dailyRollups {
 		_, _, allFacts, keywords := formatDailyRollupFacts(day)
 		if day.sleepNight != nil && day.sleepNight.totalAsleep > 0 {
@@ -167,12 +200,12 @@ func (*App) ExportArchiveIndexChanges(
 	}
 
 	// 4. Notable discrete category events (symptoms, irregular rhythm, high/low HR, mindfulness).
-	notableEvents, err := readNotableCategoryEvents(ctx, db, "")
+	notableEvents, err := readNotableCategoryEvents(ctx, tx, "", days.changedAfter)
 	if err != nil {
 		return err
 	}
 	for _, ev := range notableEvents {
-		ref := healthNotableEventReference(ev.contentHash)
+		ref := ev.reference
 		canonical := trawlkit.NewCanonicalArchiveRecordReference(ref)
 		title := describeHealthMetricType(ev.healthkitType).displayName
 		var bodyParts []string
@@ -204,10 +237,21 @@ func (*App) ExportArchiveIndexChanges(
 		})
 	}
 
-	return emit(&indexcontract.ArchiveIndexChangeBatch{
-		Upserts:                     upserts,
-		ShortReferenceOnlyEntries:   shortRefOnly,
-		CompleteSnapshotReplacement: true,
-		NextOpaqueCursor:            nextCursor,
-	})
+	batch.Upserts = upserts
+	batch.ShortReferenceOnlyEntries = shortRefOnly
+	// A changed reference that no longer produces a document (including
+	// the last measurement on a day) must also disappear from search.
+	for _, upsert := range upserts {
+		delete(changed, trawlkit.CanonicalArchiveRecordReferenceText(upsert.StableRecordReference))
+	}
+	for _, entry := range shortRefOnly {
+		delete(changed, trawlkit.CanonicalArchiveRecordReferenceText(entry.StableRecordReference))
+	}
+	for reference := range changed {
+		batch.DeletedRecordReferences = append(batch.DeletedRecordReferences, trawlkit.NewCanonicalArchiveRecordReference(reference))
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return emit(batch)
 }

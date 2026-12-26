@@ -80,6 +80,27 @@ public nonisolated struct Trawl_Identity_RecordAnchorIdentifier: Sendable {
   public init() {}
 }
 
+/// One contiguous sequence per writer, source and collection lane. HTTP uploads
+/// start at one and retry the same batch until the archive echoes its position
+/// and ID. This confirms durable receipt. Import and indexing progress separately.
+public nonisolated struct Trawl_Identity_MobileLogPosition: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// 16 random bytes in lowercase hexadecimal, stable across app launches.
+  public var writerID: String = String()
+
+  /// Only Health uses a separate sequence for historical observations.
+  public var historical: Bool = false
+
+  public var sequenceNumber: UInt64 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "trawl.identity"
@@ -229,6 +250,46 @@ nonisolated extension Trawl_Identity_RecordAnchorIdentifier: SwiftProtobuf.Messa
 
   public static func ==(lhs: Trawl_Identity_RecordAnchorIdentifier, rhs: Trawl_Identity_RecordAnchorIdentifier) -> Bool {
     if lhs.recordAnchorIdentifier != rhs.recordAnchorIdentifier {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Trawl_Identity_MobileLogPosition: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".MobileLogPosition"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}writer_id\0\u{1}historical\0\u{3}sequence_number\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.writerID) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.historical) }()
+      case 3: try { try decoder.decodeSingularUInt64Field(value: &self.sequenceNumber) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.writerID.isEmpty {
+      try visitor.visitSingularStringField(value: self.writerID, fieldNumber: 1)
+    }
+    if self.historical != false {
+      try visitor.visitSingularBoolField(value: self.historical, fieldNumber: 2)
+    }
+    if self.sequenceNumber != 0 {
+      try visitor.visitSingularUInt64Field(value: self.sequenceNumber, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Trawl_Identity_MobileLogPosition, rhs: Trawl_Identity_MobileLogPosition) -> Bool {
+    if lhs.writerID != rhs.writerID {return false}
+    if lhs.historical != rhs.historical {return false}
+    if lhs.sequenceNumber != rhs.sequenceNumber {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

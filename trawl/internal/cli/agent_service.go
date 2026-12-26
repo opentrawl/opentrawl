@@ -71,6 +71,15 @@ func (service *agentArchiveService) stopBackgroundUpdates() {
 	}
 }
 
+func (service *agentArchiveService) resumeMobileLogs() {
+	for _, source := range supportedRemoteIngestSourceIdentities {
+		pending, err := trawlkit.MobileLogNeedsReplay(service.coalescedUpdateCtx, service.stateRoot, trawlkit.NewRegisteredTrawlerIdentity(source))
+		if pending || err != nil {
+			service.scheduleCoalescedTrawlerUpdate(source)
+		}
+	}
+}
+
 // scheduleCoalescedTrawlerUpdate debounces background archive updates after a
 // device stages one or more immutable ingest batches, so multi-chunk backfills
 // acknowledge quickly and then import and index in one clean pass.
@@ -92,8 +101,8 @@ func (service *agentArchiveService) scheduleCoalescedTrawlerUpdate(trawlerIdenti
 		service.coalescedUpdateRerun[trawlerIdentity] = true
 		return
 	}
-	if existing := service.coalescedUpdateTimers[trawlerIdentity]; existing != nil {
-		existing.Reset(remoteIngestUpdateCoalesceDelay)
+	// Do not defer import indefinitely while history is streaming.
+	if service.coalescedUpdateTimers[trawlerIdentity] != nil {
 		return
 	}
 	service.coalescedUpdateTimers[trawlerIdentity] = time.AfterFunc(remoteIngestUpdateCoalesceDelay, func() {
@@ -120,17 +129,11 @@ func (service *agentArchiveService) runCoalescedTrawlerUpdate(trawlerIdentity st
 	service.coalescedUpdateRunning[trawlerIdentity] = true
 	service.coalescedUpdateMutex.Unlock()
 
-	defer func() {
-		service.coalescedUpdateMutex.Lock()
-		delete(service.coalescedUpdateRunning, trawlerIdentity)
-		service.coalescedUpdateMutex.Unlock()
-	}()
-
 	for {
 		var lastErr error
 		for attempt := 0; attempt <= remoteIngestUpdateLockMaxRetryCount; attempt++ {
 			if parentCtx.Err() != nil {
-				return
+				break
 			}
 			ctx, cancel := context.WithTimeout(parentCtx, 10*time.Minute)
 			updateRuntime := &Runtime{
@@ -150,12 +153,12 @@ func (service *agentArchiveService) runCoalescedTrawlerUpdate(trawlerIdentity st
 				break
 			}
 			var alreadyRunning updateAlreadyRunningError
-			if errors.As(lastErr, &alreadyRunning) && attempt < remoteIngestUpdateLockMaxRetryCount {
+			pending, replayErr := trawlkit.MobileLogNeedsReplay(parentCtx, service.stateRoot, trawlkit.NewRegisteredTrawlerIdentity(trawlerIdentity))
+			if (errors.As(lastErr, &alreadyRunning) || pending || replayErr != nil) && attempt < remoteIngestUpdateLockMaxRetryCount {
 				timer := time.NewTimer(remoteIngestUpdateLockRetryDelay)
 				select {
 				case <-parentCtx.Done():
 					timer.Stop()
-					return
 				case <-timer.C:
 				}
 				continue
@@ -164,15 +167,12 @@ func (service *agentArchiveService) runCoalescedTrawlerUpdate(trawlerIdentity st
 		}
 
 		service.coalescedUpdateMutex.Lock()
-		if service.coalescedUpdateStopped {
-			service.coalescedUpdateMutex.Unlock()
-			return
-		}
-		if service.coalescedUpdateRerun[trawlerIdentity] {
-			service.coalescedUpdateRerun[trawlerIdentity] = false
+		if !service.coalescedUpdateStopped && service.coalescedUpdateRerun[trawlerIdentity] {
+			delete(service.coalescedUpdateRerun, trawlerIdentity)
 			service.coalescedUpdateMutex.Unlock()
 			continue
 		}
+		delete(service.coalescedUpdateRunning, trawlerIdentity)
 		service.coalescedUpdateMutex.Unlock()
 		return
 	}

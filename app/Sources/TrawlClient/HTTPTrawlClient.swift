@@ -2,6 +2,43 @@ import Darwin
 import Foundation
 import SwiftProtobuf
 
+public enum MobileIngestSource: String, Sendable, Codable {
+  case health, reminders, location, inbox
+
+  fileprivate var ingestPath: String { "/app/ingest/\(rawValue)" }
+}
+
+public protocol MobileIngestBatch: SwiftProtobuf.Message {
+  static var ingestSource: MobileIngestSource { get }
+  var logPosition: Trawl_Identity_MobileLogPosition { get set }
+  var clientBatchIdentifier: String { get set }
+}
+
+extension Trawl_Health_HealthKitExportBatch: MobileIngestBatch {
+  public static let ingestSource = MobileIngestSource.health
+}
+extension Trawl_Inbox_InboxDropBatch: MobileIngestBatch {
+  public static let ingestSource = MobileIngestSource.inbox
+}
+extension Trawl_Location_LocationExportBatch: MobileIngestBatch {
+  public static let ingestSource = MobileIngestSource.location
+}
+extension Trawl_Reminders_RemindersExportBatch: MobileIngestBatch {
+  public static let ingestSource = MobileIngestSource.reminders
+}
+
+public protocol MobileIngestReceipt: SwiftProtobuf.Message {
+  var batchIdentifier: String { get }
+  var logPosition: Trawl_Identity_MobileLogPosition { get }
+}
+
+extension Trawl_Health_HealthKitExportBatchIngestResponse: MobileIngestReceipt {
+  public var batchIdentifier: String { stagedImportBatchIdentifier }
+}
+extension Trawl_Inbox_InboxDropIngestResponse: MobileIngestReceipt {}
+extension Trawl_Location_LocationBatchIngestResponse: MobileIngestReceipt {}
+extension Trawl_Reminders_RemindersBatchIngestResponse: MobileIngestReceipt {}
+
 public struct RemoteArchiveEndpointConfiguration: Sendable, Equatable {
   public let serverBaseURL: URL
   public let bearerToken: String
@@ -430,31 +467,6 @@ public struct HTTPTrawlClient: TrawlClient {
     return data
   }
 
-  public func ingestHealthBatch(
-    _ batch: Trawl_Health_HealthKitExportBatch
-  ) async throws -> Trawl_Health_HealthKitExportBatchIngestResponse {
-    try await postProtobuf(path: "/app/ingest/health", requestMessage: batch)
-  }
-
-  public func ingestRemindersBatch(
-    _ batch: Trawl_Reminders_RemindersExportBatch
-  ) async throws -> Trawl_Reminders_RemindersBatchIngestResponse {
-    try await postProtobuf(path: "/app/ingest/reminders", requestMessage: batch)
-  }
-
-  public func ingestInboxBatch(
-    _ batch: Trawl_Inbox_InboxDropBatch,
-    timeout: TimeInterval = 45
-  ) async throws -> Trawl_Inbox_InboxDropIngestResponse {
-    try await postProtobuf(path: "/app/ingest/inbox", requestMessage: batch, timeout: timeout)
-  }
-
-  public func ingestLocationBatch(
-    _ batch: Trawl_Location_LocationExportBatch
-  ) async throws -> Trawl_Location_LocationBatchIngestResponse {
-    try await postProtobuf(path: "/app/ingest/location", requestMessage: batch)
-  }
-
   public static func hasActiveTailscaleTunnel() -> Bool {
     #if os(macOS)
     return true
@@ -463,11 +475,23 @@ public struct HTTPTrawlClient: TrawlClient {
     #endif
   }
 
-  private func postProtobuf<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(
-    path: String,
-    requestMessage: Request,
-    timeout: TimeInterval = HTTPTrawlClient.defaultPhotoTimeout
-  ) async throws -> Response {
+  public func mobileLogProgress(
+    source: MobileIngestSource, writerID: String, historical: Bool
+  ) async throws -> Trawl_App_MobileLogProgress {
+    try await fetchProtobuf(
+      path: source.ingestPath,
+      queryItems: [
+        URLQueryItem(name: "writer", value: writerID),
+        URLQueryItem(name: "historical", value: String(historical)),
+      ],
+      timeout: Self.defaultStatusTimeout
+    )
+  }
+
+  public func mobileUploadRequest(
+    source: MobileIngestSource,
+    timeout: TimeInterval = 45
+  ) throws -> URLRequest {
     guard !configuration.bearerToken.isEmpty else {
       throw TrawlClientError.remoteAuthenticationRequired
     }
@@ -477,16 +501,9 @@ public struct HTTPTrawlClient: TrawlClient {
     guard var components = URLComponents(url: configuration.serverBaseURL, resolvingAgainstBaseURL: false) else {
       throw TrawlClientError.remoteServerURLInvalid
     }
-    components.path = components.path + path
+    components.path = components.path + source.ingestPath
     guard let requestURL = components.url else {
       throw TrawlClientError.remoteServerURLInvalid
-    }
-
-    let payload: Data
-    do {
-      payload = try requestMessage.serializedData()
-    } catch {
-      throw TrawlClientError.invalidProtobuf
     }
 
     var request = URLRequest(url: requestURL)
@@ -496,27 +513,31 @@ public struct HTTPTrawlClient: TrawlClient {
     request.setValue("Bearer \(configuration.bearerToken)", forHTTPHeaderField: "Authorization")
     request.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")
     request.setValue("application/x-protobuf", forHTTPHeaderField: "Accept")
-    request.httpBody = payload
+    return request
+  }
 
-    let data: Data
-    let urlResponse: URLResponse
-    do {
-      (data, urlResponse) = try await session.data(for: request)
-    } catch is CancellationError {
-      throw TrawlClientError.cancelled
-    } catch let error as URLError {
-      switch error.code {
-      case .cancelled:
-        throw TrawlClientError.cancelled
-      case .timedOut:
-        throw TrawlClientError.timedOut
-      default:
-        throw TrawlClientError.remoteServerUnreachable(error.localizedDescription)
-      }
-    } catch {
-      throw TrawlClientError.remoteServerUnreachable(error.localizedDescription)
+  public static func mobileReceipt(
+    for source: MobileIngestSource, batchIdentifier: String, data: Data, response: URLResponse?
+  ) throws -> any MobileIngestReceipt {
+    switch source {
+    case .health:
+      return try decodeIngestResponse(data, urlResponse: response, batchIdentifier: batchIdentifier)
+        as Trawl_Health_HealthKitExportBatchIngestResponse
+    case .reminders:
+      return try decodeIngestResponse(data, urlResponse: response, batchIdentifier: batchIdentifier)
+        as Trawl_Reminders_RemindersBatchIngestResponse
+    case .location:
+      return try decodeIngestResponse(data, urlResponse: response, batchIdentifier: batchIdentifier)
+        as Trawl_Location_LocationBatchIngestResponse
+    case .inbox:
+      return try decodeIngestResponse(data, urlResponse: response, batchIdentifier: batchIdentifier)
+        as Trawl_Inbox_InboxDropIngestResponse
     }
+  }
 
+  private static func decodeIngestResponse<Response: MobileIngestReceipt>(
+    _ data: Data, urlResponse: URLResponse?, batchIdentifier: String
+  ) throws -> Response {
     guard let httpResponse = urlResponse as? HTTPURLResponse else {
       throw TrawlClientError.invalidFrame
     }
@@ -529,7 +550,7 @@ public struct HTTPTrawlClient: TrawlClient {
       throw TrawlClientError.remoteAccessDenied(Self.decodedServerErrorMessage(from: data))
     case 404, 405:
       throw TrawlClientError.remoteEndpointUnsupported(Self.decodedServerErrorMessage(from: data))
-    case 400, 413, 415:
+    case 400, 409, 413, 415:
       throw TrawlClientError.remoteRequestRejected(Self.decodedServerErrorMessage(from: data))
     default:
       let detail = Self.decodedServerErrorMessage(from: data)
@@ -538,7 +559,11 @@ public struct HTTPTrawlClient: TrawlClient {
     }
 
     do {
-      return try Response(serializedBytes: data)
+      let receipt = try Response(serializedBytes: data)
+      guard !batchIdentifier.isEmpty, receipt.batchIdentifier == batchIdentifier else {
+        throw TrawlClientError.invalidProtobuf
+      }
+      return receipt
     } catch {
       throw TrawlClientError.invalidProtobuf
     }

@@ -17,6 +17,14 @@ func ResolveIndexDatabasePath(stateRoot string) string {
 }
 
 const unifiedIndexSchemaSQL = `
+CREATE TABLE IF NOT EXISTS indexed_mobile_logs (
+ trawler TEXT NOT NULL,
+ writer_id TEXT NOT NULL,
+ historical INTEGER NOT NULL,
+ sequence_number INTEGER NOT NULL,
+ PRIMARY KEY (trawler, writer_id, historical)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS indexed_trawler_state (
 	trawler                TEXT PRIMARY KEY,
 	trawler_display_name   TEXT NOT NULL DEFAULT '',

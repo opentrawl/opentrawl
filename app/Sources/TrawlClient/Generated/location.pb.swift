@@ -259,11 +259,21 @@ public nonisolated struct Trawl_Location_LocationExportBatch: Sendable {
 
   public var visits: [Trawl_Location_LocationVisit] = []
 
+  public var logPosition: Trawl_Identity_MobileLogPosition {
+    get {_logPosition ?? Trawl_Identity_MobileLogPosition()}
+    set {_logPosition = newValue}
+  }
+  /// Returns true if `logPosition` has been explicitly set.
+  public var hasLogPosition: Bool {self._logPosition != nil}
+  /// Clears the value of `logPosition`. Subsequent reads from it will return its default value.
+  public mutating func clearLogPosition() {self._logPosition = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _exportedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _logPosition: Trawl_Identity_MobileLogPosition? = nil
 }
 
 /// LocationBatchIngestResponse confirms that an archive home validated and
@@ -290,11 +300,21 @@ public nonisolated struct Trawl_Location_LocationBatchIngestResponse: Sendable {
   /// Clears the value of `receivedAt`. Subsequent reads from it will return its default value.
   public mutating func clearReceivedAt() {self._receivedAt = nil}
 
+  public var logPosition: Trawl_Identity_MobileLogPosition {
+    get {_logPosition ?? Trawl_Identity_MobileLogPosition()}
+    set {_logPosition = newValue}
+  }
+  /// Returns true if `logPosition` has been explicitly set.
+  public var hasLogPosition: Bool {self._logPosition != nil}
+  /// Clears the value of `logPosition`. Subsequent reads from it will return its default value.
+  public mutating func clearLogPosition() {self._logPosition = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _receivedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _logPosition: Trawl_Identity_MobileLogPosition? = nil
 }
 
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
@@ -582,7 +602,7 @@ nonisolated extension Trawl_Location_LocationVisit: SwiftProtobuf.Message, Swift
 
 nonisolated extension Trawl_Location_LocationExportBatch: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".LocationExportBatch"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}client_batch_identifier\0\u{3}device_name\0\u{3}exported_at\0\u{1}points\0\u{1}visits\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}client_batch_identifier\0\u{3}device_name\0\u{3}exported_at\0\u{1}points\0\u{1}visits\0\u{3}log_position\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -595,6 +615,7 @@ nonisolated extension Trawl_Location_LocationExportBatch: SwiftProtobuf.Message,
       case 3: try { try decoder.decodeSingularMessageField(value: &self._exportedAt) }()
       case 4: try { try decoder.decodeRepeatedMessageField(value: &self.points) }()
       case 5: try { try decoder.decodeRepeatedMessageField(value: &self.visits) }()
+      case 6: try { try decoder.decodeSingularMessageField(value: &self._logPosition) }()
       default: break
       }
     }
@@ -620,6 +641,9 @@ nonisolated extension Trawl_Location_LocationExportBatch: SwiftProtobuf.Message,
     if !self.visits.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.visits, fieldNumber: 5)
     }
+    try { if let v = self._logPosition {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -629,6 +653,7 @@ nonisolated extension Trawl_Location_LocationExportBatch: SwiftProtobuf.Message,
     if lhs._exportedAt != rhs._exportedAt {return false}
     if lhs.points != rhs.points {return false}
     if lhs.visits != rhs.visits {return false}
+    if lhs._logPosition != rhs._logPosition {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -636,7 +661,7 @@ nonisolated extension Trawl_Location_LocationExportBatch: SwiftProtobuf.Message,
 
 nonisolated extension Trawl_Location_LocationBatchIngestResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".LocationBatchIngestResponse"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}batch_identifier\0\u{1}duplicate\0\u{3}accepted_point_count\0\u{3}accepted_visit_count\0\u{3}received_at\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}batch_identifier\0\u{1}duplicate\0\u{3}accepted_point_count\0\u{3}accepted_visit_count\0\u{3}received_at\0\u{3}log_position\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -649,6 +674,7 @@ nonisolated extension Trawl_Location_LocationBatchIngestResponse: SwiftProtobuf.
       case 3: try { try decoder.decodeSingularInt64Field(value: &self.acceptedPointCount) }()
       case 4: try { try decoder.decodeSingularInt64Field(value: &self.acceptedVisitCount) }()
       case 5: try { try decoder.decodeSingularMessageField(value: &self._receivedAt) }()
+      case 6: try { try decoder.decodeSingularMessageField(value: &self._logPosition) }()
       default: break
       }
     }
@@ -674,6 +700,9 @@ nonisolated extension Trawl_Location_LocationBatchIngestResponse: SwiftProtobuf.
     try { if let v = self._receivedAt {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
     } }()
+    try { if let v = self._logPosition {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -683,6 +712,7 @@ nonisolated extension Trawl_Location_LocationBatchIngestResponse: SwiftProtobuf.
     if lhs.acceptedPointCount != rhs.acceptedPointCount {return false}
     if lhs.acceptedVisitCount != rhs.acceptedVisitCount {return false}
     if lhs._receivedAt != rhs._receivedAt {return false}
+    if lhs._logPosition != rhs._logPosition {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

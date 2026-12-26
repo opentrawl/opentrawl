@@ -17,6 +17,7 @@ import (
 	"time"
 
 	contract "github.com/opentrawl/opentrawl/trawlers/reminders/proto/trawl/reminders"
+	"github.com/opentrawl/opentrawl/trawlkit"
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -70,7 +71,7 @@ func reminderSourceOriginDisplayLabel(origin contract.ReminderSourceOrigin) stri
 	}
 }
 
-const remindersArchiveSchema = `
+const remindersArchiveSchema = trawlkit.ArchiveIndexChangesSchema + `
 CREATE TABLE IF NOT EXISTS reminders_lists (
   canonical_identifier TEXT PRIMARY KEY,
   reference TEXT NOT NULL UNIQUE,
@@ -118,6 +119,11 @@ CREATE INDEX IF NOT EXISTS idx_reminders_items_completed_due ON reminders_items(
 CREATE INDEX IF NOT EXISTS idx_reminders_items_list ON reminders_items(list_canonical_identifier);
 CREATE INDEX IF NOT EXISTS idx_reminders_items_parent ON reminders_items(parent_canonical_identifier);
 CREATE INDEX IF NOT EXISTS idx_reminders_items_modified ON reminders_items(last_modified_unix DESC);
+
+CREATE TABLE IF NOT EXISTS reminders_deletions (
+  canonical_identifier TEXT PRIMARY KEY,
+  deleted_at_unix_nanos INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS reminders_identifier_aliases (
   alias_key TEXT PRIMARY KEY,
@@ -361,121 +367,58 @@ func formatContributingSourceOriginsForDisplay(origins []contract.ReminderSource
 	return strings.Join(labels, ", ")
 }
 
-func reminderListAccountTitleAliasKey(normalizedAccount, normalizedTitle string) string {
-	if normalizedAccount == "" || normalizedTitle == "" {
-		return ""
+// Only identifiers observed together connect two source identities. Recurring
+// reminders can share a title, list and creation timestamp but have distinct IDs.
+func resolveReminderIdentifiers(ctx context.Context, tx *sql.Tx, prefix, externalID, cloudID, fallback string) (string, error) {
+	externalID = normalizeReminderLookupIdentifier(externalID)
+	cloudID = normalizeReminderLookupIdentifier(cloudID)
+	if externalID == cloudID {
+		cloudID = ""
 	}
-	return "list:account-title:" + normalizedAccount + "\x00" + normalizedTitle
-}
-
-func resolveReminderListTitleAlias(
-	ctx context.Context,
-	runner sqlQueryExecutor,
-	normalizedAccount string,
-	normalizedTitle string,
-) (ReminderListCanonicalIdentifier, bool, error) {
-	if normalizedTitle == "" {
-		return "", false, nil
-	}
-	if accountTitleKey := reminderListAccountTitleAliasKey(normalizedAccount, normalizedTitle); accountTitleKey != "" {
-		if target, ok, err := resolveAliasCanonicalIdentifier(ctx, runner, accountTitleKey); err != nil {
-			return "", false, err
-		} else if ok {
-			return ReminderListCanonicalIdentifier(target), true, nil
-		}
-	}
-	target, ok, err := resolveAliasCanonicalIdentifier(ctx, runner, "list:title:"+normalizedTitle)
-	if err != nil || !ok {
-		return "", false, err
-	}
-	candidate, exists, err := readStoredReminderListByCanonicalID(ctx, runner, ReminderListCanonicalIdentifier(target))
-	if err != nil || !exists {
-		return "", false, err
-	}
-	candidateAccount := normalizeReminderLookupIdentifier(candidate.accountName)
-	if normalizedAccount != "" && candidateAccount != "" && normalizedAccount != candidateAccount {
-		return "", false, nil
-	}
-	return candidate.canonicalIdentifier, true, nil
-}
-
-func recordReminderListTitleAliases(
-	ctx context.Context,
-	runner sqlQueryExecutor,
-	canonicalID ReminderListCanonicalIdentifier,
-	normalizedAccount string,
-	normalizedTitle string,
-) error {
-	if normalizedTitle == "" {
-		return nil
-	}
-	if accountTitleKey := reminderListAccountTitleAliasKey(normalizedAccount, normalizedTitle); accountTitleKey != "" {
-		if err := upsertIdentifierAliases(ctx, runner, string(canonicalID), accountTitleKey); err != nil {
-			return err
-		}
-	}
-	titleAliasKey := "list:title:" + normalizedTitle
-	existingTarget, found, err := resolveAliasCanonicalIdentifier(ctx, runner, titleAliasKey)
-	if err != nil {
-		return err
-	}
-	if !found || ReminderListCanonicalIdentifier(existingTarget) == canonicalID {
-		return upsertIdentifierAliases(ctx, runner, string(canonicalID), titleAliasKey)
-	}
-	// Preserve an existing title alias owned by another live list in a different
-	// account so two accounts with the same list name do not overwrite each other.
-	_, existingStillLive, err := readStoredReminderListByCanonicalID(ctx, runner, ReminderListCanonicalIdentifier(existingTarget))
-	if err != nil {
-		return err
-	}
-	if !existingStillLive {
-		return upsertIdentifierAliases(ctx, runner, string(canonicalID), titleAliasKey)
-	}
-	return nil
-}
-
-func resolveAliasCanonicalIdentifier(ctx context.Context, runner sqlQueryExecutor, aliasKeys ...string) (string, bool, error) {
-	for _, aliasKey := range aliasKeys {
-		if aliasKey == "" {
+	var target string
+	var missing []string
+	for _, id := range []string{externalID, cloudID} {
+		if id == "" {
 			continue
 		}
-		var target string
-		err := runner.QueryRowContext(ctx, "SELECT canonical_identifier FROM reminders_identifier_aliases WHERE alias_key=?", aliasKey).Scan(&target)
-		if err == nil && target != "" {
-			return target, true, nil
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return "", false, err
+		key := prefix + id
+		var known string
+		err := tx.QueryRowContext(ctx, "SELECT canonical_identifier FROM reminders_identifier_aliases WHERE alias_key=?", key).Scan(&known)
+		if errors.Is(err, sql.ErrNoRows) {
+			missing = append(missing, key)
+		} else if err != nil {
+			return "", err
+		} else if target == "" {
+			target = known
 		}
 	}
-	return "", false, nil
+	if target == "" {
+		target = fallback
+	}
+	for _, key := range missing {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO reminders_identifier_aliases(alias_key,canonical_identifier) VALUES(?,?)", key, target); err != nil {
+			return "", err
+		}
+	}
+	return target, nil
 }
 
-func upsertIdentifierAliases(ctx context.Context, runner sqlQueryExecutor, target string, aliasKeys ...string) error {
-	seen := make(map[string]struct{}, len(aliasKeys))
-	for _, aliasKey := range aliasKeys {
-		if aliasKey == "" {
-			continue
-		}
-		if _, dup := seen[aliasKey]; dup {
-			continue
-		}
-		seen[aliasKey] = struct{}{}
-		if _, err := runner.ExecContext(
-			ctx,
-			"INSERT INTO reminders_identifier_aliases(alias_key, canonical_identifier) VALUES(?,?) ON CONFLICT(alias_key) DO UPDATE SET canonical_identifier=excluded.canonical_identifier",
-			aliasKey,
-			target,
-		); err != nil {
-			return err
-		}
+func reminderIdentifierForReference(ctx context.Context, tx *sql.Tx, prefix, identifier string) (string, error) {
+	id := normalizeReminderLookupIdentifier(identifier)
+	if id == "" {
+		return "", nil
 	}
-	return nil
+	var target string
+	err := tx.QueryRowContext(ctx, "SELECT canonical_identifier FROM reminders_identifier_aliases WHERE alias_key=?", prefix+id).Scan(&target)
+	if errors.Is(err, sql.ErrNoRows) {
+		return id, nil
+	}
+	return target, err
 }
 
 func upsertDeduplicatedReminderList(
 	ctx context.Context,
-	runner sqlQueryExecutor,
+	runner *sql.Tx,
 	incoming *contract.ReminderList,
 	defaultOrigin contract.ReminderSourceOrigin,
 	deviceName string,
@@ -492,61 +435,31 @@ func upsertDeduplicatedReminderList(
 	origin := normalizeReminderSourceOrigin(cloned.GetSourceOrigin(), defaultOrigin)
 	cloned.SourceOrigin = origin
 
-	normExt := normalizeReminderLookupIdentifier(cloned.GetExternalIdentifier())
-	normCK := normalizeReminderLookupIdentifier(cloned.GetCloudkitIdentifier())
-	normTitle := normalizeReminderLookupIdentifier(cloned.GetTitle())
-	normAccount := normalizeReminderLookupIdentifier(cloned.GetAccountName())
-
-	var idLookupKeys []string
-	var incomingIDAliases []string
-	if normExt != "" {
-		idLookupKeys = append(idLookupKeys, "list:ext:"+normExt, "list:ck:"+normExt)
-		incomingIDAliases = append(incomingIDAliases, "list:ext:"+normExt)
-	}
-	if normCK != "" {
-		idLookupKeys = append(idLookupKeys, "list:ck:"+normCK, "list:ext:"+normCK)
-		incomingIDAliases = append(incomingIDAliases, "list:ck:"+normCK)
-	}
-
-	resolvedTarget, foundAlias, err := resolveAliasCanonicalIdentifier(ctx, runner, idLookupKeys...)
+	target, err := resolveReminderIdentifiers(ctx, runner, reminderListReferencePrefix, cloned.GetExternalIdentifier(), cloned.GetCloudkitIdentifier(), string(computeReminderListCanonicalIdentifier(cloned)))
 	if err != nil {
 		return "", false, false, err
 	}
-	if foundAlias {
-		canonicalID = ReminderListCanonicalIdentifier(resolvedTarget)
-	} else if titleTarget, foundByTitle, titleErr := resolveReminderListTitleAlias(ctx, runner, normAccount, normTitle); titleErr != nil {
-		return "", false, false, titleErr
-	} else if foundByTitle {
-		canonicalID = titleTarget
-	} else {
-		canonicalID = computeReminderListCanonicalIdentifier(cloned)
-	}
+	canonicalID = ReminderListCanonicalIdentifier(target)
 
 	existing, exists, err := readStoredReminderListByCanonicalID(ctx, runner, canonicalID)
 	if err != nil {
 		return "", false, false, err
 	}
 
-	incomingLastMod := timestampUnixSeconds(cloned.GetLastModifiedAt())
 	mergedRecord := cloned
 	mergedDevice := strings.TrimSpace(deviceName)
 	contributingOrigins := mergeContributingSourceOrigins(nil, origin)
 
 	if exists {
 		contributingOrigins = mergeContributingSourceOrigins(existing.contributingSourceOrigins, origin)
-		mergedRecord = mergeReminderListRecords(existing.record, cloned, existing.lastModifiedUnix, incomingLastMod)
-		if mergedDevice == "" || (existing.lastModifiedUnix > incomingLastMod && existing.deviceName != "") {
+		incomingWins := preferReminderObservation(existing.record.GetLastModifiedAt(), cloned.GetLastModifiedAt(), existing.sourceOrigin, origin)
+		mergedRecord = mergeReminderListRecords(existing.record, cloned, incomingWins)
+		if mergedDevice == "" || (!incomingWins && existing.deviceName != "") {
 			mergedDevice = existing.deviceName
 		}
 		if proto.Equal(existing.record, mergedRecord) &&
 			mergeContributingSourceOrigins(existing.contributingSourceOrigins, contract.ReminderSourceOrigin_REMINDER_SOURCE_ORIGIN_UNSPECIFIED) == contributingOrigins &&
 			existing.deviceName == mergedDevice {
-			if err := upsertIdentifierAliases(ctx, runner, string(canonicalID), incomingIDAliases...); err != nil {
-				return "", false, false, err
-			}
-			if err := recordReminderListTitleAliases(ctx, runner, canonicalID, normAccount, normTitle); err != nil {
-				return "", false, false, err
-			}
 			return canonicalID, false, false, nil
 		}
 		updated = true
@@ -593,31 +506,16 @@ func upsertDeduplicatedReminderList(
 		return "", false, false, err
 	}
 
-	allIDAliases := append([]string(nil), incomingIDAliases...)
-	if ext := normalizeReminderLookupIdentifier(mergedRecord.GetExternalIdentifier()); ext != "" {
-		allIDAliases = append(allIDAliases, "list:ext:"+ext)
-	}
-	if ck := normalizeReminderLookupIdentifier(mergedRecord.GetCloudkitIdentifier()); ck != "" {
-		allIDAliases = append(allIDAliases, "list:ck:"+ck)
-	}
-	if err := upsertIdentifierAliases(ctx, runner, string(canonicalID), allIDAliases...); err != nil {
-		return "", false, false, err
-	}
-	if err := recordReminderListTitleAliases(ctx, runner, canonicalID, normAccount, normTitle); err != nil {
-		return "", false, false, err
-	}
-	mergedAccount := normalizeReminderLookupIdentifier(mergedRecord.GetAccountName())
-	mergedTitle := normalizeReminderLookupIdentifier(mergedRecord.GetTitle())
-	if err := recordReminderListTitleAliases(ctx, runner, canonicalID, mergedAccount, mergedTitle); err != nil {
+	if err := trawlkit.RecordArchiveIndexChange(ctx, runner, trawlkit.NewCanonicalArchiveRecordReference(ref), false); err != nil {
 		return "", false, false, err
 	}
 	return canonicalID, added, updated, nil
 }
 
-func mergeReminderListRecords(existing, incoming *contract.ReminderList, existingMod, incomingMod int64) *contract.ReminderList {
+func mergeReminderListRecords(existing, incoming *contract.ReminderList, incomingWins bool) *contract.ReminderList {
 	winner := proto.Clone(existing).(*contract.ReminderList)
 	loser := incoming
-	if incomingMod > existingMod || (incomingMod == existingMod && existing.GetTitle() == "" && incoming.GetTitle() != "") {
+	if incomingWins {
 		winner = proto.Clone(incoming).(*contract.ReminderList)
 		loser = existing
 	}
@@ -647,7 +545,7 @@ func mergeReminderListRecords(existing, incoming *contract.ReminderList, existin
 
 func upsertDeduplicatedReminderItem(
 	ctx context.Context,
-	runner sqlQueryExecutor,
+	runner *sql.Tx,
 	incoming *contract.ReminderItem,
 	defaultOrigin contract.ReminderSourceOrigin,
 	deviceName string,
@@ -668,83 +566,47 @@ func upsertDeduplicatedReminderItem(
 	origin := normalizeReminderSourceOrigin(cloned.GetSourceOrigin(), defaultOrigin)
 	cloned.SourceOrigin = origin
 
-	// Resolve canonical list identifier first so content-hash deduplication
-	// scopes reminders by canonical list across Mac and iPhone sources.
-	listCanonicalID := ReminderListCanonicalIdentifier("")
-	rawListID := normalizeReminderLookupIdentifier(cloned.GetListExternalIdentifier())
-	normListTitle := normalizeReminderLookupIdentifier(cloned.GetListTitle())
-	if rawListID != "" {
-		if target, ok, err := resolveAliasCanonicalIdentifier(ctx, runner, "list:ext:"+rawListID, "list:ck:"+rawListID); err != nil {
-			return "", false, false, err
-		} else if ok {
-			listCanonicalID = ReminderListCanonicalIdentifier(target)
-		}
+	listID, err := reminderIdentifierForReference(ctx, runner, reminderListReferencePrefix, cloned.GetListExternalIdentifier())
+	if err != nil {
+		return "", false, false, err
 	}
-	if listCanonicalID == "" && normListTitle != "" {
-		if target, ok, err := resolveAliasCanonicalIdentifier(ctx, runner, "list:title:"+normListTitle); err != nil {
-			return "", false, false, err
-		} else if ok {
-			listCanonicalID = ReminderListCanonicalIdentifier(target)
-		}
-	}
-	if listCanonicalID == "" && rawListID != "" {
-		listCanonicalID = ReminderListCanonicalIdentifier(rawListID)
-	}
+	listCanonicalID := ReminderListCanonicalIdentifier(listID)
 	if listCanonicalID != "" && cloned.GetListTitle() == "" {
-		if listRow, ok, err := readStoredReminderListByCanonicalID(ctx, runner, listCanonicalID); err == nil && ok {
+		listRow, ok, err := readStoredReminderListByCanonicalID(ctx, runner, listCanonicalID)
+		if err != nil {
+			return "", false, false, err
+		}
+		if ok {
 			cloned.ListTitle = listRow.title
 		}
 	}
 
-	normExt := normalizeReminderLookupIdentifier(cloned.GetExternalIdentifier())
-	normCK := normalizeReminderLookupIdentifier(cloned.GetCloudkitIdentifier())
-	contentHash := computeReminderItemContentHash(listCanonicalID, cloned)
-
-	var explicitLookupKeys []string
-	var incomingAliases []string
-	if normExt != "" {
-		explicitLookupKeys = append(explicitLookupKeys, "rem:ext:"+normExt, "rem:ck:"+normExt)
-		incomingAliases = append(incomingAliases, "rem:ext:"+normExt)
-	}
-	if normCK != "" {
-		explicitLookupKeys = append(explicitLookupKeys, "rem:ck:"+normCK, "rem:ext:"+normCK)
-		incomingAliases = append(incomingAliases, "rem:ck:"+normCK)
-	}
-	incomingAliases = append(incomingAliases, "rem:hash:"+contentHash)
-
-	resolvedTarget, foundAlias, err := resolveAliasCanonicalIdentifier(ctx, runner, explicitLookupKeys...)
+	target, err := resolveReminderIdentifiers(ctx, runner, reminderReferencePrefix, cloned.GetExternalIdentifier(), cloned.GetCloudkitIdentifier(), string(computeReminderItemCanonicalIdentifier(listCanonicalID, cloned)))
 	if err != nil {
 		return "", false, false, err
 	}
-	if !foundAlias {
-		resolvedTarget, foundAlias, err = resolveAliasCanonicalIdentifier(ctx, runner, "rem:hash:"+contentHash)
-		if err != nil {
-			return "", false, false, err
-		}
+	canonicalID = ReminderCanonicalIdentifier(target)
+	parentID, err := reminderIdentifierForReference(ctx, runner, reminderReferencePrefix, cloned.GetParentReminderExternalIdentifier())
+	if err != nil {
+		return "", false, false, err
 	}
-	if foundAlias {
-		canonicalID = ReminderCanonicalIdentifier(resolvedTarget)
-	} else {
-		canonicalID = computeReminderItemCanonicalIdentifier(listCanonicalID, cloned)
-	}
-
-	parentCanonicalID := ReminderCanonicalIdentifier("")
-	if rawParentID := normalizeReminderLookupIdentifier(cloned.GetParentReminderExternalIdentifier()); rawParentID != "" {
-		if target, ok, err := resolveAliasCanonicalIdentifier(ctx, runner, "rem:ext:"+rawParentID, "rem:ck:"+rawParentID); err != nil {
-			return "", false, false, err
-		} else if ok {
-			parentCanonicalID = ReminderCanonicalIdentifier(target)
-		} else {
-			parentCanonicalID = ReminderCanonicalIdentifier(rawParentID)
-		}
-	}
+	parentCanonicalID := ReminderCanonicalIdentifier(parentID)
 
 	existing, exists, err := readStoredReminderItemByCanonicalID(ctx, runner, canonicalID)
 	if err != nil {
 		return "", false, false, err
 	}
 
-	incomingLastMod := timestampUnixSeconds(cloned.GetLastModifiedAt())
+	if !exists {
+		var deletedAt int64
+		err := runner.QueryRowContext(ctx, "SELECT deleted_at_unix_nanos FROM reminders_deletions WHERE canonical_identifier=?", canonicalID).Scan(&deletedAt)
+		if err == nil && cloned.GetLastModifiedAt().AsTime().UnixNano() <= deletedAt {
+			return canonicalID, false, false, nil
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", false, false, err
+		}
+	}
 	mergedRecord := cloned
 	mergedListCanonicalID := listCanonicalID
 	mergedParentCanonicalID := parentCanonicalID
@@ -753,14 +615,16 @@ func upsertDeduplicatedReminderItem(
 
 	if exists {
 		contributingOrigins = mergeContributingSourceOrigins(existing.contributingSourceOrigins, origin)
-		mergedRecord = mergeReminderItemRecords(existing.record, cloned, existing.lastModifiedUnix, incomingLastMod)
-		if mergedListCanonicalID == "" || (existing.lastModifiedUnix > incomingLastMod && existing.listCanonicalIdentifier != "") {
+		incomingWins := preferReminderObservation(existing.record.GetLastModifiedAt(), cloned.GetLastModifiedAt(), existing.sourceOrigin, origin)
+		mergedRecord = mergeReminderItemRecords(existing.record, cloned, incomingWins)
+		if !incomingWins {
 			mergedListCanonicalID = existing.listCanonicalIdentifier
 		}
-		if mergedParentCanonicalID == "" || (existing.lastModifiedUnix > incomingLastMod && existing.parentCanonicalIdentifier != "") {
+		if origin == contract.ReminderSourceOrigin_REMINDER_SOURCE_ORIGIN_IOS_EVENTKIT ||
+			(!incomingWins && existing.sourceOrigin == contract.ReminderSourceOrigin_REMINDER_SOURCE_ORIGIN_MAC_REMINDERS_SQLITE) {
 			mergedParentCanonicalID = existing.parentCanonicalIdentifier
 		}
-		if mergedDevice == "" || (existing.lastModifiedUnix > incomingLastMod && existing.deviceName != "") {
+		if mergedDevice == "" || (!incomingWins && existing.deviceName != "") {
 			mergedDevice = existing.deviceName
 		}
 		if proto.Equal(existing.record, mergedRecord) &&
@@ -768,9 +632,6 @@ func upsertDeduplicatedReminderItem(
 			existing.parentCanonicalIdentifier == mergedParentCanonicalID &&
 			mergeContributingSourceOrigins(existing.contributingSourceOrigins, contract.ReminderSourceOrigin_REMINDER_SOURCE_ORIGIN_UNSPECIFIED) == contributingOrigins &&
 			existing.deviceName == mergedDevice {
-			if err := upsertIdentifierAliases(ctx, runner, string(canonicalID), incomingAliases...); err != nil {
-				return "", false, false, err
-			}
 			return canonicalID, false, false, nil
 		}
 		updated = true
@@ -845,98 +706,79 @@ func upsertDeduplicatedReminderItem(
 		return "", false, false, err
 	}
 
+	if err := trawlkit.RecordArchiveIndexChange(ctx, runner, trawlkit.NewCanonicalArchiveRecordReference(ref), false); err != nil {
+		return "", false, false, err
+	}
 	if err := refreshReminderFTSRow(ctx, runner, ref, mergedRecord, contributingOrigins); err != nil {
 		return "", false, false, err
 	}
 
-	allAliases := append([]string(nil), incomingAliases...)
-	if ext := normalizeReminderLookupIdentifier(mergedRecord.GetExternalIdentifier()); ext != "" {
-		allAliases = append(allAliases, "rem:ext:"+ext)
-	}
-	if ck := normalizeReminderLookupIdentifier(mergedRecord.GetCloudkitIdentifier()); ck != "" {
-		allAliases = append(allAliases, "rem:ck:"+ck)
-	}
-	allAliases = append(allAliases, "rem:hash:"+computeReminderItemContentHash(mergedListCanonicalID, mergedRecord))
-	if err := upsertIdentifierAliases(ctx, runner, string(canonicalID), allAliases...); err != nil {
-		return "", false, false, err
-	}
 	return canonicalID, added, updated, nil
 }
 
-func mergeReminderItemRecords(existing, incoming *contract.ReminderItem, existingMod, incomingMod int64) *contract.ReminderItem {
-	winner := proto.Clone(existing).(*contract.ReminderItem)
-	loser := incoming
-	if incomingMod > existingMod {
-		winner = proto.Clone(incoming).(*contract.ReminderItem)
-		loser = existing
+func preferReminderObservation(previous, incoming *timestamppb.Timestamp, previousOrigin, incomingOrigin contract.ReminderSourceOrigin) bool {
+	if order := incoming.AsTime().Compare(previous.AsTime()); order != 0 {
+		return order > 0
 	}
-	// iOS EventKit never exposes isFlagged, so an EventKit observation must not
-	// clear a flagged bit observed from macOS Reminders SQLite.
-	if incoming.GetSourceOrigin() == contract.ReminderSourceOrigin_REMINDER_SOURCE_ORIGIN_IOS_EVENTKIT ||
-		winner.GetSourceOrigin() == contract.ReminderSourceOrigin_REMINDER_SOURCE_ORIGIN_IOS_EVENTKIT {
-		winner.Flagged = existing.GetFlagged() || incoming.GetFlagged()
-	}
-	// Backfill immutable identifiers and any fields missing on the winning side.
-	if winner.GetExternalIdentifier() == "" {
-		winner.ExternalIdentifier = loser.GetExternalIdentifier()
-	}
-	if winner.GetCloudkitIdentifier() == "" {
-		winner.CloudkitIdentifier = loser.GetCloudkitIdentifier()
-	}
-	if winner.GetListExternalIdentifier() == "" {
-		winner.ListExternalIdentifier = loser.GetListExternalIdentifier()
-	}
-	if winner.GetListTitle() == "" {
-		winner.ListTitle = loser.GetListTitle()
-	}
-	if winner.GetParentReminderExternalIdentifier() == "" {
-		winner.ParentReminderExternalIdentifier = loser.GetParentReminderExternalIdentifier()
-	}
-	if winner.GetTitle() == "" {
-		winner.Title = loser.GetTitle()
-	}
-	if winner.GetNotes() == "" && incomingMod == existingMod {
-		winner.Notes = loser.GetNotes()
-	}
-	if winner.GetCreatedAt() == nil {
-		winner.CreatedAt = loser.GetCreatedAt()
-	}
-	if winner.GetLastModifiedAt() == nil {
-		winner.LastModifiedAt = loser.GetLastModifiedAt()
-	}
-	if winner.GetTimeZone() == "" {
-		winner.TimeZone = loser.GetTimeZone()
-	}
-	if winner.GetUtcOffsetSeconds() == 0 {
-		winner.UtcOffsetSeconds = loser.GetUtcOffsetSeconds()
-	}
-	if winner.GetUrl() == "" && incomingMod == existingMod {
-		winner.Url = loser.GetUrl()
-	}
-	if winner.GetStartAt() == nil && incomingMod == existingMod {
-		winner.StartAt = loser.GetStartAt()
-	}
-	if winner.GetSourceOrigin() == contract.ReminderSourceOrigin_REMINDER_SOURCE_ORIGIN_UNSPECIFIED {
-		winner.SourceOrigin = loser.GetSourceOrigin()
-	}
-	return winner
+	// EventKit supplies the calendar components directly. Equal timestamps
+	// must resolve the same way regardless of which device syncs first.
+	return previousOrigin == incomingOrigin || incomingOrigin == contract.ReminderSourceOrigin_REMINDER_SOURCE_ORIGIN_IOS_EVENTKIT
 }
 
-func deleteReminderByIdentifier(ctx context.Context, runner sqlQueryExecutor, rawIdentifier string) (bool, error) {
-	norm := normalizeReminderLookupIdentifier(rawIdentifier)
-	if norm == "" {
+func mergeReminderItemRecords(existing, incoming *contract.ReminderItem, incomingWins bool) *contract.ReminderItem {
+	winner, other := existing, incoming
+	if incomingWins {
+		winner, other = incoming, existing
+	}
+	merged := proto.Clone(winner).(*contract.ReminderItem)
+	// An empty mutable field can be an intentional edit. Fill just immutable
+	// identifiers and fields the winning source cannot observe.
+	if merged.GetExternalIdentifier() == "" {
+		merged.ExternalIdentifier = other.GetExternalIdentifier()
+	}
+	if merged.GetCloudkitIdentifier() == "" {
+		merged.CloudkitIdentifier = other.GetCloudkitIdentifier()
+	}
+	if merged.GetCreatedAt() == nil {
+		merged.CreatedAt = other.GetCreatedAt()
+	}
+	if merged.GetSourceOrigin() == contract.ReminderSourceOrigin_REMINDER_SOURCE_ORIGIN_IOS_EVENTKIT {
+		macFields := existing
+		if incoming.GetSourceOrigin() == contract.ReminderSourceOrigin_REMINDER_SOURCE_ORIGIN_MAC_REMINDERS_SQLITE {
+			macFields = incoming
+		}
+		merged.Flagged = macFields.GetFlagged()
+		merged.ParentReminderExternalIdentifier = macFields.GetParentReminderExternalIdentifier()
+	}
+	return merged
+}
+
+func deleteReminderByIdentifier(ctx context.Context, runner *sql.Tx, canonicalID ReminderCanonicalIdentifier, deletedAt *timestamppb.Timestamp) (bool, error) {
+	if canonicalID == "" {
 		return false, nil
 	}
-	canonicalID := ReminderCanonicalIdentifier(norm)
-	if target, ok, err := resolveAliasCanonicalIdentifier(ctx, runner, "rem:ext:"+norm, "rem:ck:"+norm); err != nil {
+	existing, found, err := readStoredReminderItemByCanonicalID(ctx, runner, canonicalID)
+	if err != nil {
 		return false, err
-	} else if ok {
-		canonicalID = ReminderCanonicalIdentifier(target)
+	}
+	if found && existing.record.GetLastModifiedAt().AsTime().After(deletedAt.AsTime()) {
+		return false, nil
+	}
+	// EventKit reports disappearance at snapshot time. Keep the deletion
+	// across subsequent reads of a Mac store that has not caught up yet.
+	if _, err := runner.ExecContext(ctx, `
+		INSERT INTO reminders_deletions(canonical_identifier, deleted_at_unix_nanos) VALUES(?,?)
+		ON CONFLICT(canonical_identifier) DO UPDATE SET deleted_at_unix_nanos=excluded.deleted_at_unix_nanos
+		WHERE deleted_at_unix_nanos < excluded.deleted_at_unix_nanos`, canonicalID, deletedAt.AsTime().UnixNano()); err != nil {
+		return false, err
+	}
+	if !found {
+		return false, nil
 	}
 	return deleteReminderByCanonicalID(ctx, runner, canonicalID)
 }
 
-func deleteReminderByCanonicalID(ctx context.Context, runner sqlQueryExecutor, canonicalID ReminderCanonicalIdentifier) (bool, error) {
+func deleteReminderByCanonicalID(ctx context.Context, runner *sql.Tx, canonicalID ReminderCanonicalIdentifier) (bool, error) {
 	ref := canonicalReminderReference(canonicalID)
 	res, err := runner.ExecContext(ctx, "DELETE FROM reminders_items WHERE canonical_identifier=?", string(canonicalID))
 	if err != nil {
@@ -946,10 +788,9 @@ func deleteReminderByCanonicalID(ctx context.Context, runner sqlQueryExecutor, c
 	if _, err := runner.ExecContext(ctx, "DELETE FROM reminders_search WHERE reference=?", ref); err != nil {
 		return false, err
 	}
-	if _, err := runner.ExecContext(ctx, "DELETE FROM reminders_identifier_aliases WHERE canonical_identifier=?", string(canonicalID)); err != nil {
-		return false, err
-	}
-	return affected > 0, nil
+	// Retain the explicit identifier aliases so a stale observation under
+	// the other source's identifier still resolves to this deletion.
+	return affected > 0, trawlkit.RecordArchiveIndexChange(ctx, runner, trawlkit.NewCanonicalArchiveRecordReference(ref), true)
 }
 
 func refreshReminderFTSRow(ctx context.Context, runner sqlQueryExecutor, reference string, item *contract.ReminderItem, contributingOrigins string) error {
@@ -1175,25 +1016,6 @@ func remindersImportWasApplied(ctx context.Context, runner sqlQueryExecutor, bat
 		return false, nil
 	}
 	return err == nil, err
-}
-
-func remindersArchiveCursor(ctx context.Context, db *sql.DB) (string, error) {
-	var listCount, itemCount, importCount int64
-	var maxItemMod int64
-	var completedTime string
-	if err := db.QueryRowContext(ctx, `
-		SELECT
-			(SELECT count(*) FROM reminders_lists),
-			(SELECT count(*) FROM reminders_items),
-			(SELECT count(*) FROM reminders_imports),
-			COALESCE((SELECT max(last_modified_unix) FROM reminders_items), 0),
-			COALESCE((SELECT completed_time FROM reminders_update_completion WHERE singleton=1), '')`).Scan(
-		&listCount, &itemCount, &importCount, &maxItemMod, &completedTime,
-	); err != nil {
-		return "", fmt.Errorf("read reminders archive cursor: %w", err)
-	}
-	digest := deterministicReminderContentHash(completedTime)
-	return fmt.Sprintf("reminders:l%d:r%d:i%d:m%d:%s", listCount, itemCount, importCount, maxItemMod, digest[:8]), nil
 }
 
 func boolToSQLiteInt(value bool) int64 {

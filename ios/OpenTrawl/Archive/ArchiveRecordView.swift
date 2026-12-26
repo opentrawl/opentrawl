@@ -420,9 +420,11 @@ private struct TrawlerSpecificRecordView: View {
                 .font(TrawlDesign.Typography.body).lineSpacing(3).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .id(detail.bodyAnchor?.recordAnchorIdentifier ?? "body")
-        case .unavailableExplanation:
-            ContentUnavailableView("Result Unavailable", systemImage: "doc.questionmark",
-                                   description: Text("OpenTrawl could not read this result."))
+        case let .unavailableExplanation(reason):
+            Text(reason)
+                .font(TrawlDesign.Typography.meta)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         case nil:
             EmptyView()
         }

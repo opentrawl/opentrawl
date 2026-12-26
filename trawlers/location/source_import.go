@@ -31,6 +31,7 @@ type locationPointBatchWriter struct {
 	tx           *sql.Tx
 	stmt         *sql.Stmt
 	pending      int
+	changedDates changedLocationDates
 	deviceName   string
 	importOrigin string
 	stats        locationImportStatistics
@@ -68,6 +69,7 @@ func (w *locationPointBatchWriter) begin() error {
 		_ = tx.Rollback()
 		return err
 	}
+	w.changedDates = make(changedLocationDates)
 	w.tx = tx
 	w.stmt = stmt
 	w.pending = 0
@@ -75,7 +77,7 @@ func (w *locationPointBatchWriter) begin() error {
 }
 
 func (w *locationPointBatchWriter) writePoint(point *contract.LocationPoint) error {
-	added, skipped, err := insertLocationPointRow(w.ctx, w.stmt, point, w.deviceName, w.importOrigin)
+	added, skipped, err := insertLocationPointRow(w.ctx, w.stmt, w.changedDates, point, w.deviceName, w.importOrigin)
 	if err != nil {
 		return err
 	}
@@ -112,6 +114,9 @@ func (w *locationPointBatchWriter) flush() error {
 		w.stmt = nil
 	}
 	if w.tx != nil {
+		if err := refreshLocationDailySearchIndex(w.ctx, w.tx, w.changedDates); err != nil {
+			return err
+		}
 		err := w.tx.Commit()
 		w.tx = nil
 		if err != nil {
@@ -1022,20 +1027,20 @@ func importGPXFile(
 }
 
 type gpxPointAccumulator struct {
-	active        bool
-	lat           float64
-	lon           float64
-	recordedAt    time.Time
-	hasTime       bool
-	altitude      float64
-	hasAltitude   bool
-	hAcc          float64
-	vAcc          float64
-	speed         float64
-	hasSpeed      bool
-	course        float64
-	hasCourse     bool
-	placeName     string
+	active      bool
+	lat         float64
+	lon         float64
+	recordedAt  time.Time
+	hasTime     bool
+	altitude    float64
+	hasAltitude bool
+	hAcc        float64
+	vAcc        float64
+	speed       float64
+	hasSpeed    bool
+	course      float64
+	hasCourse   bool
+	placeName   string
 }
 
 func streamGPXPoints(reader io.Reader, defaultSource string, writer *locationPointBatchWriter) error {

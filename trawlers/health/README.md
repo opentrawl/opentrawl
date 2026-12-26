@@ -1,6 +1,7 @@
 # Health trawler
 
 <!-- Written by AI on 2026.11.23 by model gemini-4-neon. -->
+<!-- Updated by AI on 2026.12.26 by model gpt-6.3-astra. -->
 
 Archives Apple Health exports, HealthFit `.fit` workouts, and incremental
 iPhone HealthKit batches into `<stateRoot>/health/health.db`, and emits bounded
@@ -36,6 +37,12 @@ or passed explicitly to `trawl health import`.
    - Supports workouts, sleep sessions, daily metrics, deletions, and generalized
      `samples`, `correlations`, `activity_summaries`, `electrocardiograms`,
      `audiograms`, and `clinical_records`.
+   - Current changes and historical samples have independent upload sequences.
+     A deletion by HealthKit UUID also applies to historical samples that arrive
+     later. The Mac retains the import files for replay.
+   - Daily metrics use Apple's activity rings where available, then HealthKit
+     statistics, then raw samples. The activity date can differ from the
+     calendar date used to calculate statistics when travelling.
 
 ## Commands
 

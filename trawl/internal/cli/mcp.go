@@ -573,6 +573,7 @@ func (c *McpCmd) runHTTP(r *Runtime) error {
 		defer cancelShutdown()
 		_ = httpServer.Shutdown(shutdownCtx)
 	}()
+	go service.resumeMobileLogs()
 	var serveErr error
 	if useTLS {
 		serveErr = httpServer.ServeTLS(listener, tlsCertPath, tlsKeyPath)
@@ -686,6 +687,10 @@ func (handler *agentMCPHTTPHandler) ServeHTTP(response http.ResponseWriter, requ
 		}
 		scope, ok := handler.authenticateRequest(response, request)
 		if !ok {
+			return
+		}
+		if request.Method == http.MethodGet {
+			handler.mobileLogProgress(response, request, scope)
 			return
 		}
 		switch request.URL.Path {

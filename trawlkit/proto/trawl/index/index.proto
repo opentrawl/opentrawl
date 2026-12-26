@@ -152,4 +152,5 @@ message ArchiveIndexChangeBatch {
   repeated IndexedArchiveTimeWindow time_windows = 4;
   bool complete_snapshot_replacement = 5;
   string next_opaque_cursor = 6;
+  repeated trawl.identity.MobileLogPosition applied_mobile_log_positions = 7;
 }

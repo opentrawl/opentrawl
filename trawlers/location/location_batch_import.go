@@ -2,20 +2,17 @@ package location
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
 	contract "github.com/opentrawl/opentrawl/trawlers/location/proto/trawl/location"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	"github.com/opentrawl/opentrawl/trawlkit/mobilelog"
 	update "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/prototext"
@@ -31,15 +28,9 @@ func LocationImportsDirectoryForStateRoot(stateRoot string) string {
 var (
 	// ErrInvalidLocationBatch marks caller-supplied batch validation failures
 	// so HTTP endpoints can separate 400 client errors from 500 storage errors.
-	ErrInvalidLocationBatch                  = errors.New("invalid location ingest batch")
-	safeLocationClientBatchIdentifierPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$`)
+	ErrInvalidLocationBatch = errors.New("invalid location ingest batch")
 )
 
-// StageLocationExportBatchBinaryImport validates batch and writes it as one
-// immutable binary protobuf import directory under importsDirectory. When a
-// client supplies client_batch_identifier (or retries the exact same payload),
-// an already-staged or already-applied batch is reported as a duplicate without
-// rewriting disk state.
 func StageLocationExportBatchBinaryImport(
 	importsDirectory string,
 	batch *contract.LocationExportBatch,
@@ -47,53 +38,10 @@ func StageLocationExportBatchBinaryImport(
 	if err := validateLocationExportBatch(batch); err != nil {
 		return "", false, fmt.Errorf("%w: %w", ErrInvalidLocationBatch, err)
 	}
-	clientID := strings.TrimSpace(batch.GetClientBatchIdentifier())
-	if clientID != "" {
-		if !safeLocationClientBatchIdentifierPattern.MatchString(clientID) || strings.EqualFold(clientID, "applied") {
-			return "", false, fmt.Errorf("%w: client_batch_identifier must use letters, digits, dots, underscores, or hyphens (max 80 chars, not \"applied\")", ErrInvalidLocationBatch)
-		}
+	if batch.GetLogPosition().GetHistorical() {
+		return "", false, mobilelog.ErrInvalidPosition
 	}
-	if err := os.MkdirAll(importsDirectory, 0o700); err != nil {
-		return "", false, err
-	}
-	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(batch)
-	if err != nil {
-		return "", false, err
-	}
-	if clientID != "" {
-		batchIdentifier = clientID
-	} else {
-		digest := sha256.Sum256(encoded)
-		batchIdentifier = batch.GetExportedAt().AsTime().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(digest[:6])
-	}
-	finalDirectory := filepath.Join(importsDirectory, batchIdentifier)
-	appliedDirectory := filepath.Join(importsDirectory, "applied", batchIdentifier)
-	if _, statErr := os.Stat(finalDirectory); statErr == nil {
-		return batchIdentifier, true, nil
-	}
-	if _, statErr := os.Stat(appliedDirectory); statErr == nil {
-		return batchIdentifier, true, nil
-	}
-	suffix := make([]byte, 4)
-	if _, err := rand.Read(suffix); err != nil {
-		return "", false, err
-	}
-	staging := filepath.Join(importsDirectory, ".incoming-"+batchIdentifier+"-"+hex.EncodeToString(suffix))
-	if err := os.Mkdir(staging, 0o700); err != nil {
-		return "", false, err
-	}
-	if err := os.WriteFile(filepath.Join(staging, locationImportBinaryProtobufFileName), encoded, 0o600); err != nil {
-		_ = os.RemoveAll(staging)
-		return "", false, err
-	}
-	if err := os.Rename(staging, finalDirectory); err != nil {
-		_ = os.RemoveAll(staging)
-		if _, statErr := os.Stat(finalDirectory); statErr == nil {
-			return batchIdentifier, true, nil
-		}
-		return "", false, err
-	}
-	return batchIdentifier, false, nil
+	return mobilelog.Append(importsDirectory, batch)
 }
 
 func validateLocationExportBatch(batch *contract.LocationExportBatch) error {
@@ -231,12 +179,6 @@ func (app *App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutio
 		}
 	}
 
-	if totalStats.totalAdded() > 0 || totalStats.totalUpdated() > 0 {
-		if err := refreshLocationDailySearchIndex(ctx, db); err != nil {
-			failures = append(failures, err)
-		}
-	}
-
 	return &update.TrawlerArchiveUpdateReport{
 		ArchiveRecordCountAddedByThisUpdate:   proto.Uint64(totalStats.totalAdded()),
 		ArchiveRecordCountUpdatedByThisUpdate: proto.Uint64(totalStats.totalUpdated()),
@@ -253,6 +195,10 @@ func readPendingLocationDrops(
 	var files []pendingLocationFileDrop
 	var failures []error
 
+	applied, err := trawlkit.ReadAppliedArchiveImportNames(db.QueryContext(ctx, "SELECT name FROM location_imports"))
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	for _, base := range []string{importsDirectory, filepath.Join(importsDirectory, "applied")} {
 		entries, err := os.ReadDir(base)
 		if err != nil {
@@ -261,20 +207,11 @@ func readPendingLocationDrops(
 		retained := base != importsDirectory
 		for _, entry := range entries {
 			name := entry.Name()
-			if name == "applied" || strings.HasPrefix(name, ".") {
+			if name == "applied" || strings.HasPrefix(name, ".") || (retained && applied[name]) {
 				continue
 			}
 			fullPath := filepath.Join(base, name)
 			if entry.IsDir() {
-				if retained {
-					applied, err := locationImportWasApplied(ctx, db, name)
-					if err != nil {
-						return nil, nil, nil, err
-					}
-					if applied {
-						continue
-					}
-				}
 				batchFile := filepath.Join(fullPath, locationImportBinaryProtobufFileName)
 				if _, statErr := os.Stat(batchFile); errors.Is(statErr, os.ErrNotExist) {
 					batchFile = filepath.Join(fullPath, locationImportPrototextFileName)
@@ -296,18 +233,12 @@ func readPendingLocationDrops(
 				continue
 			}
 
+			if retained && applied[locationFileDropImportRecordKey(name)] {
+				continue
+			}
 			ext := strings.ToLower(filepath.Ext(name))
 			switch ext {
 			case ".pb", ".txtpb":
-				if retained {
-					applied, err := locationImportWasApplied(ctx, db, name)
-					if err != nil {
-						return nil, nil, nil, err
-					}
-					if applied {
-						continue
-					}
-				}
 				batch, decErr := decodeLocationBatchFile(fullPath)
 				if decErr != nil {
 					failures = append(failures, fmt.Errorf("read location import %s: %w", name, decErr))
@@ -320,15 +251,6 @@ func readPendingLocationDrops(
 					batch:         batch,
 				})
 			case ".gpx":
-				if retained {
-					applied, err := locationImportWasApplied(ctx, db, locationFileDropImportRecordKey(name))
-					if err != nil {
-						return nil, nil, nil, err
-					}
-					if applied {
-						continue
-					}
-				}
 				files = append(files, pendingLocationFileDrop{
 					name:     name,
 					filePath: fullPath,
@@ -336,15 +258,6 @@ func readPendingLocationDrops(
 					retained: retained,
 				})
 			case ".geojson", ".csv", ".ndjson", ".jsonl":
-				if retained {
-					applied, err := locationImportWasApplied(ctx, db, locationFileDropImportRecordKey(name))
-					if err != nil {
-						return nil, nil, nil, err
-					}
-					if applied {
-						continue
-					}
-				}
 				files = append(files, pendingLocationFileDrop{
 					name:     name,
 					filePath: fullPath,
@@ -352,22 +265,6 @@ func readPendingLocationDrops(
 					retained: retained,
 				})
 			case ".json":
-				if retained {
-					appliedAsDrop, err := locationImportWasApplied(ctx, db, locationFileDropImportRecordKey(name))
-					if err != nil {
-						return nil, nil, nil, err
-					}
-					if appliedAsDrop {
-						continue
-					}
-					appliedAsBatch, err := locationImportWasApplied(ctx, db, name)
-					if err != nil {
-						return nil, nil, nil, err
-					}
-					if appliedAsBatch {
-						continue
-					}
-				}
 				// Distinguish LocationExportBatch JSON from Dawarich GeoJSON/JSON drops.
 				if batch, decErr := decodeLocationBatchFile(fullPath); decErr == nil {
 					batches = append(batches, pendingLocationBatchDrop{
@@ -389,6 +286,10 @@ func readPendingLocationDrops(
 	}
 
 	sort.Slice(batches, func(i, j int) bool {
+		lhs, rhs := batches[i].batch.GetLogPosition(), batches[j].batch.GetLogPosition()
+		if lhs != nil || rhs != nil {
+			return mobilelog.Before(lhs, rhs)
+		}
 		left, right := batches[i].batch.GetExportedAt().AsTime(), batches[j].batch.GetExportedAt().AsTime()
 		if left.Equal(right) {
 			return batches[i].name < batches[j].name
@@ -421,6 +322,9 @@ func applyLocationExportBatch(
 		}
 		return stats, err
 	}
+	if err := mobilelog.Advance(ctx, tx, batch.GetLogPosition()); err != nil {
+		return stats, err
+	}
 
 	pointStmt, err := tx.PrepareContext(ctx, insertLocationPointSQL)
 	if err != nil {
@@ -428,6 +332,7 @@ func applyLocationExportBatch(
 	}
 	defer func() { _ = pointStmt.Close() }()
 
+	changedDates := make(changedLocationDates)
 	deviceName := strings.TrimSpace(batch.GetDeviceName())
 	for _, point := range batch.GetPoints() {
 		if point == nil {
@@ -438,7 +343,7 @@ func applyLocationExportBatch(
 			cloned.SourceName = deviceName
 			point = cloned
 		}
-		added, skipped, insErr := insertLocationPointRow(ctx, pointStmt, point, deviceName, name)
+		added, skipped, insErr := insertLocationPointRow(ctx, pointStmt, changedDates, point, deviceName, name)
 		if insErr != nil {
 			return stats, insErr
 		}
@@ -459,7 +364,7 @@ func applyLocationExportBatch(
 			cloned.SourceName = deviceName
 			visit = cloned
 		}
-		added, updated, vErr := upsertLocationVisitRow(ctx, tx, visit, deviceName)
+		added, updated, vErr := upsertLocationVisitRow(ctx, tx, changedDates, visit, deviceName)
 		if vErr != nil {
 			return stats, vErr
 		}
@@ -472,6 +377,9 @@ func applyLocationExportBatch(
 	}
 
 	if err := pointStmt.Close(); err != nil {
+		return stats, err
+	}
+	if err := refreshLocationDailySearchIndex(ctx, tx, changedDates); err != nil {
 		return stats, err
 	}
 	if err := recordAppliedLocationImport(ctx, tx, name, "location_batch", name, "", stats); err != nil {

@@ -261,11 +261,21 @@ public nonisolated struct Trawl_Reminders_RemindersExportBatch: Sendable {
 
   public var deletedExternalIdentifiers: [String] = []
 
+  public var logPosition: Trawl_Identity_MobileLogPosition {
+    get {_logPosition ?? Trawl_Identity_MobileLogPosition()}
+    set {_logPosition = newValue}
+  }
+  /// Returns true if `logPosition` has been explicitly set.
+  public var hasLogPosition: Bool {self._logPosition != nil}
+  /// Clears the value of `logPosition`. Subsequent reads from it will return its default value.
+  public mutating func clearLogPosition() {self._logPosition = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _exportedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _logPosition: Trawl_Identity_MobileLogPosition? = nil
 }
 
 /// RemindersBatchIngestResponse confirms that an archive home validated and
@@ -292,11 +302,21 @@ public nonisolated struct Trawl_Reminders_RemindersBatchIngestResponse: Sendable
   /// Clears the value of `receivedAt`. Subsequent reads from it will return its default value.
   public mutating func clearReceivedAt() {self._receivedAt = nil}
 
+  public var logPosition: Trawl_Identity_MobileLogPosition {
+    get {_logPosition ?? Trawl_Identity_MobileLogPosition()}
+    set {_logPosition = newValue}
+  }
+  /// Returns true if `logPosition` has been explicitly set.
+  public var hasLogPosition: Bool {self._logPosition != nil}
+  /// Clears the value of `logPosition`. Subsequent reads from it will return its default value.
+  public mutating func clearLogPosition() {self._logPosition = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _receivedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _logPosition: Trawl_Identity_MobileLogPosition? = nil
 }
 
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
@@ -576,7 +596,7 @@ nonisolated extension Trawl_Reminders_ReminderItem: SwiftProtobuf.Message, Swift
 
 nonisolated extension Trawl_Reminders_RemindersExportBatch: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".RemindersExportBatch"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}client_batch_identifier\0\u{3}device_name\0\u{3}exported_at\0\u{1}lists\0\u{1}reminders\0\u{3}deleted_external_identifiers\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}client_batch_identifier\0\u{3}device_name\0\u{3}exported_at\0\u{1}lists\0\u{1}reminders\0\u{3}deleted_external_identifiers\0\u{3}log_position\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -590,6 +610,7 @@ nonisolated extension Trawl_Reminders_RemindersExportBatch: SwiftProtobuf.Messag
       case 4: try { try decoder.decodeRepeatedMessageField(value: &self.lists) }()
       case 5: try { try decoder.decodeRepeatedMessageField(value: &self.reminders) }()
       case 6: try { try decoder.decodeRepeatedStringField(value: &self.deletedExternalIdentifiers) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._logPosition) }()
       default: break
       }
     }
@@ -618,6 +639,9 @@ nonisolated extension Trawl_Reminders_RemindersExportBatch: SwiftProtobuf.Messag
     if !self.deletedExternalIdentifiers.isEmpty {
       try visitor.visitRepeatedStringField(value: self.deletedExternalIdentifiers, fieldNumber: 6)
     }
+    try { if let v = self._logPosition {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -628,6 +652,7 @@ nonisolated extension Trawl_Reminders_RemindersExportBatch: SwiftProtobuf.Messag
     if lhs.lists != rhs.lists {return false}
     if lhs.reminders != rhs.reminders {return false}
     if lhs.deletedExternalIdentifiers != rhs.deletedExternalIdentifiers {return false}
+    if lhs._logPosition != rhs._logPosition {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -635,7 +660,7 @@ nonisolated extension Trawl_Reminders_RemindersExportBatch: SwiftProtobuf.Messag
 
 nonisolated extension Trawl_Reminders_RemindersBatchIngestResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".RemindersBatchIngestResponse"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}batch_identifier\0\u{1}duplicate\0\u{3}accepted_list_count\0\u{3}accepted_reminder_count\0\u{3}received_at\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}batch_identifier\0\u{1}duplicate\0\u{3}accepted_list_count\0\u{3}accepted_reminder_count\0\u{3}received_at\0\u{3}log_position\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -648,6 +673,7 @@ nonisolated extension Trawl_Reminders_RemindersBatchIngestResponse: SwiftProtobu
       case 3: try { try decoder.decodeSingularInt64Field(value: &self.acceptedListCount) }()
       case 4: try { try decoder.decodeSingularInt64Field(value: &self.acceptedReminderCount) }()
       case 5: try { try decoder.decodeSingularMessageField(value: &self._receivedAt) }()
+      case 6: try { try decoder.decodeSingularMessageField(value: &self._logPosition) }()
       default: break
       }
     }
@@ -673,6 +699,9 @@ nonisolated extension Trawl_Reminders_RemindersBatchIngestResponse: SwiftProtobu
     try { if let v = self._receivedAt {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
     } }()
+    try { if let v = self._logPosition {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -682,6 +711,7 @@ nonisolated extension Trawl_Reminders_RemindersBatchIngestResponse: SwiftProtobu
     if lhs.acceptedListCount != rhs.acceptedListCount {return false}
     if lhs.acceptedReminderCount != rhs.acceptedReminderCount {return false}
     if lhs._receivedAt != rhs._receivedAt {return false}
+    if lhs._logPosition != rhs._logPosition {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

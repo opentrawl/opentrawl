@@ -101,8 +101,15 @@ func inboxItemSearchableText(item storedInboxItemRecord) string {
 	return truncateUTF8StringToByteLimit(strings.Join(nonEmpty, "\n"), maxIndexedExtractedTextBytes)
 }
 
+func inboxExtractionLabel(extraction storedInboxItemExtraction) string {
+	if extraction.extractionStatus == inboxExtractionStatusExtracted && strings.TrimSpace(extraction.extractedText) == "" {
+		return "No text found"
+	}
+	return inboxExtractionStatusDisplayLabel(extraction.extractionStatus)
+}
+
 func inboxItemExtractionCompactSummary(extraction storedInboxItemExtraction) string {
-	label := inboxExtractionStatusDisplayLabel(extraction.extractionStatus)
+	label := inboxExtractionLabel(extraction)
 	if name := strings.TrimSpace(extraction.extractorName); name != "" {
 		return label + " (" + name + ")"
 	}
@@ -110,7 +117,7 @@ func inboxItemExtractionCompactSummary(extraction storedInboxItemExtraction) str
 }
 
 func inboxItemExtractionDetailedSummary(extraction storedInboxItemExtraction) string {
-	parts := []string{string(extraction.extractionStatus)}
+	parts := []string{inboxExtractionLabel(extraction)}
 	if name := strings.TrimSpace(extraction.extractorName); name != "" {
 		if ver := strings.TrimSpace(extraction.extractorVersion); ver != "" {
 			parts = append(parts, name+" "+ver)
@@ -181,8 +188,8 @@ func declarativeTextCommand(label string, args ...string) *presentation.Declarat
 		})
 	}
 	return &presentation.DeclarativeTrawlCommand{
-		CommandLabel:                            label,
-		CommandArgumentsAfterTrawlInvocation:    commandArgs,
+		CommandLabel:                         label,
+		CommandArgumentsAfterTrawlInvocation: commandArgs,
 	}
 }
 
@@ -338,7 +345,7 @@ func buildOpenedInboxItemPresentation(item storedInboxItemRecord, archiveDir str
 		detail.Body = &presentation.TrawlerSpecificCommandDetailPresentation_BodyUnavailableExplanation{BodyUnavailableExplanation: reason}
 	case item.storedOriginalRelativePath != "":
 		detail.Body = &presentation.TrawlerSpecificCommandDetailPresentation_BodyUnavailableExplanation{
-			BodyUnavailableExplanation: "No text body extracted; open the archived original file directly.",
+			BodyUnavailableExplanation: "Original archived. No text was extracted.",
 		}
 	}
 

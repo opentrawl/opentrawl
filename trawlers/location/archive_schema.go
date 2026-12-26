@@ -18,12 +18,13 @@ import (
 	"time"
 
 	contract "github.com/opentrawl/opentrawl/trawlers/location/proto/trawl/location"
+	"github.com/opentrawl/opentrawl/trawlkit"
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-const locationArchiveSchema = `
+const locationArchiveSchema = trawlkit.ArchiveIndexChangesSchema + `
 CREATE TABLE IF NOT EXISTS location_points (
   content_hash TEXT PRIMARY KEY,
   recorded_unix INTEGER NOT NULL,
@@ -68,6 +69,14 @@ CREATE TABLE IF NOT EXISTS location_visits (
 );
 CREATE INDEX IF NOT EXISTS idx_location_visits_arrival ON location_visits(arrival_unix DESC);
 CREATE INDEX IF NOT EXISTS idx_location_visits_calendar_date ON location_visits(calendar_date DESC, arrival_unix DESC);
+
+CREATE TABLE IF NOT EXISTS location_day_counts AS
+  SELECT calendar_date, sum(points) AS point_count, sum(visits) AS visit_count FROM (
+    SELECT calendar_date, count(*) AS points, 0 AS visits FROM location_points GROUP BY calendar_date
+    UNION ALL
+    SELECT calendar_date, 0, count(*) FROM location_visits GROUP BY calendar_date
+  ) GROUP BY calendar_date;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_location_day_counts ON location_day_counts(calendar_date);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS location_search USING fts5(reference UNINDEXED, body);
 
@@ -463,6 +472,7 @@ ON CONFLICT(content_hash) DO NOTHING`
 func insertLocationPointRow(
 	ctx context.Context,
 	stmt *sql.Stmt,
+	changedDates changedLocationDates,
 	point *contract.LocationPoint,
 	deviceName string,
 	importOrigin string,
@@ -541,6 +551,9 @@ func insertLocationPointRow(
 		return false, false, execErr
 	}
 	affected, _ := result.RowsAffected()
+	if affected > 0 {
+		changedDates[calDate] = struct{}{}
+	}
 	return affected > 0, false, nil
 }
 
@@ -548,7 +561,8 @@ func insertLocationPointRow(
 // departure_at and reverse-geocoded place details when a CLVisit finishes.
 func upsertLocationVisitRow(
 	ctx context.Context,
-	runner locationSQLQueryRunner,
+	runner *sql.Tx,
+	changedDates changedLocationDates,
 	incoming *contract.LocationVisit,
 	deviceName string,
 ) (added bool, updated bool, err error) {
@@ -562,11 +576,11 @@ func upsertLocationVisitRow(
 	merged := proto.Clone(incoming).(*contract.LocationVisit)
 
 	var previousEncoded []byte
-	var previousDevice string
+	var previousDevice, previousDate string
 	scanErr := runner.QueryRowContext(ctx,
-		"SELECT record, device_name FROM location_visits WHERE visit_key=?",
+		"SELECT record, device_name, calendar_date FROM location_visits WHERE visit_key=?",
 		visitKey,
-	).Scan(&previousEncoded, &previousDevice)
+	).Scan(&previousEncoded, &previousDevice, &previousDate)
 
 	switch {
 	case errors.Is(scanErr, sql.ErrNoRows):
@@ -579,12 +593,14 @@ func upsertLocationVisitRow(
 			return false, false, fmt.Errorf("decode location visit %s: %w", visitKey, err)
 		}
 		merged = mergeLocationVisits(previous, incoming)
-		if !proto.Equal(previous, merged) {
-			updated = true
-		}
 		if strings.TrimSpace(deviceName) == "" {
 			deviceName = previousDevice
 		}
+		if proto.Equal(previous, merged) && deviceName == previousDevice {
+			return false, false, nil
+		}
+		changedDates[previousDate] = struct{}{}
+		updated = true
 	}
 
 	arrivalUnix := validLocationUnix(merged.GetArrivalAt())
@@ -641,7 +657,11 @@ func upsertLocationVisitRow(
 		return false, false, err
 	}
 
+	changedDates[calDate] = struct{}{}
 	ref := locationVisitReference(visitKey)
+	if err := trawlkit.RecordArchiveIndexChange(ctx, runner, trawlkit.NewCanonicalArchiveRecordReference(ref), false); err != nil {
+		return false, false, err
+	}
 	if _, err := runner.ExecContext(ctx, "DELETE FROM location_search WHERE reference=?", ref); err != nil {
 		return false, false, err
 	}
@@ -840,23 +860,4 @@ func locationImportWasApplied(ctx context.Context, runner interface {
 		return false, nil
 	}
 	return err == nil, err
-}
-
-func locationArchiveCursor(ctx context.Context, db *sql.DB) (string, error) {
-	var pointCount, visitCount, importCount int64
-	var maxVisitDeparture sql.NullInt64
-	var completedTime string
-	if err := db.QueryRowContext(ctx, `
-		SELECT
-			(SELECT count(*) FROM location_points),
-			(SELECT count(*) FROM location_visits),
-			(SELECT count(*) FROM location_imports),
-			(SELECT max(departure_unix) FROM location_visits),
-			COALESCE((SELECT completed_time FROM location_update_completion WHERE singleton=1), '')`).Scan(
-		&pointCount, &visitCount, &importCount, &maxVisitDeparture, &completedTime,
-	); err != nil {
-		return "", fmt.Errorf("read location archive cursor: %w", err)
-	}
-	digest := deterministicLocationHash(completedTime, strconv.FormatInt(maxVisitDeparture.Int64, 10))
-	return fmt.Sprintf("location:p%d:v%d:i%d:%s", pointCount, visitCount, importCount, digest[:8]), nil
 }

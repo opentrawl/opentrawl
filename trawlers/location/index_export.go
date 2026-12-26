@@ -9,13 +9,6 @@ import (
 	indexcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
 )
 
-// ExportArchiveIndexChanges emits bounded, high-signal location records into
-// the unified OpenTrawl index.db:
-//   - One daily location summary per archived calendar day (location:day/YYYY-MM-DD)
-//   - One record per observed place visit (location:visit/<visit_key>)
-//
-// Raw GPS ticks remain exclusively in location.db so track exports have full
-// second-by-second resolution without flooding index.db or embeddings.
 func (*App) ExportArchiveIndexChanges(
 	ctx context.Context,
 	req *trawlkit.TrawlerCommandExecutionRequest,
@@ -29,18 +22,30 @@ func (*App) ExportArchiveIndexChanges(
 	if err := ensureLocationArchiveSchema(ctx, db); err != nil {
 		return err
 	}
-	nextCursor, err := locationArchiveCursor(ctx, db)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if sinceOpaqueCursor != "" && sinceOpaqueCursor == nextCursor {
-		return nil
+	defer func() { _ = tx.Rollback() }()
+	batch, since, err := trawlkit.ReadArchiveIndexChanges(ctx, tx, sinceOpaqueCursor)
+	if err != nil || batch == nil {
+		return err
 	}
 
 	var upserts []*indexcontract.IndexedArchiveRecordUpsert
 
 	// 1. Daily location summaries (one bounded record per day).
-	days, err := buildLocationDailyRollups(ctx, db, "", "", 0)
+	var days []locationDailyRollup
+	var visitFilter string
+	var args []any
+	if batch.CompleteSnapshotReplacement {
+		days, err = buildLocationDailyRollups(ctx, tx, "", "", 0)
+	} else {
+		const changedKeys = "(SELECT substr(reference, length(?) + 1) FROM (" + trawlkit.ChangedArchiveReferencesSQL + ") WHERE reference LIKE ?)"
+		days, err = readLocationDailyRollups(ctx, tx, 0, "calendar_date IN "+changedKeys, locationReferencePrefixDay, since, locationReferencePrefixDay+"%")
+		visitFilter = "WHERE visit_key IN " + changedKeys + " "
+		args = append(args, locationReferencePrefixVisit, since, locationReferencePrefixVisit+"%")
+	}
 	if err != nil {
 		return err
 	}
@@ -74,7 +79,7 @@ func (*App) ExportArchiveIndexChanges(
 	}
 
 	// 2. Observed place visits (location:visit/<visit_key>).
-	visits, err := readStoredLocationVisits(ctx, db, "ORDER BY arrival_unix ASC")
+	visits, err := readStoredLocationVisits(ctx, tx, visitFilter+"ORDER BY arrival_unix ASC", args...)
 	if err != nil {
 		return err
 	}
@@ -105,9 +110,9 @@ func (*App) ExportArchiveIndexChanges(
 		})
 	}
 
-	return emit(&indexcontract.ArchiveIndexChangeBatch{
-		Upserts:                     upserts,
-		CompleteSnapshotReplacement: true,
-		NextOpaqueCursor:            nextCursor,
-	})
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	batch.Upserts = upserts
+	return emit(batch)
 }

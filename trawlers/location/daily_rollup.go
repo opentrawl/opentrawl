@@ -6,6 +6,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"github.com/opentrawl/opentrawl/trawlkit"
 )
 
 const defaultTrackMaxAccuracyMeters = 65.0
@@ -14,23 +16,23 @@ const defaultTrackMaxAccuracyMeters = 65.0
 // visits so daily listings, `trawl open location:day/YYYY-MM-DD`, and core
 // index.db expose bounded human-readable facts without indexing raw GPS ticks.
 type locationDailyRollup struct {
-	calendarDate          string
-	pointCount            uint64
-	filteredPointCount    uint64
-	distanceMeters        float64
-	hasBounds             bool
-	minLatitudeDegrees    float64
-	maxLatitudeDegrees    float64
-	minLongitudeDegrees   float64
-	maxLongitudeDegrees   float64
-	firstPointUnix        int64
-	lastPointUnix         int64
-	captureModes          []locationCaptureModeKey
-	sources               []string
-	places                []string
-	localities            []string
-	countries             []string
-	visits                []storedLocationVisit
+	calendarDate        string
+	pointCount          uint64
+	filteredPointCount  uint64
+	distanceMeters      float64
+	hasBounds           bool
+	minLatitudeDegrees  float64
+	maxLatitudeDegrees  float64
+	minLongitudeDegrees float64
+	maxLongitudeDegrees float64
+	firstPointUnix      int64
+	lastPointUnix       int64
+	captureModes        []locationCaptureModeKey
+	sources             []string
+	places              []string
+	localities          []string
+	countries           []string
+	visits              []storedLocationVisit
 }
 
 func (d locationDailyRollup) primaryPlaceHeadline() string {
@@ -244,7 +246,7 @@ func sortedStringKeys(set map[string]struct{}) []string {
 
 func selectNewestLocationCalendarDates(
 	ctx context.Context,
-	db *sql.DB,
+	db locationSQLQueryRunner,
 	afterDate string,
 	beforeDate string,
 	limit int,
@@ -308,7 +310,7 @@ func selectNewestLocationCalendarDates(
 // [afterDate, beforeDate] are scanned.
 func buildLocationDailyRollups(
 	ctx context.Context,
-	db *sql.DB,
+	db locationSQLQueryRunner,
 	afterDate string,
 	beforeDate string,
 	limit int,
@@ -327,18 +329,21 @@ func buildLocationDailyRollups(
 		effectiveAfterDate = dates[len(dates)-1]
 	}
 
-	visitWhere := []string{"calendar_date != ''"}
-	var visitArgs []any
+	dateFilters := []string{"calendar_date != ''"}
+	var dateArgs []any
 	if effectiveAfterDate != "" {
-		visitWhere = append(visitWhere, "calendar_date >= ?")
-		visitArgs = append(visitArgs, effectiveAfterDate)
+		dateFilters = append(dateFilters, "calendar_date >= ?")
+		dateArgs = append(dateArgs, effectiveAfterDate)
 	}
 	if effectiveBeforeDate != "" {
-		visitWhere = append(visitWhere, "calendar_date <= ?")
-		visitArgs = append(visitArgs, effectiveBeforeDate)
+		dateFilters = append(dateFilters, "calendar_date <= ?")
+		dateArgs = append(dateArgs, effectiveBeforeDate)
 	}
-	visitWhereSQL := "WHERE " + strings.Join(visitWhere, " AND ") + " ORDER BY calendar_date DESC, arrival_unix ASC"
-	visits, err := readStoredLocationVisits(ctx, db, visitWhereSQL, visitArgs...)
+	return readLocationDailyRollups(ctx, db, limit, strings.Join(dateFilters, " AND "), dateArgs...)
+}
+
+func readLocationDailyRollups(ctx context.Context, db locationSQLQueryRunner, limit int, dateFilter string, args ...any) ([]locationDailyRollup, error) {
+	visits, err := readStoredLocationVisits(ctx, db, "WHERE "+dateFilter+" ORDER BY calendar_date DESC, arrival_unix ASC", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -350,16 +355,6 @@ func buildLocationDailyRollups(
 		visitsByDate[visit.calendarDate] = append(visitsByDate[visit.calendarDate], visit)
 	}
 
-	pointWhere := []string{"calendar_date != ''"}
-	var pointArgs []any
-	if effectiveAfterDate != "" {
-		pointWhere = append(pointWhere, "calendar_date >= ?")
-		pointArgs = append(pointArgs, effectiveAfterDate)
-	}
-	if effectiveBeforeDate != "" {
-		pointWhere = append(pointWhere, "calendar_date <= ?")
-		pointArgs = append(pointArgs, effectiveBeforeDate)
-	}
 	// Matches idx_location_points_calendar_date(calendar_date DESC, recorded_unix ASC)
 	// so SQLite streams each calendar day chronologically without a temp B-tree.
 	pointQuery := `
@@ -367,10 +362,10 @@ func buildLocationDailyRollups(
 		       latitude_degrees, longitude_degrees, horizontal_accuracy_meters,
 		       capture_mode, source_name, locality, country, place_name
 		FROM location_points
-		WHERE ` + strings.Join(pointWhere, " AND ") + `
+		WHERE ` + dateFilter + `
 		ORDER BY calendar_date DESC, recorded_unix ASC`
 
-	rows, err := db.QueryContext(ctx, pointQuery, pointArgs...)
+	rows, err := db.QueryContext(ctx, pointQuery, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -464,37 +459,36 @@ func buildLocationDailyRollups(
 	return rollups, nil
 }
 
-// refreshLocationDailySearchIndex updates the per-trawler FTS5 index entries
-// for daily rollups so fallback Search finds days by city, country, place,
-// capture mode, or date.
-func refreshLocationDailySearchIndex(ctx context.Context, db *sql.DB) error {
-	rollups, err := buildLocationDailyRollups(ctx, db, "", "", 0)
-	if err != nil {
-		return err
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
+type changedLocationDates map[string]struct{}
 
-	if _, err := tx.ExecContext(ctx, "DELETE FROM location_search WHERE reference LIKE ?", locationReferencePrefixDay+"%"); err != nil {
-		return err
-	}
-	stmt, err := tx.PrepareContext(ctx, "INSERT INTO location_search(reference, body) VALUES(?,?)")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = stmt.Close() }()
-
-	for _, day := range rollups {
-		ref := locationDayReference(day.calendarDate)
-		if _, err := stmt.ExecContext(ctx, ref, locationDaySearchableText(day)); err != nil {
+// A visit can acquire its arrival time after its departure was archived.
+// Refresh both dates, including a deletion if the old date is now empty.
+func refreshLocationDailySearchIndex(ctx context.Context, tx *sql.Tx, changedDates changedLocationDates) error {
+	for _, date := range sortedStringKeys(changedDates) {
+		days, err := readLocationDailyRollups(ctx, tx, 1, "calendar_date = ?", date)
+		if err != nil {
+			return err
+		}
+		ref := locationDayReference(date)
+		if err := trawlkit.RecordArchiveIndexChange(ctx, tx, trawlkit.NewCanonicalArchiveRecordReference(ref), len(days) == 0); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM location_search WHERE reference = ?", ref); err != nil {
+			return err
+		}
+		if len(days) == 0 {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM location_day_counts WHERE calendar_date = ?", date); err != nil {
+				return err
+			}
+			continue
+		}
+		day := days[0]
+		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO location_day_counts(calendar_date, point_count, visit_count) VALUES(?,?,?)", date, day.pointCount, len(day.visits)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO location_search(reference, body) VALUES(?,?)", ref, locationDaySearchableText(day)); err != nil {
 			return err
 		}
 	}
-	if err := stmt.Close(); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }

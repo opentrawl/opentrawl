@@ -26,12 +26,12 @@ import (
 type App struct{}
 
 var (
-	_ trawlkit.Trawler                                 = (*App)(nil)
-	_ trawlkit.CanonicalRecordOpener                   = (*App)(nil)
-	_ trawlkit.ArchiveIndexChangeExporter              = (*App)(nil)
-	_ trawlkit.Searcher                                = (*App)(nil)
-	_ trawlkit.Updater                                 = (*App)(nil)
-	_ trawlkit.PluginCapabilityDeclarator              = (*App)(nil)
+	_ trawlkit.Trawler                                    = (*App)(nil)
+	_ trawlkit.CanonicalRecordOpener                      = (*App)(nil)
+	_ trawlkit.ArchiveIndexChangeExporter                 = (*App)(nil)
+	_ trawlkit.Searcher                                   = (*App)(nil)
+	_ trawlkit.Updater                                    = (*App)(nil)
+	_ trawlkit.PluginCapabilityDeclarator                 = (*App)(nil)
 	_ trawlkit.SuccessfullyCompletedArchiveUpdateRecorder = (*App)(nil)
 )
 
@@ -231,9 +231,23 @@ func runInboxAddCommand(
 	}
 	archiveDir := inboxArchiveDirectoryForRequest(req)
 
-	record, added, _, err := ingestInboxDropItem(ctx, db, archiveDir, dropItem, hostname, time.Now().UTC(), "cli:add")
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	record, added, err := ingestInboxDropItem(ctx, tx, archiveDir, dropItem, hostname, time.Now().UTC(), "cli:add")
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if record.extraction.extractionStatus == inboxExtractionStatusPendingExtractor {
+		record, _, err = runReextractionForSingleItem(ctx, db, archiveDir, record)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := recordInboxUpdateCompletion(ctx, db); err != nil {
 		return nil, err
@@ -401,7 +415,7 @@ func (*App) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecutionReq
 	}
 
 	triageCounts := map[inboxTriageStatus]uint64{}
-	triageRows, err := db.QueryContext(ctx, "SELECT COALESCE(t.triage_status, 'unfiled'), count(*) FROM inbox_items i LEFT JOIN inbox_item_triage t ON t.item_identifier = i.item_identifier GROUP BY COALESCE(t.triage_status, 'unfiled')")
+	triageRows, err := db.QueryContext(ctx, "SELECT triage_status, count(*) FROM inbox_item_triage GROUP BY triage_status")
 	if err != nil {
 		return nil, err
 	}
@@ -421,7 +435,7 @@ func (*App) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecutionReq
 	_ = triageRows.Close()
 
 	extractionCounts := map[inboxExtractionStatus]uint64{}
-	extractionRows, err := db.QueryContext(ctx, "SELECT COALESCE(e.extraction_status, 'pending_extractor'), count(*) FROM inbox_items i LEFT JOIN inbox_item_extractions e ON e.item_identifier = i.item_identifier GROUP BY COALESCE(e.extraction_status, 'pending_extractor')")
+	extractionRows, err := db.QueryContext(ctx, "SELECT extraction_status, count(*) FROM inbox_item_extractions GROUP BY extraction_status")
 	if err != nil {
 		return nil, err
 	}

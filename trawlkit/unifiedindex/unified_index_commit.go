@@ -244,6 +244,19 @@ func ReadTrawlerIndexCursor(ctx context.Context, db *sql.DB, trawler string) (st
 	return cursor, indexedAt != "", nil
 }
 
+func IndexedMobileLogSequence(ctx context.Context, db *sql.DB, source string, position *identity.MobileLogPosition) (uint64, error) {
+	var exists bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name='indexed_mobile_logs')").Scan(&exists); err != nil || !exists {
+		return 0, err
+	}
+	var n uint64
+	err := db.QueryRowContext(ctx, "SELECT sequence_number FROM indexed_mobile_logs WHERE trawler=? AND writer_id=? AND historical=?", source, position.WriterId, position.Historical).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
+}
+
 // CommitTrawlerIndexChangeBatches atomically commits short references,
 // searchable records (with FTS5 sync triggers), anchors, money movements,
 // time windows, and the next opaque cursor for one trawler.
@@ -287,6 +300,16 @@ func CommitTrawlerIndexChangeBatches(
 		}
 		if batch.GetCompleteSnapshotReplacement() {
 			completeSnapshot = true
+			// A rebuilt source can have different writers from its predecessor.
+			if _, err := tx.ExecContext(ctx, "DELETE FROM indexed_mobile_logs WHERE trawler=?", trawler); err != nil {
+				return fmt.Errorf("clear %s mobile log positions: %w", trawler, err)
+			}
+		}
+		for _, p := range batch.GetAppliedMobileLogPositions() {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO indexed_mobile_logs(trawler,writer_id,historical,sequence_number) VALUES(?,?,?,?)
+ ON CONFLICT(trawler,writer_id,historical) DO UPDATE SET sequence_number=excluded.sequence_number`, trawler, p.WriterId, p.Historical, p.SequenceNumber); err != nil {
+				return fmt.Errorf("commit %s mobile log position: %w", trawler, err)
+			}
 		}
 		if c := strings.TrimSpace(batch.GetNextOpaqueCursor()); c != "" {
 			nextCursor = c

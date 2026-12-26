@@ -99,11 +99,21 @@ public nonisolated struct Trawl_Inbox_InboxDropBatch: Sendable {
 
   public var items: [Trawl_Inbox_InboxDropItem] = []
 
+  public var logPosition: Trawl_Identity_MobileLogPosition {
+    get {_logPosition ?? Trawl_Identity_MobileLogPosition()}
+    set {_logPosition = newValue}
+  }
+  /// Returns true if `logPosition` has been explicitly set.
+  public var hasLogPosition: Bool {self._logPosition != nil}
+  /// Clears the value of `logPosition`. Subsequent reads from it will return its default value.
+  public mutating func clearLogPosition() {self._logPosition = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _exportedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _logPosition: Trawl_Identity_MobileLogPosition? = nil
 }
 
 /// InboxDropIngestResponse confirms that the archive Mac validated and durably
@@ -128,11 +138,21 @@ public nonisolated struct Trawl_Inbox_InboxDropIngestResponse: Sendable {
   /// Clears the value of `receivedAt`. Subsequent reads from it will return its default value.
   public mutating func clearReceivedAt() {self._receivedAt = nil}
 
+  public var logPosition: Trawl_Identity_MobileLogPosition {
+    get {_logPosition ?? Trawl_Identity_MobileLogPosition()}
+    set {_logPosition = newValue}
+  }
+  /// Returns true if `logPosition` has been explicitly set.
+  public var hasLogPosition: Bool {self._logPosition != nil}
+  /// Clears the value of `logPosition`. Subsequent reads from it will return its default value.
+  public mutating func clearLogPosition() {self._logPosition = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _receivedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _logPosition: Trawl_Identity_MobileLogPosition? = nil
 }
 
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
@@ -235,7 +255,7 @@ nonisolated extension Trawl_Inbox_InboxDropItem: SwiftProtobuf.Message, SwiftPro
 
 nonisolated extension Trawl_Inbox_InboxDropBatch: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".InboxDropBatch"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}client_batch_identifier\0\u{3}device_name\0\u{3}exported_at\0\u{1}items\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}client_batch_identifier\0\u{3}device_name\0\u{3}exported_at\0\u{1}items\0\u{3}log_position\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -247,6 +267,7 @@ nonisolated extension Trawl_Inbox_InboxDropBatch: SwiftProtobuf.Message, SwiftPr
       case 2: try { try decoder.decodeSingularStringField(value: &self.deviceName) }()
       case 3: try { try decoder.decodeSingularMessageField(value: &self._exportedAt) }()
       case 4: try { try decoder.decodeRepeatedMessageField(value: &self.items) }()
+      case 5: try { try decoder.decodeSingularMessageField(value: &self._logPosition) }()
       default: break
       }
     }
@@ -269,6 +290,9 @@ nonisolated extension Trawl_Inbox_InboxDropBatch: SwiftProtobuf.Message, SwiftPr
     if !self.items.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.items, fieldNumber: 4)
     }
+    try { if let v = self._logPosition {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -277,6 +301,7 @@ nonisolated extension Trawl_Inbox_InboxDropBatch: SwiftProtobuf.Message, SwiftPr
     if lhs.deviceName != rhs.deviceName {return false}
     if lhs._exportedAt != rhs._exportedAt {return false}
     if lhs.items != rhs.items {return false}
+    if lhs._logPosition != rhs._logPosition {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -284,7 +309,7 @@ nonisolated extension Trawl_Inbox_InboxDropBatch: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Trawl_Inbox_InboxDropIngestResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".InboxDropIngestResponse"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}batch_identifier\0\u{1}duplicate\0\u{3}accepted_item_count\0\u{3}received_at\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}batch_identifier\0\u{1}duplicate\0\u{3}accepted_item_count\0\u{3}received_at\0\u{3}log_position\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -296,6 +321,7 @@ nonisolated extension Trawl_Inbox_InboxDropIngestResponse: SwiftProtobuf.Message
       case 2: try { try decoder.decodeSingularBoolField(value: &self.duplicate) }()
       case 3: try { try decoder.decodeSingularInt64Field(value: &self.acceptedItemCount) }()
       case 4: try { try decoder.decodeSingularMessageField(value: &self._receivedAt) }()
+      case 5: try { try decoder.decodeSingularMessageField(value: &self._logPosition) }()
       default: break
       }
     }
@@ -318,6 +344,9 @@ nonisolated extension Trawl_Inbox_InboxDropIngestResponse: SwiftProtobuf.Message
     try { if let v = self._receivedAt {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
     } }()
+    try { if let v = self._logPosition {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -326,6 +355,7 @@ nonisolated extension Trawl_Inbox_InboxDropIngestResponse: SwiftProtobuf.Message
     if lhs.duplicate != rhs.duplicate {return false}
     if lhs.acceptedItemCount != rhs.acceptedItemCount {return false}
     if lhs._receivedAt != rhs._receivedAt {return false}
+    if lhs._logPosition != rhs._logPosition {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

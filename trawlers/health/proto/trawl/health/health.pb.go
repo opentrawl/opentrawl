@@ -14,6 +14,7 @@
 package health
 
 import (
+	identity "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/identity"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -28,6 +29,70 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+type HealthStatistic int32
+
+const (
+	HealthStatistic_HEALTH_STATISTIC_UNSPECIFIED                              HealthStatistic = 0
+	HealthStatistic_HEALTH_STATISTIC_STEP_COUNT                               HealthStatistic = 1
+	HealthStatistic_HEALTH_STATISTIC_ACTIVE_ENERGY_BURNED_KILOCALORIES        HealthStatistic = 2
+	HealthStatistic_HEALTH_STATISTIC_EXERCISE_MINUTES                         HealthStatistic = 3
+	HealthStatistic_HEALTH_STATISTIC_WALKING_RUNNING_DISTANCE_METERS          HealthStatistic = 4
+	HealthStatistic_HEALTH_STATISTIC_FLIGHTS_CLIMBED                          HealthStatistic = 5
+	HealthStatistic_HEALTH_STATISTIC_RESTING_HEART_RATE_BEATS_PER_MINUTE      HealthStatistic = 6
+	HealthStatistic_HEALTH_STATISTIC_HEART_RATE_VARIABILITY_SDNN_MILLISECONDS HealthStatistic = 7
+)
+
+// Enum value maps for HealthStatistic.
+var (
+	HealthStatistic_name = map[int32]string{
+		0: "HEALTH_STATISTIC_UNSPECIFIED",
+		1: "HEALTH_STATISTIC_STEP_COUNT",
+		2: "HEALTH_STATISTIC_ACTIVE_ENERGY_BURNED_KILOCALORIES",
+		3: "HEALTH_STATISTIC_EXERCISE_MINUTES",
+		4: "HEALTH_STATISTIC_WALKING_RUNNING_DISTANCE_METERS",
+		5: "HEALTH_STATISTIC_FLIGHTS_CLIMBED",
+		6: "HEALTH_STATISTIC_RESTING_HEART_RATE_BEATS_PER_MINUTE",
+		7: "HEALTH_STATISTIC_HEART_RATE_VARIABILITY_SDNN_MILLISECONDS",
+	}
+	HealthStatistic_value = map[string]int32{
+		"HEALTH_STATISTIC_UNSPECIFIED":                              0,
+		"HEALTH_STATISTIC_STEP_COUNT":                               1,
+		"HEALTH_STATISTIC_ACTIVE_ENERGY_BURNED_KILOCALORIES":        2,
+		"HEALTH_STATISTIC_EXERCISE_MINUTES":                         3,
+		"HEALTH_STATISTIC_WALKING_RUNNING_DISTANCE_METERS":          4,
+		"HEALTH_STATISTIC_FLIGHTS_CLIMBED":                          5,
+		"HEALTH_STATISTIC_RESTING_HEART_RATE_BEATS_PER_MINUTE":      6,
+		"HEALTH_STATISTIC_HEART_RATE_VARIABILITY_SDNN_MILLISECONDS": 7,
+	}
+)
+
+func (x HealthStatistic) Enum() *HealthStatistic {
+	p := new(HealthStatistic)
+	*p = x
+	return p
+}
+
+func (x HealthStatistic) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (HealthStatistic) Descriptor() protoreflect.EnumDescriptor {
+	return file_trawl_health_health_proto_enumTypes[0].Descriptor()
+}
+
+func (HealthStatistic) Type() protoreflect.EnumType {
+	return &file_trawl_health_health_proto_enumTypes[0]
+}
+
+func (x HealthStatistic) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use HealthStatistic.Descriptor instead.
+func (HealthStatistic) EnumDescriptor() ([]byte, []int) {
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{0}
+}
 
 type HealthSleepStage int32
 
@@ -74,11 +139,11 @@ func (x HealthSleepStage) String() string {
 }
 
 func (HealthSleepStage) Descriptor() protoreflect.EnumDescriptor {
-	return file_trawl_health_health_proto_enumTypes[0].Descriptor()
+	return file_trawl_health_health_proto_enumTypes[1].Descriptor()
 }
 
 func (HealthSleepStage) Type() protoreflect.EnumType {
-	return &file_trawl_health_health_proto_enumTypes[0]
+	return &file_trawl_health_health_proto_enumTypes[1]
 }
 
 func (x HealthSleepStage) Number() protoreflect.EnumNumber {
@@ -87,7 +152,7 @@ func (x HealthSleepStage) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HealthSleepStage.Descriptor instead.
 func (HealthSleepStage) EnumDescriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{0}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{1}
 }
 
 // HealthKitExportBatch is one immutable export batch from a device or import
@@ -109,9 +174,10 @@ type HealthKitExportBatch struct {
 	ClinicalRecords    []*HealthClinicalRecord    `protobuf:"bytes,11,rep,name=clinical_records,json=clinicalRecords,proto3" json:"clinical_records,omitempty"`
 	// HKObject UUIDs reported as deleted by anchored HealthKit queries.
 	DeletedHealthkitSampleUuids []string `protobuf:"bytes,12,rep,name=deleted_healthkit_sample_uuids,json=deletedHealthkitSampleUuids,proto3" json:"deleted_healthkit_sample_uuids,omitempty"`
-	// Optional deterministic batch identifier supplied by a device outbox so
-	// retried uploads deduplicate cleanly before staging.
-	ClientBatchIdentifier string `protobuf:"bytes,13,opt,name=client_batch_identifier,json=clientBatchIdentifier,proto3" json:"client_batch_identifier,omitempty"`
+	// HTTP uploads require both fields. Retries reuse the same ID and position.
+	ClientBatchIdentifier string                      `protobuf:"bytes,13,opt,name=client_batch_identifier,json=clientBatchIdentifier,proto3" json:"client_batch_identifier,omitempty"`
+	LogPosition           *identity.MobileLogPosition `protobuf:"bytes,14,opt,name=log_position,json=logPosition,proto3" json:"log_position,omitempty"`
+	StatisticsWindow      *HealthStatisticsWindow     `protobuf:"bytes,15,opt,name=statistics_window,json=statisticsWindow,proto3" json:"statistics_window,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -237,25 +303,108 @@ func (x *HealthKitExportBatch) GetClientBatchIdentifier() string {
 	return ""
 }
 
+func (x *HealthKitExportBatch) GetLogPosition() *identity.MobileLogPosition {
+	if x != nil {
+		return x.LogPosition
+	}
+	return nil
+}
+
+func (x *HealthKitExportBatch) GetStatisticsWindow() *HealthStatisticsWindow {
+	if x != nil {
+		return x.StatisticsWindow
+	}
+	return nil
+}
+
+type HealthStatisticsWindow struct {
+	state                   protoimpl.MessageState `protogen:"open.v1"`
+	FirstCalendarDate       string                 `protobuf:"bytes,1,opt,name=first_calendar_date,json=firstCalendarDate,proto3" json:"first_calendar_date,omitempty"`
+	LastCalendarDate        string                 `protobuf:"bytes,2,opt,name=last_calendar_date,json=lastCalendarDate,proto3" json:"last_calendar_date,omitempty"`
+	TimeZoneIdentifier      string                 `protobuf:"bytes,3,opt,name=time_zone_identifier,json=timeZoneIdentifier,proto3" json:"time_zone_identifier,omitempty"`
+	AuthoritativeStatistics []HealthStatistic      `protobuf:"varint,4,rep,packed,name=authoritative_statistics,json=authoritativeStatistics,proto3,enum=trawl.health.HealthStatistic" json:"authoritative_statistics,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *HealthStatisticsWindow) Reset() {
+	*x = HealthStatisticsWindow{}
+	mi := &file_trawl_health_health_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HealthStatisticsWindow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HealthStatisticsWindow) ProtoMessage() {}
+
+func (x *HealthStatisticsWindow) ProtoReflect() protoreflect.Message {
+	mi := &file_trawl_health_health_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HealthStatisticsWindow.ProtoReflect.Descriptor instead.
+func (*HealthStatisticsWindow) Descriptor() ([]byte, []int) {
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *HealthStatisticsWindow) GetFirstCalendarDate() string {
+	if x != nil {
+		return x.FirstCalendarDate
+	}
+	return ""
+}
+
+func (x *HealthStatisticsWindow) GetLastCalendarDate() string {
+	if x != nil {
+		return x.LastCalendarDate
+	}
+	return ""
+}
+
+func (x *HealthStatisticsWindow) GetTimeZoneIdentifier() string {
+	if x != nil {
+		return x.TimeZoneIdentifier
+	}
+	return ""
+}
+
+func (x *HealthStatisticsWindow) GetAuthoritativeStatistics() []HealthStatistic {
+	if x != nil {
+		return x.AuthoritativeStatistics
+	}
+	return nil
+}
+
 // HealthKitExportBatchIngestResponse confirms that an archive home validated
 // and durably staged one HealthKitExportBatch for import.
 type HealthKitExportBatchIngestResponse struct {
-	state                         protoimpl.MessageState `protogen:"open.v1"`
-	StagedImportBatchIdentifier   string                 `protobuf:"bytes,1,opt,name=staged_import_batch_identifier,json=stagedImportBatchIdentifier,proto3" json:"staged_import_batch_identifier,omitempty"`
-	DuplicateBatchAlreadyReceived bool                   `protobuf:"varint,2,opt,name=duplicate_batch_already_received,json=duplicateBatchAlreadyReceived,proto3" json:"duplicate_batch_already_received,omitempty"`
-	StagedSampleCount             int64                  `protobuf:"varint,3,opt,name=staged_sample_count,json=stagedSampleCount,proto3" json:"staged_sample_count,omitempty"`
-	StagedWorkoutCount            int64                  `protobuf:"varint,4,opt,name=staged_workout_count,json=stagedWorkoutCount,proto3" json:"staged_workout_count,omitempty"`
-	StagedSleepSessionCount       int64                  `protobuf:"varint,5,opt,name=staged_sleep_session_count,json=stagedSleepSessionCount,proto3" json:"staged_sleep_session_count,omitempty"`
-	StagedDailyMetricCount        int64                  `protobuf:"varint,6,opt,name=staged_daily_metric_count,json=stagedDailyMetricCount,proto3" json:"staged_daily_metric_count,omitempty"`
-	StagedElectrocardiogramCount  int64                  `protobuf:"varint,7,opt,name=staged_electrocardiogram_count,json=stagedElectrocardiogramCount,proto3" json:"staged_electrocardiogram_count,omitempty"`
-	StagedDeletedSampleCount      int64                  `protobuf:"varint,8,opt,name=staged_deleted_sample_count,json=stagedDeletedSampleCount,proto3" json:"staged_deleted_sample_count,omitempty"`
+	state                         protoimpl.MessageState      `protogen:"open.v1"`
+	StagedImportBatchIdentifier   string                      `protobuf:"bytes,1,opt,name=staged_import_batch_identifier,json=stagedImportBatchIdentifier,proto3" json:"staged_import_batch_identifier,omitempty"`
+	DuplicateBatchAlreadyReceived bool                        `protobuf:"varint,2,opt,name=duplicate_batch_already_received,json=duplicateBatchAlreadyReceived,proto3" json:"duplicate_batch_already_received,omitempty"`
+	StagedSampleCount             int64                       `protobuf:"varint,3,opt,name=staged_sample_count,json=stagedSampleCount,proto3" json:"staged_sample_count,omitempty"`
+	StagedWorkoutCount            int64                       `protobuf:"varint,4,opt,name=staged_workout_count,json=stagedWorkoutCount,proto3" json:"staged_workout_count,omitempty"`
+	StagedSleepSessionCount       int64                       `protobuf:"varint,5,opt,name=staged_sleep_session_count,json=stagedSleepSessionCount,proto3" json:"staged_sleep_session_count,omitempty"`
+	StagedDailyMetricCount        int64                       `protobuf:"varint,6,opt,name=staged_daily_metric_count,json=stagedDailyMetricCount,proto3" json:"staged_daily_metric_count,omitempty"`
+	StagedElectrocardiogramCount  int64                       `protobuf:"varint,7,opt,name=staged_electrocardiogram_count,json=stagedElectrocardiogramCount,proto3" json:"staged_electrocardiogram_count,omitempty"`
+	StagedDeletedSampleCount      int64                       `protobuf:"varint,8,opt,name=staged_deleted_sample_count,json=stagedDeletedSampleCount,proto3" json:"staged_deleted_sample_count,omitempty"`
+	LogPosition                   *identity.MobileLogPosition `protobuf:"bytes,9,opt,name=log_position,json=logPosition,proto3" json:"log_position,omitempty"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
 }
 
 func (x *HealthKitExportBatchIngestResponse) Reset() {
 	*x = HealthKitExportBatchIngestResponse{}
-	mi := &file_trawl_health_health_proto_msgTypes[1]
+	mi := &file_trawl_health_health_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -267,7 +416,7 @@ func (x *HealthKitExportBatchIngestResponse) String() string {
 func (*HealthKitExportBatchIngestResponse) ProtoMessage() {}
 
 func (x *HealthKitExportBatchIngestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[1]
+	mi := &file_trawl_health_health_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -280,7 +429,7 @@ func (x *HealthKitExportBatchIngestResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use HealthKitExportBatchIngestResponse.ProtoReflect.Descriptor instead.
 func (*HealthKitExportBatchIngestResponse) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{1}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *HealthKitExportBatchIngestResponse) GetStagedImportBatchIdentifier() string {
@@ -339,6 +488,13 @@ func (x *HealthKitExportBatchIngestResponse) GetStagedDeletedSampleCount() int64
 	return 0
 }
 
+func (x *HealthKitExportBatchIngestResponse) GetLogPosition() *identity.MobileLogPosition {
+	if x != nil {
+		return x.LogPosition
+	}
+	return nil
+}
+
 // HealthMetadataEntry preserves one key-value HealthKit metadata attribute.
 type HealthMetadataEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -350,7 +506,7 @@ type HealthMetadataEntry struct {
 
 func (x *HealthMetadataEntry) Reset() {
 	*x = HealthMetadataEntry{}
-	mi := &file_trawl_health_health_proto_msgTypes[2]
+	mi := &file_trawl_health_health_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -362,7 +518,7 @@ func (x *HealthMetadataEntry) String() string {
 func (*HealthMetadataEntry) ProtoMessage() {}
 
 func (x *HealthMetadataEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[2]
+	mi := &file_trawl_health_health_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -375,7 +531,7 @@ func (x *HealthMetadataEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthMetadataEntry.ProtoReflect.Descriptor instead.
 func (*HealthMetadataEntry) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{2}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *HealthMetadataEntry) GetKey() string {
@@ -403,24 +559,25 @@ type HealthSample struct {
 	HealthkitTypeIdentifier string `protobuf:"bytes,2,opt,name=healthkit_type_identifier,json=healthkitTypeIdentifier,proto3" json:"healthkit_type_identifier,omitempty"`
 	Unit                    string `protobuf:"bytes,3,opt,name=unit,proto3" json:"unit,omitempty"`
 	// Exact observed value string (numeric text or HKCategoryValue* enum name).
-	RawValue         string                 `protobuf:"bytes,4,opt,name=raw_value,json=rawValue,proto3" json:"raw_value,omitempty"`
-	NumericValue     *float64               `protobuf:"fixed64,5,opt,name=numeric_value,json=numericValue,proto3,oneof" json:"numeric_value,omitempty"`
-	SourceName       string                 `protobuf:"bytes,6,opt,name=source_name,json=sourceName,proto3" json:"source_name,omitempty"`
-	SourceVersion    string                 `protobuf:"bytes,7,opt,name=source_version,json=sourceVersion,proto3" json:"source_version,omitempty"`
-	Device           string                 `protobuf:"bytes,8,opt,name=device,proto3" json:"device,omitempty"`
-	StartTime        *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=start_time,json=startTime,proto3" json:"start_time,omitempty"`
-	EndTime          *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
-	CreationTime     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=creation_time,json=creationTime,proto3" json:"creation_time,omitempty"`
-	UtcOffsetSeconds int32                  `protobuf:"varint,12,opt,name=utc_offset_seconds,json=utcOffsetSeconds,proto3" json:"utc_offset_seconds,omitempty"`
-	CalendarDate     string                 `protobuf:"bytes,13,opt,name=calendar_date,json=calendarDate,proto3" json:"calendar_date,omitempty"`
-	MetadataEntries  []*HealthMetadataEntry `protobuf:"bytes,14,rep,name=metadata_entries,json=metadataEntries,proto3" json:"metadata_entries,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	RawValue                    string                 `protobuf:"bytes,4,opt,name=raw_value,json=rawValue,proto3" json:"raw_value,omitempty"`
+	NumericValue                *float64               `protobuf:"fixed64,5,opt,name=numeric_value,json=numericValue,proto3,oneof" json:"numeric_value,omitempty"`
+	SourceName                  string                 `protobuf:"bytes,6,opt,name=source_name,json=sourceName,proto3" json:"source_name,omitempty"`
+	SourceVersion               string                 `protobuf:"bytes,7,opt,name=source_version,json=sourceVersion,proto3" json:"source_version,omitempty"`
+	Device                      string                 `protobuf:"bytes,8,opt,name=device,proto3" json:"device,omitempty"`
+	StartTime                   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=start_time,json=startTime,proto3" json:"start_time,omitempty"`
+	EndTime                     *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
+	CreationTime                *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=creation_time,json=creationTime,proto3" json:"creation_time,omitempty"`
+	UtcOffsetSeconds            int32                  `protobuf:"varint,12,opt,name=utc_offset_seconds,json=utcOffsetSeconds,proto3" json:"utc_offset_seconds,omitempty"`
+	CalendarDate                string                 `protobuf:"bytes,13,opt,name=calendar_date,json=calendarDate,proto3" json:"calendar_date,omitempty"`
+	MetadataEntries             []*HealthMetadataEntry `protobuf:"bytes,14,rep,name=metadata_entries,json=metadataEntries,proto3" json:"metadata_entries,omitempty"`
+	UtcOffsetFromDeviceTimeZone bool                   `protobuf:"varint,15,opt,name=utc_offset_from_device_time_zone,json=utcOffsetFromDeviceTimeZone,proto3" json:"utc_offset_from_device_time_zone,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *HealthSample) Reset() {
 	*x = HealthSample{}
-	mi := &file_trawl_health_health_proto_msgTypes[3]
+	mi := &file_trawl_health_health_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -432,7 +589,7 @@ func (x *HealthSample) String() string {
 func (*HealthSample) ProtoMessage() {}
 
 func (x *HealthSample) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[3]
+	mi := &file_trawl_health_health_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -445,7 +602,7 @@ func (x *HealthSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthSample.ProtoReflect.Descriptor instead.
 func (*HealthSample) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{3}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *HealthSample) GetHealthkitSampleUuid() string {
@@ -546,6 +703,13 @@ func (x *HealthSample) GetMetadataEntries() []*HealthMetadataEntry {
 	return nil
 }
 
+func (x *HealthSample) GetUtcOffsetFromDeviceTimeZone() bool {
+	if x != nil {
+		return x.UtcOffsetFromDeviceTimeZone
+	}
+	return false
+}
+
 // HealthWorkoutStatistic preserves one Apple Health <WorkoutStatistics> entry
 // or derived FIT session metric.
 type HealthWorkoutStatistic struct {
@@ -564,7 +728,7 @@ type HealthWorkoutStatistic struct {
 
 func (x *HealthWorkoutStatistic) Reset() {
 	*x = HealthWorkoutStatistic{}
-	mi := &file_trawl_health_health_proto_msgTypes[4]
+	mi := &file_trawl_health_health_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -576,7 +740,7 @@ func (x *HealthWorkoutStatistic) String() string {
 func (*HealthWorkoutStatistic) ProtoMessage() {}
 
 func (x *HealthWorkoutStatistic) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[4]
+	mi := &file_trawl_health_health_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -589,7 +753,7 @@ func (x *HealthWorkoutStatistic) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthWorkoutStatistic.ProtoReflect.Descriptor instead.
 func (*HealthWorkoutStatistic) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{4}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *HealthWorkoutStatistic) GetQuantityTypeIdentifier() string {
@@ -661,7 +825,7 @@ type HealthWorkoutEvent struct {
 
 func (x *HealthWorkoutEvent) Reset() {
 	*x = HealthWorkoutEvent{}
-	mi := &file_trawl_health_health_proto_msgTypes[5]
+	mi := &file_trawl_health_health_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -673,7 +837,7 @@ func (x *HealthWorkoutEvent) String() string {
 func (*HealthWorkoutEvent) ProtoMessage() {}
 
 func (x *HealthWorkoutEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[5]
+	mi := &file_trawl_health_health_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -686,7 +850,7 @@ func (x *HealthWorkoutEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthWorkoutEvent.ProtoReflect.Descriptor instead.
 func (*HealthWorkoutEvent) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{5}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *HealthWorkoutEvent) GetEventType() string {
@@ -739,7 +903,7 @@ type HealthWorkoutRouteSummary struct {
 
 func (x *HealthWorkoutRouteSummary) Reset() {
 	*x = HealthWorkoutRouteSummary{}
-	mi := &file_trawl_health_health_proto_msgTypes[6]
+	mi := &file_trawl_health_health_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -751,7 +915,7 @@ func (x *HealthWorkoutRouteSummary) String() string {
 func (*HealthWorkoutRouteSummary) ProtoMessage() {}
 
 func (x *HealthWorkoutRouteSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[6]
+	mi := &file_trawl_health_health_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -764,7 +928,7 @@ func (x *HealthWorkoutRouteSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthWorkoutRouteSummary.ProtoReflect.Descriptor instead.
 func (*HealthWorkoutRouteSummary) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{6}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *HealthWorkoutRouteSummary) GetRouteFileReference() string {
@@ -866,7 +1030,7 @@ type HealthWorkoutSourceProvenance struct {
 
 func (x *HealthWorkoutSourceProvenance) Reset() {
 	*x = HealthWorkoutSourceProvenance{}
-	mi := &file_trawl_health_health_proto_msgTypes[7]
+	mi := &file_trawl_health_health_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -878,7 +1042,7 @@ func (x *HealthWorkoutSourceProvenance) String() string {
 func (*HealthWorkoutSourceProvenance) ProtoMessage() {}
 
 func (x *HealthWorkoutSourceProvenance) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[7]
+	mi := &file_trawl_health_health_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -891,7 +1055,7 @@ func (x *HealthWorkoutSourceProvenance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthWorkoutSourceProvenance.ProtoReflect.Descriptor instead.
 func (*HealthWorkoutSourceProvenance) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{7}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *HealthWorkoutSourceProvenance) GetSourceKind() string {
@@ -952,13 +1116,14 @@ type HealthWorkout struct {
 	AveragePowerWatts           *float64                         `protobuf:"fixed64,22,opt,name=average_power_watts,json=averagePowerWatts,proto3,oneof" json:"average_power_watts,omitempty"`
 	AverageCadence              *float64                         `protobuf:"fixed64,23,opt,name=average_cadence,json=averageCadence,proto3,oneof" json:"average_cadence,omitempty"`
 	AverageSpeedMetersPerSecond *float64                         `protobuf:"fixed64,24,opt,name=average_speed_meters_per_second,json=averageSpeedMetersPerSecond,proto3,oneof" json:"average_speed_meters_per_second,omitempty"`
+	UtcOffsetFromDeviceTimeZone bool                             `protobuf:"varint,25,opt,name=utc_offset_from_device_time_zone,json=utcOffsetFromDeviceTimeZone,proto3" json:"utc_offset_from_device_time_zone,omitempty"`
 	unknownFields               protoimpl.UnknownFields
 	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *HealthWorkout) Reset() {
 	*x = HealthWorkout{}
-	mi := &file_trawl_health_health_proto_msgTypes[8]
+	mi := &file_trawl_health_health_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -970,7 +1135,7 @@ func (x *HealthWorkout) String() string {
 func (*HealthWorkout) ProtoMessage() {}
 
 func (x *HealthWorkout) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[8]
+	mi := &file_trawl_health_health_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -983,7 +1148,7 @@ func (x *HealthWorkout) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthWorkout.ProtoReflect.Descriptor instead.
 func (*HealthWorkout) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{8}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *HealthWorkout) GetHealthkitSampleUuid() string {
@@ -1154,24 +1319,32 @@ func (x *HealthWorkout) GetAverageSpeedMetersPerSecond() float64 {
 	return 0
 }
 
+func (x *HealthWorkout) GetUtcOffsetFromDeviceTimeZone() bool {
+	if x != nil {
+		return x.UtcOffsetFromDeviceTimeZone
+	}
+	return false
+}
+
 // HealthSleepSession is one HKCategorySample of sleepAnalysis.
 type HealthSleepSession struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	HealthkitSampleUuid string                 `protobuf:"bytes,1,opt,name=healthkit_sample_uuid,json=healthkitSampleUuid,proto3" json:"healthkit_sample_uuid,omitempty"`
-	StartTime           *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=start_time,json=startTime,proto3" json:"start_time,omitempty"`
-	EndTime             *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
-	SleepStage          HealthSleepStage       `protobuf:"varint,4,opt,name=sleep_stage,json=sleepStage,proto3,enum=trawl.health.HealthSleepStage" json:"sleep_stage,omitempty"`
-	SourceName          string                 `protobuf:"bytes,5,opt,name=source_name,json=sourceName,proto3" json:"source_name,omitempty"`
-	SourceVersion       string                 `protobuf:"bytes,6,opt,name=source_version,json=sourceVersion,proto3" json:"source_version,omitempty"`
-	Device              string                 `protobuf:"bytes,7,opt,name=device,proto3" json:"device,omitempty"`
-	UtcOffsetSeconds    int32                  `protobuf:"varint,8,opt,name=utc_offset_seconds,json=utcOffsetSeconds,proto3" json:"utc_offset_seconds,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                       protoimpl.MessageState `protogen:"open.v1"`
+	HealthkitSampleUuid         string                 `protobuf:"bytes,1,opt,name=healthkit_sample_uuid,json=healthkitSampleUuid,proto3" json:"healthkit_sample_uuid,omitempty"`
+	StartTime                   *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=start_time,json=startTime,proto3" json:"start_time,omitempty"`
+	EndTime                     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
+	SleepStage                  HealthSleepStage       `protobuf:"varint,4,opt,name=sleep_stage,json=sleepStage,proto3,enum=trawl.health.HealthSleepStage" json:"sleep_stage,omitempty"`
+	SourceName                  string                 `protobuf:"bytes,5,opt,name=source_name,json=sourceName,proto3" json:"source_name,omitempty"`
+	SourceVersion               string                 `protobuf:"bytes,6,opt,name=source_version,json=sourceVersion,proto3" json:"source_version,omitempty"`
+	Device                      string                 `protobuf:"bytes,7,opt,name=device,proto3" json:"device,omitempty"`
+	UtcOffsetSeconds            int32                  `protobuf:"varint,8,opt,name=utc_offset_seconds,json=utcOffsetSeconds,proto3" json:"utc_offset_seconds,omitempty"`
+	UtcOffsetFromDeviceTimeZone bool                   `protobuf:"varint,9,opt,name=utc_offset_from_device_time_zone,json=utcOffsetFromDeviceTimeZone,proto3" json:"utc_offset_from_device_time_zone,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *HealthSleepSession) Reset() {
 	*x = HealthSleepSession{}
-	mi := &file_trawl_health_health_proto_msgTypes[9]
+	mi := &file_trawl_health_health_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1183,7 +1356,7 @@ func (x *HealthSleepSession) String() string {
 func (*HealthSleepSession) ProtoMessage() {}
 
 func (x *HealthSleepSession) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[9]
+	mi := &file_trawl_health_health_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1196,7 +1369,7 @@ func (x *HealthSleepSession) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthSleepSession.ProtoReflect.Descriptor instead.
 func (*HealthSleepSession) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{9}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *HealthSleepSession) GetHealthkitSampleUuid() string {
@@ -1255,8 +1428,15 @@ func (x *HealthSleepSession) GetUtcOffsetSeconds() int32 {
 	return 0
 }
 
+func (x *HealthSleepSession) GetUtcOffsetFromDeviceTimeZone() bool {
+	if x != nil {
+		return x.UtcOffsetFromDeviceTimeZone
+	}
+	return false
+}
+
 // HealthDailyMetrics are HKStatistics totals or averages for one local day.
-// A later export of the same day replaces only the fields it sets.
+// A complete statistics window also clears missing authoritative fields.
 type HealthDailyMetrics struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The local calendar day, YYYY-MM-DD.
@@ -1268,13 +1448,14 @@ type HealthDailyMetrics struct {
 	FlightsClimbed                       *int64   `protobuf:"varint,6,opt,name=flights_climbed,json=flightsClimbed,proto3,oneof" json:"flights_climbed,omitempty"`
 	RestingHeartRateBeatsPerMinute       *float64 `protobuf:"fixed64,7,opt,name=resting_heart_rate_beats_per_minute,json=restingHeartRateBeatsPerMinute,proto3,oneof" json:"resting_heart_rate_beats_per_minute,omitempty"`
 	HeartRateVariabilitySdnnMilliseconds *float64 `protobuf:"fixed64,8,opt,name=heart_rate_variability_sdnn_milliseconds,json=heartRateVariabilitySdnnMilliseconds,proto3,oneof" json:"heart_rate_variability_sdnn_milliseconds,omitempty"`
+	StatisticsTimeZoneIdentifier         string   `protobuf:"bytes,9,opt,name=statistics_time_zone_identifier,json=statisticsTimeZoneIdentifier,proto3" json:"statistics_time_zone_identifier,omitempty"`
 	unknownFields                        protoimpl.UnknownFields
 	sizeCache                            protoimpl.SizeCache
 }
 
 func (x *HealthDailyMetrics) Reset() {
 	*x = HealthDailyMetrics{}
-	mi := &file_trawl_health_health_proto_msgTypes[10]
+	mi := &file_trawl_health_health_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1286,7 +1467,7 @@ func (x *HealthDailyMetrics) String() string {
 func (*HealthDailyMetrics) ProtoMessage() {}
 
 func (x *HealthDailyMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[10]
+	mi := &file_trawl_health_health_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1299,7 +1480,7 @@ func (x *HealthDailyMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthDailyMetrics.ProtoReflect.Descriptor instead.
 func (*HealthDailyMetrics) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{10}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *HealthDailyMetrics) GetCalendarDate() string {
@@ -1358,6 +1539,13 @@ func (x *HealthDailyMetrics) GetHeartRateVariabilitySdnnMilliseconds() float64 {
 	return 0
 }
 
+func (x *HealthDailyMetrics) GetStatisticsTimeZoneIdentifier() string {
+	if x != nil {
+		return x.StatisticsTimeZoneIdentifier
+	}
+	return ""
+}
+
 // HealthCorrelation is one Apple Health <Correlation> (such as blood pressure
 // or nutrition) together with its component samples.
 type HealthCorrelation struct {
@@ -1379,7 +1567,7 @@ type HealthCorrelation struct {
 
 func (x *HealthCorrelation) Reset() {
 	*x = HealthCorrelation{}
-	mi := &file_trawl_health_health_proto_msgTypes[11]
+	mi := &file_trawl_health_health_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1391,7 +1579,7 @@ func (x *HealthCorrelation) String() string {
 func (*HealthCorrelation) ProtoMessage() {}
 
 func (x *HealthCorrelation) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[11]
+	mi := &file_trawl_health_health_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1404,7 +1592,7 @@ func (x *HealthCorrelation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthCorrelation.ProtoReflect.Descriptor instead.
 func (*HealthCorrelation) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{11}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *HealthCorrelation) GetReferenceIdentifier() string {
@@ -1503,7 +1691,7 @@ type HealthActivitySummary struct {
 
 func (x *HealthActivitySummary) Reset() {
 	*x = HealthActivitySummary{}
-	mi := &file_trawl_health_health_proto_msgTypes[12]
+	mi := &file_trawl_health_health_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1515,7 +1703,7 @@ func (x *HealthActivitySummary) String() string {
 func (*HealthActivitySummary) ProtoMessage() {}
 
 func (x *HealthActivitySummary) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[12]
+	mi := &file_trawl_health_health_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1528,7 +1716,7 @@ func (x *HealthActivitySummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthActivitySummary.ProtoReflect.Descriptor instead.
 func (*HealthActivitySummary) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{12}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *HealthActivitySummary) GetCalendarDate() string {
@@ -1611,13 +1799,14 @@ type HealthElectrocardiogram struct {
 	UtcOffsetSeconds               int32                  `protobuf:"varint,11,opt,name=utc_offset_seconds,json=utcOffsetSeconds,proto3" json:"utc_offset_seconds,omitempty"`
 	CsvFileReference               string                 `protobuf:"bytes,12,opt,name=csv_file_reference,json=csvFileReference,proto3" json:"csv_file_reference,omitempty"`
 	MetadataEntries                []*HealthMetadataEntry `protobuf:"bytes,13,rep,name=metadata_entries,json=metadataEntries,proto3" json:"metadata_entries,omitempty"`
+	UtcOffsetFromDeviceTimeZone    bool                   `protobuf:"varint,14,opt,name=utc_offset_from_device_time_zone,json=utcOffsetFromDeviceTimeZone,proto3" json:"utc_offset_from_device_time_zone,omitempty"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *HealthElectrocardiogram) Reset() {
 	*x = HealthElectrocardiogram{}
-	mi := &file_trawl_health_health_proto_msgTypes[13]
+	mi := &file_trawl_health_health_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1629,7 +1818,7 @@ func (x *HealthElectrocardiogram) String() string {
 func (*HealthElectrocardiogram) ProtoMessage() {}
 
 func (x *HealthElectrocardiogram) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[13]
+	mi := &file_trawl_health_health_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1642,7 +1831,7 @@ func (x *HealthElectrocardiogram) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthElectrocardiogram.ProtoReflect.Descriptor instead.
 func (*HealthElectrocardiogram) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{13}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *HealthElectrocardiogram) GetReferenceIdentifier() string {
@@ -1736,6 +1925,13 @@ func (x *HealthElectrocardiogram) GetMetadataEntries() []*HealthMetadataEntry {
 	return nil
 }
 
+func (x *HealthElectrocardiogram) GetUtcOffsetFromDeviceTimeZone() bool {
+	if x != nil {
+		return x.UtcOffsetFromDeviceTimeZone
+	}
+	return false
+}
+
 // HealthAudiogramSensitivityPoint records hearing thresholds at one frequency.
 type HealthAudiogramSensitivityPoint struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
@@ -1748,7 +1944,7 @@ type HealthAudiogramSensitivityPoint struct {
 
 func (x *HealthAudiogramSensitivityPoint) Reset() {
 	*x = HealthAudiogramSensitivityPoint{}
-	mi := &file_trawl_health_health_proto_msgTypes[14]
+	mi := &file_trawl_health_health_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1760,7 +1956,7 @@ func (x *HealthAudiogramSensitivityPoint) String() string {
 func (*HealthAudiogramSensitivityPoint) ProtoMessage() {}
 
 func (x *HealthAudiogramSensitivityPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[14]
+	mi := &file_trawl_health_health_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1773,7 +1969,7 @@ func (x *HealthAudiogramSensitivityPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthAudiogramSensitivityPoint.ProtoReflect.Descriptor instead.
 func (*HealthAudiogramSensitivityPoint) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{14}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *HealthAudiogramSensitivityPoint) GetFrequencyHertz() float64 {
@@ -1816,7 +2012,7 @@ type HealthAudiogram struct {
 
 func (x *HealthAudiogram) Reset() {
 	*x = HealthAudiogram{}
-	mi := &file_trawl_health_health_proto_msgTypes[15]
+	mi := &file_trawl_health_health_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1828,7 +2024,7 @@ func (x *HealthAudiogram) String() string {
 func (*HealthAudiogram) ProtoMessage() {}
 
 func (x *HealthAudiogram) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[15]
+	mi := &file_trawl_health_health_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1841,7 +2037,7 @@ func (x *HealthAudiogram) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthAudiogram.ProtoReflect.Descriptor instead.
 func (*HealthAudiogram) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{15}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *HealthAudiogram) GetReferenceIdentifier() string {
@@ -1933,7 +2129,7 @@ type HealthClinicalRecord struct {
 
 func (x *HealthClinicalRecord) Reset() {
 	*x = HealthClinicalRecord{}
-	mi := &file_trawl_health_health_proto_msgTypes[16]
+	mi := &file_trawl_health_health_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1945,7 +2141,7 @@ func (x *HealthClinicalRecord) String() string {
 func (*HealthClinicalRecord) ProtoMessage() {}
 
 func (x *HealthClinicalRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_health_health_proto_msgTypes[16]
+	mi := &file_trawl_health_health_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1958,7 +2154,7 @@ func (x *HealthClinicalRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthClinicalRecord.ProtoReflect.Descriptor instead.
 func (*HealthClinicalRecord) Descriptor() ([]byte, []int) {
-	return file_trawl_health_health_proto_rawDescGZIP(), []int{16}
+	return file_trawl_health_health_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *HealthClinicalRecord) GetReferenceIdentifier() string {
@@ -2035,7 +2231,7 @@ var File_trawl_health_health_proto protoreflect.FileDescriptor
 
 const file_trawl_health_health_proto_rawDesc = "" +
 	"\n" +
-	"\x19trawl/health/health.proto\x12\ftrawl.health\x1a\x1fgoogle/protobuf/timestamp.proto\"\xee\x06\n" +
+	"\x19trawl/health/health.proto\x12\ftrawl.health\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dtrawl/identity/identity.proto\"\x87\b\n" +
 	"\x14HealthKitExportBatch\x12;\n" +
 	"\vexported_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"exportedAt\x12\x1f\n" +
@@ -2054,7 +2250,14 @@ const file_trawl_health_health_proto_rawDesc = "" +
 	"audiograms\x12M\n" +
 	"\x10clinical_records\x18\v \x03(\v2\".trawl.health.HealthClinicalRecordR\x0fclinicalRecords\x12C\n" +
 	"\x1edeleted_healthkit_sample_uuids\x18\f \x03(\tR\x1bdeletedHealthkitSampleUuids\x126\n" +
-	"\x17client_batch_identifier\x18\r \x01(\tR\x15clientBatchIdentifier\"\x91\x04\n" +
+	"\x17client_batch_identifier\x18\r \x01(\tR\x15clientBatchIdentifier\x12D\n" +
+	"\flog_position\x18\x0e \x01(\v2!.trawl.identity.MobileLogPositionR\vlogPosition\x12Q\n" +
+	"\x11statistics_window\x18\x0f \x01(\v2$.trawl.health.HealthStatisticsWindowR\x10statisticsWindow\"\x82\x02\n" +
+	"\x16HealthStatisticsWindow\x12.\n" +
+	"\x13first_calendar_date\x18\x01 \x01(\tR\x11firstCalendarDate\x12,\n" +
+	"\x12last_calendar_date\x18\x02 \x01(\tR\x10lastCalendarDate\x120\n" +
+	"\x14time_zone_identifier\x18\x03 \x01(\tR\x12timeZoneIdentifier\x12X\n" +
+	"\x18authoritative_statistics\x18\x04 \x03(\x0e2\x1d.trawl.health.HealthStatisticR\x17authoritativeStatistics\"\xd7\x04\n" +
 	"\"HealthKitExportBatchIngestResponse\x12C\n" +
 	"\x1estaged_import_batch_identifier\x18\x01 \x01(\tR\x1bstagedImportBatchIdentifier\x12G\n" +
 	" duplicate_batch_already_received\x18\x02 \x01(\bR\x1dduplicateBatchAlreadyReceived\x12.\n" +
@@ -2063,10 +2266,11 @@ const file_trawl_health_health_proto_rawDesc = "" +
 	"\x1astaged_sleep_session_count\x18\x05 \x01(\x03R\x17stagedSleepSessionCount\x129\n" +
 	"\x19staged_daily_metric_count\x18\x06 \x01(\x03R\x16stagedDailyMetricCount\x12D\n" +
 	"\x1estaged_electrocardiogram_count\x18\a \x01(\x03R\x1cstagedElectrocardiogramCount\x12=\n" +
-	"\x1bstaged_deleted_sample_count\x18\b \x01(\x03R\x18stagedDeletedSampleCount\"=\n" +
+	"\x1bstaged_deleted_sample_count\x18\b \x01(\x03R\x18stagedDeletedSampleCount\x12D\n" +
+	"\flog_position\x18\t \x01(\v2!.trawl.identity.MobileLogPositionR\vlogPosition\"=\n" +
 	"\x13HealthMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\"\x9f\x05\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\"\xe6\x05\n" +
 	"\fHealthSample\x122\n" +
 	"\x15healthkit_sample_uuid\x18\x01 \x01(\tR\x13healthkitSampleUuid\x12:\n" +
 	"\x19healthkit_type_identifier\x18\x02 \x01(\tR\x17healthkitTypeIdentifier\x12\x12\n" +
@@ -2084,7 +2288,8 @@ const file_trawl_health_health_proto_rawDesc = "" +
 	"\rcreation_time\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\fcreationTime\x12,\n" +
 	"\x12utc_offset_seconds\x18\f \x01(\x05R\x10utcOffsetSeconds\x12#\n" +
 	"\rcalendar_date\x18\r \x01(\tR\fcalendarDate\x12L\n" +
-	"\x10metadata_entries\x18\x0e \x03(\v2!.trawl.health.HealthMetadataEntryR\x0fmetadataEntriesB\x10\n" +
+	"\x10metadata_entries\x18\x0e \x03(\v2!.trawl.health.HealthMetadataEntryR\x0fmetadataEntries\x12E\n" +
+	" utc_offset_from_device_time_zone\x18\x0f \x01(\bR\x1butcOffsetFromDeviceTimeZoneB\x10\n" +
 	"\x0e_numeric_value\"\xbc\x03\n" +
 	"\x16HealthWorkoutStatistic\x128\n" +
 	"\x18quantity_type_identifier\x18\x01 \x01(\tR\x16quantityTypeIdentifier\x12\x12\n" +
@@ -2140,7 +2345,7 @@ const file_trawl_health_health_proto_rawDesc = "" +
 	"\vsource_name\x18\x02 \x01(\tR\n" +
 	"sourceName\x12+\n" +
 	"\x11source_identifier\x18\x03 \x01(\tR\x10sourceIdentifier\x12,\n" +
-	"\x12imported_file_name\x18\x04 \x01(\tR\x10importedFileName\"\x9a\r\n" +
+	"\x12imported_file_name\x18\x04 \x01(\tR\x10importedFileName\"\xe1\r\n" +
 	"\rHealthWorkout\x122\n" +
 	"\x15healthkit_sample_uuid\x18\x01 \x01(\tR\x13healthkitSampleUuid\x12N\n" +
 	"$healthkit_workout_activity_type_name\x18\x02 \x01(\tR healthkitWorkoutActivityTypeName\x129\n" +
@@ -2170,7 +2375,8 @@ const file_trawl_health_health_proto_rawDesc = "" +
 	"\x13total_ascent_meters\x18\x15 \x01(\x01H\x04R\x11totalAscentMeters\x88\x01\x01\x123\n" +
 	"\x13average_power_watts\x18\x16 \x01(\x01H\x05R\x11averagePowerWatts\x88\x01\x01\x12,\n" +
 	"\x0faverage_cadence\x18\x17 \x01(\x01H\x06R\x0eaverageCadence\x88\x01\x01\x12I\n" +
-	"\x1faverage_speed_meters_per_second\x18\x18 \x01(\x01H\aR\x1baverageSpeedMetersPerSecond\x88\x01\x01B#\n" +
+	"\x1faverage_speed_meters_per_second\x18\x18 \x01(\x01H\aR\x1baverageSpeedMetersPerSecond\x88\x01\x01\x12E\n" +
+	" utc_offset_from_device_time_zone\x18\x19 \x01(\bR\x1butcOffsetFromDeviceTimeZoneB#\n" +
 	"!_total_energy_burned_kilocaloriesB\x18\n" +
 	"\x16_total_distance_metersB&\n" +
 	"$_average_heart_rate_beats_per_minuteB\"\n" +
@@ -2178,7 +2384,7 @@ const file_trawl_health_health_proto_rawDesc = "" +
 	"\x14_total_ascent_metersB\x16\n" +
 	"\x14_average_power_wattsB\x12\n" +
 	"\x10_average_cadenceB\"\n" +
-	" _average_speed_meters_per_second\"\x89\x03\n" +
+	" _average_speed_meters_per_second\"\xd0\x03\n" +
 	"\x12HealthSleepSession\x122\n" +
 	"\x15healthkit_sample_uuid\x18\x01 \x01(\tR\x13healthkitSampleUuid\x129\n" +
 	"\n" +
@@ -2190,7 +2396,8 @@ const file_trawl_health_health_proto_rawDesc = "" +
 	"sourceName\x12%\n" +
 	"\x0esource_version\x18\x06 \x01(\tR\rsourceVersion\x12\x16\n" +
 	"\x06device\x18\a \x01(\tR\x06device\x12,\n" +
-	"\x12utc_offset_seconds\x18\b \x01(\x05R\x10utcOffsetSeconds\"\xdd\x05\n" +
+	"\x12utc_offset_seconds\x18\b \x01(\x05R\x10utcOffsetSeconds\x12E\n" +
+	" utc_offset_from_device_time_zone\x18\t \x01(\bR\x1butcOffsetFromDeviceTimeZone\"\xa4\x06\n" +
 	"\x12HealthDailyMetrics\x12#\n" +
 	"\rcalendar_date\x18\x01 \x01(\tR\fcalendarDate\x12\"\n" +
 	"\n" +
@@ -2200,7 +2407,8 @@ const file_trawl_health_health_proto_rawDesc = "" +
 	"\x1fwalking_running_distance_meters\x18\x05 \x01(\x01H\x03R\x1cwalkingRunningDistanceMeters\x88\x01\x01\x12,\n" +
 	"\x0fflights_climbed\x18\x06 \x01(\x03H\x04R\x0eflightsClimbed\x88\x01\x01\x12P\n" +
 	"#resting_heart_rate_beats_per_minute\x18\a \x01(\x01H\x05R\x1erestingHeartRateBeatsPerMinute\x88\x01\x01\x12[\n" +
-	"(heart_rate_variability_sdnn_milliseconds\x18\b \x01(\x01H\x06R$heartRateVariabilitySdnnMilliseconds\x88\x01\x01B\r\n" +
+	"(heart_rate_variability_sdnn_milliseconds\x18\b \x01(\x01H\x06R$heartRateVariabilitySdnnMilliseconds\x88\x01\x01\x12E\n" +
+	"\x1fstatistics_time_zone_identifier\x18\t \x01(\tR\x1cstatisticsTimeZoneIdentifierB\r\n" +
 	"\v_step_countB$\n" +
 	"\"_active_energy_burned_kilocaloriesB\x13\n" +
 	"\x11_exercise_minutesB\"\n" +
@@ -2240,7 +2448,7 @@ const file_trawl_health_health_proto_rawDesc = "" +
 	"\x1c_apple_exercise_time_minutesB#\n" +
 	"!_apple_exercise_time_goal_minutesB\x14\n" +
 	"\x12_apple_stand_hoursB\x19\n" +
-	"\x17_apple_stand_hours_goal\"\xfa\x05\n" +
+	"\x17_apple_stand_hours_goal\"\xc1\x06\n" +
 	"\x17HealthElectrocardiogram\x121\n" +
 	"\x14reference_identifier\x18\x01 \x01(\tR\x13referenceIdentifier\x12&\n" +
 	"\x0eclassification\x18\x02 \x01(\tR\x0eclassification\x12P\n" +
@@ -2256,7 +2464,8 @@ const file_trawl_health_health_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\frecordedTime\x12,\n" +
 	"\x12utc_offset_seconds\x18\v \x01(\x05R\x10utcOffsetSeconds\x12,\n" +
 	"\x12csv_file_reference\x18\f \x01(\tR\x10csvFileReference\x12L\n" +
-	"\x10metadata_entries\x18\r \x03(\v2!.trawl.health.HealthMetadataEntryR\x0fmetadataEntriesB&\n" +
+	"\x10metadata_entries\x18\r \x03(\v2!.trawl.health.HealthMetadataEntryR\x0fmetadataEntries\x12E\n" +
+	" utc_offset_from_device_time_zone\x18\x0e \x01(\bR\x1butcOffsetFromDeviceTimeZoneB&\n" +
 	"$_average_heart_rate_beats_per_minuteB\x1b\n" +
 	"\x19_sampling_frequency_hertz\"\xeb\x01\n" +
 	"\x1fHealthAudiogramSensitivityPoint\x12'\n" +
@@ -2292,7 +2501,16 @@ const file_trawl_health_health_proto_rawDesc = "" +
 	"\x12fhir_resource_json\x18\b \x01(\tR\x10fhirResourceJson\x12?\n" +
 	"\rrecorded_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\frecordedTime\x12,\n" +
 	"\x12utc_offset_seconds\x18\n" +
-	" \x01(\x05R\x10utcOffsetSeconds*\x89\x02\n" +
+	" \x01(\x05R\x10utcOffsetSeconds*\x88\x03\n" +
+	"\x0fHealthStatistic\x12 \n" +
+	"\x1cHEALTH_STATISTIC_UNSPECIFIED\x10\x00\x12\x1f\n" +
+	"\x1bHEALTH_STATISTIC_STEP_COUNT\x10\x01\x126\n" +
+	"2HEALTH_STATISTIC_ACTIVE_ENERGY_BURNED_KILOCALORIES\x10\x02\x12%\n" +
+	"!HEALTH_STATISTIC_EXERCISE_MINUTES\x10\x03\x124\n" +
+	"0HEALTH_STATISTIC_WALKING_RUNNING_DISTANCE_METERS\x10\x04\x12$\n" +
+	" HEALTH_STATISTIC_FLIGHTS_CLIMBED\x10\x05\x128\n" +
+	"4HEALTH_STATISTIC_RESTING_HEART_RATE_BEATS_PER_MINUTE\x10\x06\x12=\n" +
+	"9HEALTH_STATISTIC_HEART_RATE_VARIABILITY_SDNN_MILLISECONDS\x10\a*\x89\x02\n" +
 	"\x10HealthSleepStage\x12\"\n" +
 	"\x1eHEALTH_SLEEP_STAGE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19HEALTH_SLEEP_STAGE_IN_BED\x10\x01\x12)\n" +
@@ -2314,77 +2532,84 @@ func file_trawl_health_health_proto_rawDescGZIP() []byte {
 	return file_trawl_health_health_proto_rawDescData
 }
 
-var file_trawl_health_health_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_trawl_health_health_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_trawl_health_health_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_trawl_health_health_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_trawl_health_health_proto_goTypes = []any{
-	(HealthSleepStage)(0),                      // 0: trawl.health.HealthSleepStage
-	(*HealthKitExportBatch)(nil),               // 1: trawl.health.HealthKitExportBatch
-	(*HealthKitExportBatchIngestResponse)(nil), // 2: trawl.health.HealthKitExportBatchIngestResponse
-	(*HealthMetadataEntry)(nil),                // 3: trawl.health.HealthMetadataEntry
-	(*HealthSample)(nil),                       // 4: trawl.health.HealthSample
-	(*HealthWorkoutStatistic)(nil),             // 5: trawl.health.HealthWorkoutStatistic
-	(*HealthWorkoutEvent)(nil),                 // 6: trawl.health.HealthWorkoutEvent
-	(*HealthWorkoutRouteSummary)(nil),          // 7: trawl.health.HealthWorkoutRouteSummary
-	(*HealthWorkoutSourceProvenance)(nil),      // 8: trawl.health.HealthWorkoutSourceProvenance
-	(*HealthWorkout)(nil),                      // 9: trawl.health.HealthWorkout
-	(*HealthSleepSession)(nil),                 // 10: trawl.health.HealthSleepSession
-	(*HealthDailyMetrics)(nil),                 // 11: trawl.health.HealthDailyMetrics
-	(*HealthCorrelation)(nil),                  // 12: trawl.health.HealthCorrelation
-	(*HealthActivitySummary)(nil),              // 13: trawl.health.HealthActivitySummary
-	(*HealthElectrocardiogram)(nil),            // 14: trawl.health.HealthElectrocardiogram
-	(*HealthAudiogramSensitivityPoint)(nil),    // 15: trawl.health.HealthAudiogramSensitivityPoint
-	(*HealthAudiogram)(nil),                    // 16: trawl.health.HealthAudiogram
-	(*HealthClinicalRecord)(nil),               // 17: trawl.health.HealthClinicalRecord
-	(*timestamppb.Timestamp)(nil),              // 18: google.protobuf.Timestamp
+	(HealthStatistic)(0),                       // 0: trawl.health.HealthStatistic
+	(HealthSleepStage)(0),                      // 1: trawl.health.HealthSleepStage
+	(*HealthKitExportBatch)(nil),               // 2: trawl.health.HealthKitExportBatch
+	(*HealthStatisticsWindow)(nil),             // 3: trawl.health.HealthStatisticsWindow
+	(*HealthKitExportBatchIngestResponse)(nil), // 4: trawl.health.HealthKitExportBatchIngestResponse
+	(*HealthMetadataEntry)(nil),                // 5: trawl.health.HealthMetadataEntry
+	(*HealthSample)(nil),                       // 6: trawl.health.HealthSample
+	(*HealthWorkoutStatistic)(nil),             // 7: trawl.health.HealthWorkoutStatistic
+	(*HealthWorkoutEvent)(nil),                 // 8: trawl.health.HealthWorkoutEvent
+	(*HealthWorkoutRouteSummary)(nil),          // 9: trawl.health.HealthWorkoutRouteSummary
+	(*HealthWorkoutSourceProvenance)(nil),      // 10: trawl.health.HealthWorkoutSourceProvenance
+	(*HealthWorkout)(nil),                      // 11: trawl.health.HealthWorkout
+	(*HealthSleepSession)(nil),                 // 12: trawl.health.HealthSleepSession
+	(*HealthDailyMetrics)(nil),                 // 13: trawl.health.HealthDailyMetrics
+	(*HealthCorrelation)(nil),                  // 14: trawl.health.HealthCorrelation
+	(*HealthActivitySummary)(nil),              // 15: trawl.health.HealthActivitySummary
+	(*HealthElectrocardiogram)(nil),            // 16: trawl.health.HealthElectrocardiogram
+	(*HealthAudiogramSensitivityPoint)(nil),    // 17: trawl.health.HealthAudiogramSensitivityPoint
+	(*HealthAudiogram)(nil),                    // 18: trawl.health.HealthAudiogram
+	(*HealthClinicalRecord)(nil),               // 19: trawl.health.HealthClinicalRecord
+	(*timestamppb.Timestamp)(nil),              // 20: google.protobuf.Timestamp
+	(*identity.MobileLogPosition)(nil),         // 21: trawl.identity.MobileLogPosition
 }
 var file_trawl_health_health_proto_depIdxs = []int32{
-	18, // 0: trawl.health.HealthKitExportBatch.exported_at:type_name -> google.protobuf.Timestamp
-	9,  // 1: trawl.health.HealthKitExportBatch.workouts:type_name -> trawl.health.HealthWorkout
-	10, // 2: trawl.health.HealthKitExportBatch.sleep_sessions:type_name -> trawl.health.HealthSleepSession
-	11, // 3: trawl.health.HealthKitExportBatch.daily_metrics:type_name -> trawl.health.HealthDailyMetrics
-	4,  // 4: trawl.health.HealthKitExportBatch.samples:type_name -> trawl.health.HealthSample
-	12, // 5: trawl.health.HealthKitExportBatch.correlations:type_name -> trawl.health.HealthCorrelation
-	13, // 6: trawl.health.HealthKitExportBatch.activity_summaries:type_name -> trawl.health.HealthActivitySummary
-	14, // 7: trawl.health.HealthKitExportBatch.electrocardiograms:type_name -> trawl.health.HealthElectrocardiogram
-	16, // 8: trawl.health.HealthKitExportBatch.audiograms:type_name -> trawl.health.HealthAudiogram
-	17, // 9: trawl.health.HealthKitExportBatch.clinical_records:type_name -> trawl.health.HealthClinicalRecord
-	18, // 10: trawl.health.HealthSample.start_time:type_name -> google.protobuf.Timestamp
-	18, // 11: trawl.health.HealthSample.end_time:type_name -> google.protobuf.Timestamp
-	18, // 12: trawl.health.HealthSample.creation_time:type_name -> google.protobuf.Timestamp
-	3,  // 13: trawl.health.HealthSample.metadata_entries:type_name -> trawl.health.HealthMetadataEntry
-	18, // 14: trawl.health.HealthWorkoutStatistic.start_time:type_name -> google.protobuf.Timestamp
-	18, // 15: trawl.health.HealthWorkoutStatistic.end_time:type_name -> google.protobuf.Timestamp
-	18, // 16: trawl.health.HealthWorkoutEvent.event_time:type_name -> google.protobuf.Timestamp
-	3,  // 17: trawl.health.HealthWorkoutEvent.metadata_entries:type_name -> trawl.health.HealthMetadataEntry
-	18, // 18: trawl.health.HealthWorkout.start_time:type_name -> google.protobuf.Timestamp
-	18, // 19: trawl.health.HealthWorkout.end_time:type_name -> google.protobuf.Timestamp
-	18, // 20: trawl.health.HealthWorkout.creation_time:type_name -> google.protobuf.Timestamp
-	3,  // 21: trawl.health.HealthWorkout.metadata_entries:type_name -> trawl.health.HealthMetadataEntry
-	5,  // 22: trawl.health.HealthWorkout.statistics:type_name -> trawl.health.HealthWorkoutStatistic
-	6,  // 23: trawl.health.HealthWorkout.events:type_name -> trawl.health.HealthWorkoutEvent
-	7,  // 24: trawl.health.HealthWorkout.route_summary:type_name -> trawl.health.HealthWorkoutRouteSummary
-	8,  // 25: trawl.health.HealthWorkout.contributing_sources:type_name -> trawl.health.HealthWorkoutSourceProvenance
-	18, // 26: trawl.health.HealthSleepSession.start_time:type_name -> google.protobuf.Timestamp
-	18, // 27: trawl.health.HealthSleepSession.end_time:type_name -> google.protobuf.Timestamp
-	0,  // 28: trawl.health.HealthSleepSession.sleep_stage:type_name -> trawl.health.HealthSleepStage
-	18, // 29: trawl.health.HealthCorrelation.start_time:type_name -> google.protobuf.Timestamp
-	18, // 30: trawl.health.HealthCorrelation.end_time:type_name -> google.protobuf.Timestamp
-	18, // 31: trawl.health.HealthCorrelation.creation_time:type_name -> google.protobuf.Timestamp
-	3,  // 32: trawl.health.HealthCorrelation.metadata_entries:type_name -> trawl.health.HealthMetadataEntry
-	4,  // 33: trawl.health.HealthCorrelation.component_samples:type_name -> trawl.health.HealthSample
-	18, // 34: trawl.health.HealthElectrocardiogram.recorded_time:type_name -> google.protobuf.Timestamp
-	3,  // 35: trawl.health.HealthElectrocardiogram.metadata_entries:type_name -> trawl.health.HealthMetadataEntry
-	18, // 36: trawl.health.HealthAudiogram.start_time:type_name -> google.protobuf.Timestamp
-	18, // 37: trawl.health.HealthAudiogram.end_time:type_name -> google.protobuf.Timestamp
-	18, // 38: trawl.health.HealthAudiogram.creation_time:type_name -> google.protobuf.Timestamp
-	15, // 39: trawl.health.HealthAudiogram.sensitivity_points:type_name -> trawl.health.HealthAudiogramSensitivityPoint
-	3,  // 40: trawl.health.HealthAudiogram.metadata_entries:type_name -> trawl.health.HealthMetadataEntry
-	18, // 41: trawl.health.HealthClinicalRecord.recorded_time:type_name -> google.protobuf.Timestamp
-	42, // [42:42] is the sub-list for method output_type
-	42, // [42:42] is the sub-list for method input_type
-	42, // [42:42] is the sub-list for extension type_name
-	42, // [42:42] is the sub-list for extension extendee
-	0,  // [0:42] is the sub-list for field type_name
+	20, // 0: trawl.health.HealthKitExportBatch.exported_at:type_name -> google.protobuf.Timestamp
+	11, // 1: trawl.health.HealthKitExportBatch.workouts:type_name -> trawl.health.HealthWorkout
+	12, // 2: trawl.health.HealthKitExportBatch.sleep_sessions:type_name -> trawl.health.HealthSleepSession
+	13, // 3: trawl.health.HealthKitExportBatch.daily_metrics:type_name -> trawl.health.HealthDailyMetrics
+	6,  // 4: trawl.health.HealthKitExportBatch.samples:type_name -> trawl.health.HealthSample
+	14, // 5: trawl.health.HealthKitExportBatch.correlations:type_name -> trawl.health.HealthCorrelation
+	15, // 6: trawl.health.HealthKitExportBatch.activity_summaries:type_name -> trawl.health.HealthActivitySummary
+	16, // 7: trawl.health.HealthKitExportBatch.electrocardiograms:type_name -> trawl.health.HealthElectrocardiogram
+	18, // 8: trawl.health.HealthKitExportBatch.audiograms:type_name -> trawl.health.HealthAudiogram
+	19, // 9: trawl.health.HealthKitExportBatch.clinical_records:type_name -> trawl.health.HealthClinicalRecord
+	21, // 10: trawl.health.HealthKitExportBatch.log_position:type_name -> trawl.identity.MobileLogPosition
+	3,  // 11: trawl.health.HealthKitExportBatch.statistics_window:type_name -> trawl.health.HealthStatisticsWindow
+	0,  // 12: trawl.health.HealthStatisticsWindow.authoritative_statistics:type_name -> trawl.health.HealthStatistic
+	21, // 13: trawl.health.HealthKitExportBatchIngestResponse.log_position:type_name -> trawl.identity.MobileLogPosition
+	20, // 14: trawl.health.HealthSample.start_time:type_name -> google.protobuf.Timestamp
+	20, // 15: trawl.health.HealthSample.end_time:type_name -> google.protobuf.Timestamp
+	20, // 16: trawl.health.HealthSample.creation_time:type_name -> google.protobuf.Timestamp
+	5,  // 17: trawl.health.HealthSample.metadata_entries:type_name -> trawl.health.HealthMetadataEntry
+	20, // 18: trawl.health.HealthWorkoutStatistic.start_time:type_name -> google.protobuf.Timestamp
+	20, // 19: trawl.health.HealthWorkoutStatistic.end_time:type_name -> google.protobuf.Timestamp
+	20, // 20: trawl.health.HealthWorkoutEvent.event_time:type_name -> google.protobuf.Timestamp
+	5,  // 21: trawl.health.HealthWorkoutEvent.metadata_entries:type_name -> trawl.health.HealthMetadataEntry
+	20, // 22: trawl.health.HealthWorkout.start_time:type_name -> google.protobuf.Timestamp
+	20, // 23: trawl.health.HealthWorkout.end_time:type_name -> google.protobuf.Timestamp
+	20, // 24: trawl.health.HealthWorkout.creation_time:type_name -> google.protobuf.Timestamp
+	5,  // 25: trawl.health.HealthWorkout.metadata_entries:type_name -> trawl.health.HealthMetadataEntry
+	7,  // 26: trawl.health.HealthWorkout.statistics:type_name -> trawl.health.HealthWorkoutStatistic
+	8,  // 27: trawl.health.HealthWorkout.events:type_name -> trawl.health.HealthWorkoutEvent
+	9,  // 28: trawl.health.HealthWorkout.route_summary:type_name -> trawl.health.HealthWorkoutRouteSummary
+	10, // 29: trawl.health.HealthWorkout.contributing_sources:type_name -> trawl.health.HealthWorkoutSourceProvenance
+	20, // 30: trawl.health.HealthSleepSession.start_time:type_name -> google.protobuf.Timestamp
+	20, // 31: trawl.health.HealthSleepSession.end_time:type_name -> google.protobuf.Timestamp
+	1,  // 32: trawl.health.HealthSleepSession.sleep_stage:type_name -> trawl.health.HealthSleepStage
+	20, // 33: trawl.health.HealthCorrelation.start_time:type_name -> google.protobuf.Timestamp
+	20, // 34: trawl.health.HealthCorrelation.end_time:type_name -> google.protobuf.Timestamp
+	20, // 35: trawl.health.HealthCorrelation.creation_time:type_name -> google.protobuf.Timestamp
+	5,  // 36: trawl.health.HealthCorrelation.metadata_entries:type_name -> trawl.health.HealthMetadataEntry
+	6,  // 37: trawl.health.HealthCorrelation.component_samples:type_name -> trawl.health.HealthSample
+	20, // 38: trawl.health.HealthElectrocardiogram.recorded_time:type_name -> google.protobuf.Timestamp
+	5,  // 39: trawl.health.HealthElectrocardiogram.metadata_entries:type_name -> trawl.health.HealthMetadataEntry
+	20, // 40: trawl.health.HealthAudiogram.start_time:type_name -> google.protobuf.Timestamp
+	20, // 41: trawl.health.HealthAudiogram.end_time:type_name -> google.protobuf.Timestamp
+	20, // 42: trawl.health.HealthAudiogram.creation_time:type_name -> google.protobuf.Timestamp
+	17, // 43: trawl.health.HealthAudiogram.sensitivity_points:type_name -> trawl.health.HealthAudiogramSensitivityPoint
+	5,  // 44: trawl.health.HealthAudiogram.metadata_entries:type_name -> trawl.health.HealthMetadataEntry
+	20, // 45: trawl.health.HealthClinicalRecord.recorded_time:type_name -> google.protobuf.Timestamp
+	46, // [46:46] is the sub-list for method output_type
+	46, // [46:46] is the sub-list for method input_type
+	46, // [46:46] is the sub-list for extension type_name
+	46, // [46:46] is the sub-list for extension extendee
+	0,  // [0:46] is the sub-list for field type_name
 }
 
 func init() { file_trawl_health_health_proto_init() }
@@ -2392,22 +2617,22 @@ func file_trawl_health_health_proto_init() {
 	if File_trawl_health_health_proto != nil {
 		return
 	}
-	file_trawl_health_health_proto_msgTypes[3].OneofWrappers = []any{}
 	file_trawl_health_health_proto_msgTypes[4].OneofWrappers = []any{}
 	file_trawl_health_health_proto_msgTypes[5].OneofWrappers = []any{}
 	file_trawl_health_health_proto_msgTypes[6].OneofWrappers = []any{}
-	file_trawl_health_health_proto_msgTypes[8].OneofWrappers = []any{}
-	file_trawl_health_health_proto_msgTypes[10].OneofWrappers = []any{}
-	file_trawl_health_health_proto_msgTypes[12].OneofWrappers = []any{}
+	file_trawl_health_health_proto_msgTypes[7].OneofWrappers = []any{}
+	file_trawl_health_health_proto_msgTypes[9].OneofWrappers = []any{}
+	file_trawl_health_health_proto_msgTypes[11].OneofWrappers = []any{}
 	file_trawl_health_health_proto_msgTypes[13].OneofWrappers = []any{}
 	file_trawl_health_health_proto_msgTypes[14].OneofWrappers = []any{}
+	file_trawl_health_health_proto_msgTypes[15].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_trawl_health_health_proto_rawDesc), len(file_trawl_health_health_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   17,
+			NumEnums:      2,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

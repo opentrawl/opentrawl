@@ -150,7 +150,10 @@ func healthDailyMetricMeasurements(day *contract.HealthDailyMetrics) []healthMea
 
 func healthActivitySummaryMeasurements(summary *contract.HealthActivitySummary) []healthMeasurement {
 	var measurements []healthMeasurement
-	if summary.ActiveEnergyBurnedKilocalories != nil {
+	if summary.AppleMoveTimeMinutes != nil && summary.GetAppleMoveTimeGoalMinutes() > 0 && summary.GetActiveEnergyBurnedGoalKilocalories() == 0 {
+		text := formatHealthDecimal(summary.GetAppleMoveTimeMinutes(), 0) + "/" + formatHealthDecimal(summary.GetAppleMoveTimeGoalMinutes(), 0) + " min"
+		measurements = append(measurements, healthMeasurement{label: "Move ring", text: text})
+	} else if summary.ActiveEnergyBurnedKilocalories != nil {
 		text := formatHealthDecimal(summary.GetActiveEnergyBurnedKilocalories(), 0)
 		if summary.ActiveEnergyBurnedGoalKilocalories != nil && summary.GetActiveEnergyBurnedGoalKilocalories() > 0 {
 			text += "/" + formatHealthDecimal(summary.GetActiveEnergyBurnedGoalKilocalories(), 0)
@@ -442,12 +445,9 @@ func formatSleepNightBreakdown(night sleepNightRollup) string {
 }
 
 func formatSleepNightWindow(night sleepNightRollup) string {
-	loc := time.Local
-	if night.utcOffset != 0 {
-		loc = time.FixedZone("", int(night.utcOffset))
-	}
-	start := time.Unix(night.bedtimeUnix, 0).In(loc).Format("15:04")
-	end := time.Unix(night.wakeUnix, 0).In(loc).Format("15:04")
+
+	start := time.Unix(night.bedtimeUnix, 0).In(time.FixedZone("", int(night.utcOffset))).Format("15:04")
+	end := time.Unix(night.wakeUnix, 0).In(time.FixedZone("", int(night.wakeUTCOffset))).Format("15:04")
 	return start + "–" + end
 }
 
@@ -531,10 +531,10 @@ func textValue(value string) *presentation.TrawlerSpecificCommandPresentationVal
 	return &presentation.TrawlerSpecificCommandPresentationValue{TypedValue: &presentation.TrawlerSpecificCommandPresentationValue_Text{Text: value}}
 }
 
-func exactTimeValue(unixSeconds int64) *presentation.TrawlerSpecificCommandPresentationValue {
+func exactTimeValue(unixSeconds int64, offset int32) *presentation.TrawlerSpecificCommandPresentationValue {
 	return &presentation.TrawlerSpecificCommandPresentationValue{
 		TypedValue: &presentation.TrawlerSpecificCommandPresentationValue_ArchiveRecordAssociatedTimeForDisplay{
-			ArchiveRecordAssociatedTimeForDisplay: healthAssociatedTime(unixSeconds, false, ""),
+			ArchiveRecordAssociatedTimeForDisplay: healthAssociatedTime(unixSeconds, offset, false, ""),
 		},
 	}
 }
@@ -542,12 +542,12 @@ func exactTimeValue(unixSeconds int64) *presentation.TrawlerSpecificCommandPrese
 func calendarDateValue(calendarDate string) *presentation.TrawlerSpecificCommandPresentationValue {
 	return &presentation.TrawlerSpecificCommandPresentationValue{
 		TypedValue: &presentation.TrawlerSpecificCommandPresentationValue_ArchiveRecordAssociatedTimeForDisplay{
-			ArchiveRecordAssociatedTimeForDisplay: healthAssociatedTime(0, true, calendarDate),
+			ArchiveRecordAssociatedTimeForDisplay: healthAssociatedTime(0, 0, true, calendarDate),
 		},
 	}
 }
 
-func healthAssociatedTime(unixSeconds int64, calendarDateOnly bool, calendarDate string) *presentation.ArchiveRecordAssociatedTimeForDisplay {
+func healthAssociatedTime(unixSeconds int64, offset int32, calendarDateOnly bool, calendarDate string) *presentation.ArchiveRecordAssociatedTimeForDisplay {
 	if calendarDateOnly {
 		parsed, err := time.Parse("2006-01-02", calendarDate)
 		if err == nil {
@@ -556,7 +556,7 @@ func healthAssociatedTime(unixSeconds int64, calendarDateOnly bool, calendarDate
 			}}
 		}
 	}
-	return &presentation.ArchiveRecordAssociatedTimeForDisplay{ArchiveRecordAssociatedTime: &presentation.ArchiveRecordAssociatedTimeForDisplay_ExactTime{ExactTime: timestamppb.New(time.Unix(unixSeconds, 0))}}
+	return &presentation.ArchiveRecordAssociatedTimeForDisplay{EventUtcOffsetSecondsRecordedBySourceArchive: proto.Int32(offset), ArchiveRecordAssociatedTime: &presentation.ArchiveRecordAssociatedTimeForDisplay_ExactTime{ExactTime: timestamppb.New(time.Unix(unixSeconds, 0))}}
 }
 
 func refValue(reference string) *presentation.TrawlerSpecificCommandPresentationValue {
@@ -586,7 +586,7 @@ func buildHealthWorkoutsPresentation(records []storedHealthRecord) *command.Traw
 		source := healthRecordSourceName(stored.record)
 		rows = append(rows, &presentation.TrawlerSpecificCommandListPresentationRow{
 			ColumnValuesInDisplayOrder: []*presentation.TrawlerSpecificCommandPresentationValue{
-				exactTimeValue(stored.startUnix),
+				exactTimeValue(stored.startUnix, stored.utcOffsetSeconds),
 				textValue(title),
 				textValue(strings.Join(facts, " · ")),
 				textValue(source),
@@ -624,7 +624,7 @@ func buildHealthSleepStagesPresentation(records []storedHealthRecord) *command.T
 		title, facts := healthRecordTitleAndFacts(stored.record)
 		rows = append(rows, &presentation.TrawlerSpecificCommandListPresentationRow{
 			ColumnValuesInDisplayOrder: []*presentation.TrawlerSpecificCommandPresentationValue{
-				exactTimeValue(stored.startUnix),
+				exactTimeValue(stored.startUnix, stored.utcOffsetSeconds),
 				textValue(title),
 				textValue(strings.Join(facts, " · ")),
 				textValue(healthRecordSourceName(stored.record)),
@@ -677,19 +677,32 @@ func buildHealthMetricTrendPresentation(metricQuery string, aggs []dailySampleMe
 	rows := make([]*presentation.TrawlerSpecificCommandListPresentationRow, 0, len(aggs))
 	for _, agg := range aggs {
 		desc := describeHealthMetricType(agg.healthkitType)
+		// A day's raw sample count need not describe the observations that
+		// Apple used for a ring or a source-prioritised daily statistic.
+		basis := fmt.Sprintf("%d samples", agg.sampleCount)
+		switch agg.sourceRecordKind {
+		case healthRecordKindActivitySummary:
+			basis = "Activity rings"
+		case healthRecordKindDailyMetrics:
+			basis = "Health statistics"
+		default:
+			if agg.sampleCount == 1 {
+				basis = "1 sample"
+			}
+		}
 		rows = append(rows, &presentation.TrawlerSpecificCommandListPresentationRow{
 			ColumnValuesInDisplayOrder: []*presentation.TrawlerSpecificCommandPresentationValue{
 				calendarDateValue(agg.calendarDate),
 				textValue(desc.displayName),
 				textValue(formatDailyMetricAggregateValue(agg)),
-				textValue(strconv.FormatInt(agg.sampleCount, 10)),
+				textValue(basis),
 				refValue(healthRecordReference(healthRecordKindDailyMetrics, agg.calendarDate)),
 			},
 		})
 	}
 	return healthListResponse(
 		fmt.Sprintf("No archived metric samples matched %q.", metricQuery),
-		[]string{"day", "metric", "value", "samples", "link"},
+		[]string{"day", "metric", "value", "source", "link"},
 		rows,
 		nil,
 	)
@@ -805,6 +818,10 @@ func buildHealthImportReportPresentation(sourcePath string, stats healthImportSt
 	}
 }
 
+func deviceTimeZoneField() *presentation.TrawlerSpecificCommandDetailPresentationField {
+	return &presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: "Time zone source", FieldValue: textValue("Device at collection")}
+}
+
 func buildOpenedHealthRecordPresentation(stored storedHealthRecord) *open.TrawlerSpecificOpenedRecordPresentation {
 	title, _ := healthRecordTitleAndFacts(stored.record)
 	fields := []*presentation.TrawlerSpecificCommandDetailPresentationField{}
@@ -812,11 +829,14 @@ func buildOpenedHealthRecordPresentation(stored storedHealthRecord) *open.Trawle
 		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: "Day", FieldValue: calendarDateValue(stored.calendarDate)})
 	} else {
 		if stored.startUnix > 0 {
-			fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: "Start", FieldValue: exactTimeValue(stored.startUnix)})
+			fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: "Start", FieldValue: exactTimeValue(stored.startUnix, stored.utcOffsetSeconds)})
 		}
 		if stored.endUnix > 0 && stored.endUnix != stored.startUnix {
-			fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: "End", FieldValue: exactTimeValue(stored.endUnix)})
+			fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: "End", FieldValue: exactTimeValue(stored.endUnix, stored.utcOffsetSeconds)})
 		}
+	}
+	if source, ok := stored.record.(interface{ GetUtcOffsetFromDeviceTimeZone() bool }); ok && source.GetUtcOffsetFromDeviceTimeZone() {
+		fields = append(fields, deviceTimeZoneField())
 	}
 	for _, measurement := range healthRecordMeasurements(stored.record) {
 		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: measurement.label, FieldValue: textValue(measurement.text)})
@@ -912,6 +932,9 @@ func buildOpenedDailyHealthPresentation(day dailyHealthDayRollup) *open.TrawlerS
 		}
 	}
 	if day.dailyMetrics != nil {
+		if zone := day.dailyMetrics.GetStatisticsTimeZoneIdentifier(); zone != "" {
+			fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: "Statistics time zone", FieldValue: textValue(zone)})
+		}
 		for _, m := range healthDailyMetricMeasurements(day.dailyMetrics) {
 			fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: m.label, FieldValue: textValue(m.text)})
 		}
@@ -950,9 +973,12 @@ func buildOpenedDailyHealthPresentation(day dailyHealthDayRollup) *open.TrawlerS
 func buildOpenedSleepNightPresentation(night sleepNightRollup) *open.TrawlerSpecificOpenedRecordPresentation {
 	fields := []*presentation.TrawlerSpecificCommandDetailPresentationField{
 		{FieldDisplayName: "Night", FieldValue: calendarDateValue(night.calendarDate)},
-		{FieldDisplayName: "Bedtime", FieldValue: exactTimeValue(night.bedtimeUnix)},
-		{FieldDisplayName: "Wake time", FieldValue: exactTimeValue(night.wakeUnix)},
+		{FieldDisplayName: "Bedtime", FieldValue: exactTimeValue(night.bedtimeUnix, night.utcOffset)},
+		{FieldDisplayName: "Wake time", FieldValue: exactTimeValue(night.wakeUnix, night.wakeUTCOffset)},
 		{FieldDisplayName: "Total asleep", FieldValue: textValue(healthDurationText(night.totalAsleep))},
+	}
+	if night.deviceTimeZone {
+		fields = append(fields, deviceTimeZoneField())
 	}
 	if night.coreDuration > 0 {
 		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: "Core sleep", FieldValue: textValue(healthDurationText(night.coreDuration))})
@@ -972,13 +998,11 @@ func buildOpenedSleepNightPresentation(night sleepNightRollup) *open.TrawlerSpec
 	if len(night.sources) > 0 {
 		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: "Recorded by", FieldValue: textValue(strings.Join(night.sources, ", "))})
 	}
-	loc := time.Local
-	if night.utcOffset != 0 {
-		loc = time.FixedZone("", int(night.utcOffset))
-	}
+
 	var stageLines []string
 	for _, st := range night.stages {
 		sess := st.record.(*contract.HealthSleepSession)
+		loc := time.FixedZone("", int(st.utcOffsetSeconds))
 		dur := time.Duration(max(st.endUnix-st.startUnix, 0)) * time.Second
 		stageLines = append(stageLines, fmt.Sprintf("%s–%s  %s (%s)",
 			time.Unix(st.startUnix, 0).In(loc).Format("15:04"),
@@ -995,11 +1019,14 @@ func buildOpenedSleepNightPresentation(night sleepNightRollup) *open.TrawlerSpec
 func buildOpenedNotableEventPresentation(event storedNotableCategoryEvent) *open.TrawlerSpecificOpenedRecordPresentation {
 	title := describeHealthMetricType(event.healthkitType).displayName
 	fields := []*presentation.TrawlerSpecificCommandDetailPresentationField{
-		{FieldDisplayName: "Start", FieldValue: exactTimeValue(event.startUnix)},
+		{FieldDisplayName: "Start", FieldValue: exactTimeValue(event.startUnix, event.utcOffsetSeconds)},
+	}
+	if event.deviceTimeZone {
+		fields = append(fields, deviceTimeZoneField())
 	}
 	if event.endUnix > event.startUnix {
 		fields = append(fields,
-			&presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: "End", FieldValue: exactTimeValue(event.endUnix)},
+			&presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: "End", FieldValue: exactTimeValue(event.endUnix, event.utcOffsetSeconds)},
 			&presentation.TrawlerSpecificCommandDetailPresentationField{FieldDisplayName: "Duration", FieldValue: textValue(healthDurationText(time.Duration(event.endUnix-event.startUnix) * time.Second))},
 		)
 	}

@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	contract "github.com/opentrawl/opentrawl/trawlers/health/proto/trawl/health"
+	"github.com/opentrawl/opentrawl/trawlkit"
 )
 
 // healthMetricAggregationKind determines whether samples on one day should be
@@ -39,6 +40,7 @@ var knownHealthMetricDescriptors = map[string]healthMetricDescriptor{
 	"HKQuantityTypeIdentifierDistanceSwimming":                {displayName: "Swimming distance", aggregation: healthMetricAggregationCumulative, decimals: 0, summaryRank: 4},
 	"HKQuantityTypeIdentifierActiveEnergyBurned":              {displayName: "Active energy", aggregation: healthMetricAggregationCumulative, decimals: 0, summaryRank: 5},
 	"HKQuantityTypeIdentifierBasalEnergyBurned":               {displayName: "Resting energy", aggregation: healthMetricAggregationCumulative, decimals: 0, summaryRank: 18},
+	"HKQuantityTypeIdentifierAppleMoveTime":                   {displayName: "Move time", aggregation: healthMetricAggregationCumulative, decimals: 0, summaryRank: 5},
 	"HKQuantityTypeIdentifierAppleExerciseTime":               {displayName: "Exercise time", aggregation: healthMetricAggregationCumulative, decimals: 0, summaryRank: 6},
 	"HKQuantityTypeIdentifierAppleStandTime":                  {displayName: "Stand time", aggregation: healthMetricAggregationCumulative, decimals: 0, summaryRank: 19},
 	"HKQuantityTypeIdentifierFlightsClimbed":                  {displayName: "Flights climbed", aggregation: healthMetricAggregationCumulative, decimals: 0, summaryRank: 7},
@@ -171,13 +173,13 @@ func readHealthMetricCatalog(ctx context.Context, db *sql.DB) ([]healthMetricCat
 	rows, err := db.QueryContext(ctx, `
 		SELECT
 			s.healthkit_type,
-			COUNT(*) AS sample_count,
+			SUM(s.sample_count) AS sample_count,
 			MIN(s.calendar_date) AS first_date,
 			MAX(s.calendar_date) AS last_date,
 			COALESCE((SELECT s2.unit FROM health_samples s2 WHERE s2.healthkit_type = s.healthkit_type ORDER BY s2.start_unix DESC LIMIT 1), '') AS latest_unit,
 			COALESCE((SELECT s2.raw_value FROM health_samples s2 WHERE s2.healthkit_type = s.healthkit_type ORDER BY s2.start_unix DESC LIMIT 1), '') AS latest_raw,
 			(SELECT s2.numeric_value FROM health_samples s2 WHERE s2.healthkit_type = s.healthkit_type ORDER BY s2.start_unix DESC LIMIT 1) AS latest_numeric
-		FROM health_samples s
+		FROM health_daily_samples s
 		GROUP BY s.healthkit_type
 		ORDER BY sample_count DESC, s.healthkit_type ASC`)
 	if err != nil {
@@ -206,31 +208,46 @@ func readHealthMetricCatalog(ctx context.Context, db *sql.DB) ([]healthMetricCat
 
 // resolveHealthMetricTypeQuery matches a user's --type flag (exact HK identifier,
 // short suffix, or human phrase like "resting heart rate" / "steps" / "hrv")
-// against the metric types actually archived in health_samples.
+// against supported statistics, activity rings, and archived samples.
 func resolveHealthMetricTypeQuery(ctx context.Context, db *sql.DB, query string) ([]string, error) {
 	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
 		return nil, nil
 	}
-	catalog, err := readHealthMetricCatalog(ctx, db)
+	// Statistics and activity summaries can arrive before sample history.
+	rows, err := db.QueryContext(ctx, "SELECT DISTINCT healthkit_type FROM health_daily_samples")
 	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	types := make(map[string]bool, len(knownHealthMetricDescriptors))
+	for identifier := range knownHealthMetricDescriptors {
+		types[identifier] = true
+	}
+	for rows.Next() {
+		var identifier string
+		if err := rows.Scan(&identifier); err != nil {
+			return nil, err
+		}
+		types[identifier] = true
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	lowerQuery := strings.ToLower(trimmed)
 	compactQuery := strings.NewReplacer(" ", "", "_", "", "-", "").Replace(lowerQuery)
 
-	var exactMatches []string
-	var substringMatches []string
-	for _, entry := range catalog {
-		hkLower := strings.ToLower(entry.healthkitType)
-		dispLower := strings.ToLower(entry.displayName)
-		shortLower := strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(entry.healthkitType, "HKQuantityTypeIdentifier"), "HKCategoryTypeIdentifier"))
+	var exactMatches, substringMatches []string
+	for identifier := range types {
+		hkLower := strings.ToLower(identifier)
+		dispLower := strings.ToLower(describeHealthMetricType(identifier).displayName)
+		shortLower := strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(identifier, "HKQuantityTypeIdentifier"), "HKCategoryTypeIdentifier"))
 		if hkLower == lowerQuery || dispLower == lowerQuery || shortLower == compactQuery {
-			exactMatches = append(exactMatches, entry.healthkitType)
+			exactMatches = append(exactMatches, identifier)
 			continue
 		}
 		if strings.Contains(hkLower, compactQuery) || strings.Contains(dispLower, lowerQuery) {
-			substringMatches = append(substringMatches, entry.healthkitType)
+			substringMatches = append(substringMatches, identifier)
 		}
 	}
 	if len(exactMatches) > 0 {
@@ -241,67 +258,62 @@ func resolveHealthMetricTypeQuery(ctx context.Context, db *sql.DB, query string)
 
 // dailySampleMetricAggregate holds one metric's daily SQL aggregate.
 type dailySampleMetricAggregate struct {
-	calendarDate  string
-	healthkitType string
-	unit          string
-	sampleCount   int64
-	sumValue      sql.NullFloat64
-	avgValue      sql.NullFloat64
-	minValue      sql.NullFloat64
-	maxValue      sql.NullFloat64
-	totalDuration int64
+	calendarDate        string
+	healthkitType       string
+	sourceRecordKind    healthRecordKind
+	unit                string
+	sampleCount         int64
+	sumValue            sql.NullFloat64
+	avgValue            sql.NullFloat64
+	minValue            sql.NullFloat64
+	maxValue            sql.NullFloat64
+	totalDuration       int64
+	coveredByStatistics bool
+}
+
+type healthDaySelection struct {
+	afterDate, beforeDate string
+	changedAfter          *trawlkit.ArchiveIndexRevision
+}
+
+func (days healthDaySelection) predicate() (string, []any) {
+	if days.changedAfter != nil {
+		return "calendar_date IN (SELECT calendar_date FROM health_index_changes WHERE revision > ? AND calendar_date IS NOT NULL)", []any{*days.changedAfter}
+	}
+	var where []string
+	var args []any
+	if days.afterDate != "" {
+		where = append(where, "calendar_date >= ?")
+		args = append(args, days.afterDate)
+	}
+	if days.beforeDate != "" {
+		where = append(where, "calendar_date <= ?")
+		args = append(args, days.beforeDate)
+	}
+	if len(where) == 0 {
+		return "1", nil
+	}
+	return strings.Join(where, " AND "), args
+}
+
+func (days healthDaySelection) records(ctx context.Context, db sqlQueryRunner, kind healthRecordKind) ([]storedHealthRecord, error) {
+	predicate, args := days.predicate()
+	return readStoredHealthRecords(ctx, db, "WHERE "+predicate+" AND record_kind=? ORDER BY calendar_date DESC, start_unix, reference", append(args, kind)...)
 }
 
 func readDailyAggregatesForMetricTypes(
-	ctx context.Context,
-	db *sql.DB,
-	healthkitTypes []string,
-	afterDate string,
-	beforeDate string,
-	limit int,
+	ctx context.Context, db sqlQueryRunner, healthkitTypes []string, days healthDaySelection,
 ) ([]dailySampleMetricAggregate, error) {
-	var where []string
-	var args []any
+	predicate, args := days.predicate()
 	if len(healthkitTypes) > 0 {
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(healthkitTypes)), ",")
-		where = append(where, "healthkit_type IN ("+placeholders+")")
+		predicate += " AND healthkit_type IN (" + strings.TrimSuffix(strings.Repeat("?,", len(healthkitTypes)), ",") + ")"
 		for _, t := range healthkitTypes {
 			args = append(args, t)
 		}
 	}
-	if afterDate != "" {
-		where = append(where, "calendar_date >= ?")
-		args = append(args, afterDate)
-	}
-	if beforeDate != "" {
-		where = append(where, "calendar_date <= ?")
-		args = append(args, beforeDate)
-	}
-	clause := ""
-	if len(where) > 0 {
-		clause = "WHERE " + strings.Join(where, " AND ")
-	}
-	limitClause := ""
-	if limit > 0 {
-		limitClause = fmt.Sprintf(" LIMIT %d", limit)
-	}
-	query := `
-		SELECT
-			calendar_date,
-			healthkit_type,
-			MAX(unit) AS unit,
-			COUNT(*) AS sample_count,
-			SUM(numeric_value) AS sum_val,
-			AVG(numeric_value) AS avg_val,
-			MIN(numeric_value) AS min_val,
-			MAX(numeric_value) AS max_val,
-			SUM(CASE WHEN end_unix > start_unix THEN end_unix - start_unix ELSE 0 END) AS total_dur
-		FROM health_samples
-		` + clause + `
-		GROUP BY calendar_date, healthkit_type
-		ORDER BY calendar_date DESC, healthkit_type ASC` + limitClause
-
-	rows, err := db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, `
+    SELECT calendar_date, healthkit_type, unit, sample_count, sum_value, average_value, minimum_value, maximum_value, total_seconds, `+healthStatisticsCoverDailySamples+`
+    FROM health_daily_samples WHERE `+predicate, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -319,6 +331,7 @@ func readDailyAggregatesForMetricTypes(
 			&row.minValue,
 			&row.maxValue,
 			&row.totalDuration,
+			&row.coveredByStatistics,
 		); err != nil {
 			return nil, err
 		}
@@ -361,7 +374,6 @@ func authoritativeDailyMetricAggregate(
 	agg := dailySampleMetricAggregate{
 		calendarDate:  metrics.GetCalendarDate(),
 		healthkitType: hkType,
-		sampleCount:   1,
 	}
 	switch hkType {
 	case "HKQuantityTypeIdentifierStepCount":
@@ -434,9 +446,35 @@ func authoritativeDailyMetricAggregate(
 	}
 }
 
-// readDailyAggregatesWithAuthoritativeMetrics prefers Apple HealthKit's
-// source-priority deduplicated HealthDailyMetrics rows over raw health_samples
-// sums whenever available, preventing Watch + iPhone double counting.
+func activityRingAggregate(summary *contract.HealthActivitySummary, healthkitType string) (dailySampleMetricAggregate, bool) {
+	if summary == nil {
+		return dailySampleMetricAggregate{}, false
+	}
+	var total *float64
+	var unit string
+	switch healthkitType {
+	case "HKQuantityTypeIdentifierActiveEnergyBurned":
+		total, unit = summary.ActiveEnergyBurnedKilocalories, "kcal"
+	case "HKQuantityTypeIdentifierAppleExerciseTime":
+		total, unit = summary.AppleExerciseTimeMinutes, "min"
+	case "HKQuantityTypeIdentifierAppleMoveTime":
+		total, unit = summary.AppleMoveTimeMinutes, "min"
+	case "HKCategoryTypeIdentifierAppleStandHour":
+		total, unit = summary.AppleStandHours, "h"
+	}
+	if total == nil {
+		return dailySampleMetricAggregate{}, false
+	}
+	return dailySampleMetricAggregate{
+		calendarDate:  summary.CalendarDate,
+		healthkitType: healthkitType,
+		unit:          unit,
+		sumValue:      sql.NullFloat64{Float64: *total, Valid: true},
+	}, true
+}
+
+// Prefer activity rings, then source-priority statistics, over raw sample sums.
+// Devices can observe the same activity, and travel can shift calendar dates.
 func readDailyAggregatesWithAuthoritativeMetrics(
 	ctx context.Context,
 	db *sql.DB,
@@ -445,11 +483,12 @@ func readDailyAggregatesWithAuthoritativeMetrics(
 	beforeDate string,
 	limit int,
 ) ([]dailySampleMetricAggregate, error) {
-	rawAggs, err := readDailyAggregatesForMetricTypes(ctx, db, healthkitTypes, afterDate, beforeDate, 0)
+	days := healthDaySelection{afterDate: afterDate, beforeDate: beforeDate}
+	rawAggs, err := readDailyAggregatesForMetricTypes(ctx, db, healthkitTypes, days)
 	if err != nil {
 		return nil, err
 	}
-	dailyRecords, err := readStoredHealthRecords(ctx, db, "WHERE record_kind=?", string(healthRecordKindDailyMetrics))
+	dailyRecords, err := days.records(ctx, db, healthRecordKindDailyMetrics)
 	if err != nil {
 		return nil, err
 	}
@@ -461,30 +500,32 @@ func readDailyAggregatesWithAuthoritativeMetrics(
 	for _, agg := range rawAggs {
 		merged[dayTypeKey{date: agg.calendarDate, hkType: agg.healthkitType}] = agg
 	}
-	for _, stored := range dailyRecords {
-		metrics, ok := stored.record.(*contract.HealthDailyMetrics)
-		if !ok {
-			continue
-		}
-		date := metrics.GetCalendarDate()
-		if afterDate != "" && date < afterDate {
-			continue
-		}
-		if beforeDate != "" && date > beforeDate {
-			continue
-		}
+	rings, err := days.records(ctx, db, healthRecordKindActivitySummary)
+	if err != nil {
+		return nil, err
+	}
+	for _, stored := range append(dailyRecords, rings...) {
 		for _, hkType := range healthkitTypes {
-			if authAgg, ok := authoritativeDailyMetricAggregate(metrics, hkType); ok {
-				key := dayTypeKey{date: date, hkType: hkType}
-				if existing, hasRaw := merged[key]; hasRaw {
-					authAgg.sampleCount = existing.sampleCount
-				}
-				merged[key] = authAgg
+			var agg dailySampleMetricAggregate
+			var ok bool
+			switch record := stored.record.(type) {
+			case *contract.HealthDailyMetrics:
+				agg, ok = authoritativeDailyMetricAggregate(record, hkType)
+			case *contract.HealthActivitySummary:
+				agg, ok = activityRingAggregate(record, hkType)
+			}
+			if ok {
+				key := dayTypeKey{date: stored.calendarDate, hkType: hkType}
+				agg.sourceRecordKind = stored.kind
+				merged[key] = agg
 			}
 		}
 	}
 	out := make([]dailySampleMetricAggregate, 0, len(merged))
 	for _, agg := range merged {
+		if agg.coveredByStatistics {
+			continue
+		}
 		out = append(out, agg)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -546,6 +587,9 @@ func formatDailyMetricAggregateValue(agg dailySampleMetricAggregate) string {
 		)
 
 	case healthMetricAggregationCategory:
+		if agg.healthkitType == "HKCategoryTypeIdentifierAppleStandHour" && agg.sumValue.Valid && agg.unit == "h" {
+			return formatMetricNumber(agg.sumValue.Float64, 0) + " h"
+		}
 		if agg.totalDuration > 0 {
 			return healthDurationText(time.Duration(agg.totalDuration)*time.Second) + fmt.Sprintf(" (%d events)", agg.sampleCount)
 		}
@@ -598,19 +642,21 @@ func formatMetricNumber(val float64, decimals int) string {
 
 // sleepNightRollup aggregates all sleep stage samples ending on one local night.
 type sleepNightRollup struct {
-	calendarDate  string
-	bedtimeUnix   int64
-	wakeUnix      int64
-	utcOffset     int32
-	totalAsleep   time.Duration
-	coreDuration  time.Duration
-	deepDuration  time.Duration
-	remDuration   time.Duration
-	awakeDuration time.Duration
-	inBedDuration time.Duration
-	stageCount    int
-	sources       []string
-	stages        []storedHealthRecord
+	calendarDate   string
+	bedtimeUnix    int64
+	wakeUnix       int64
+	utcOffset      int32
+	wakeUTCOffset  int32
+	deviceTimeZone bool
+	totalAsleep    time.Duration
+	coreDuration   time.Duration
+	deepDuration   time.Duration
+	remDuration    time.Duration
+	awakeDuration  time.Duration
+	inBedDuration  time.Duration
+	stageCount     int
+	sources        []string
+	stages         []storedHealthRecord
 }
 
 type sleepTimeInterval struct {
@@ -656,16 +702,16 @@ func unionSleepIntervalDuration(intervals []sleepTimeInterval) time.Duration {
 	return time.Duration(totalSeconds) * time.Second
 }
 
-func buildSleepNightRollups(ctx context.Context, db *sql.DB, afterDate, beforeDate string) ([]sleepNightRollup, error) {
-	stages, err := readStoredHealthRecords(ctx, db, "WHERE record_kind=? ORDER BY start_unix ASC", string(healthRecordKindSleepSession))
+func buildSleepNightRollups(ctx context.Context, db sqlQueryRunner, days healthDaySelection) ([]sleepNightRollup, error) {
+	stages, err := days.records(ctx, db, healthRecordKindSleepSession)
 	if err != nil {
 		return nil, err
 	}
 	type nightAccumulator struct {
-		rollup          sleepNightRollup
-		sourceSeen      map[string]struct{}
-		stagedSources   map[string]struct{}
-		entries         []struct {
+		rollup        sleepNightRollup
+		sourceSeen    map[string]struct{}
+		stagedSources map[string]struct{}
+		entries       []struct {
 			source string
 			stage  contract.HealthSleepStage
 			iv     sleepTimeInterval
@@ -677,21 +723,16 @@ func buildSleepNightRollups(ctx context.Context, db *sql.DB, afterDate, beforeDa
 		if !ok || stored.endUnix <= stored.startUnix {
 			continue
 		}
-		nightDate := localCalendarDateForUnixAndOffset(stored.endUnix, stored.utcOffsetSeconds, stored.utcOffsetSeconds != 0)
-		if afterDate != "" && nightDate < afterDate {
-			continue
-		}
-		if beforeDate != "" && nightDate > beforeDate {
-			continue
-		}
+		nightDate := stored.calendarDate
 		acc := byNight[nightDate]
 		if acc == nil {
 			acc = &nightAccumulator{
 				rollup: sleepNightRollup{
-					calendarDate: nightDate,
-					bedtimeUnix:  stored.startUnix,
-					wakeUnix:     stored.endUnix,
-					utcOffset:    stored.utcOffsetSeconds,
+					calendarDate:  nightDate,
+					bedtimeUnix:   stored.startUnix,
+					wakeUnix:      stored.endUnix,
+					utcOffset:     stored.utcOffsetSeconds,
+					wakeUTCOffset: stored.utcOffsetSeconds,
 				},
 				sourceSeen:    map[string]struct{}{},
 				stagedSources: map[string]struct{}{},
@@ -703,7 +744,9 @@ func buildSleepNightRollups(ctx context.Context, db *sql.DB, afterDate, beforeDa
 		}
 		if stored.endUnix > acc.rollup.wakeUnix {
 			acc.rollup.wakeUnix = stored.endUnix
+			acc.rollup.wakeUTCOffset = stored.utcOffsetSeconds
 		}
+		acc.rollup.deviceTimeZone = acc.rollup.deviceTimeZone || session.GetUtcOffsetFromDeviceTimeZone()
 		src := strings.TrimSpace(session.GetSourceName())
 		stage := session.GetSleepStage()
 		if stage == contract.HealthSleepStage_HEALTH_SLEEP_STAGE_ASLEEP_CORE ||
@@ -785,16 +828,10 @@ type dailyHealthDayRollup struct {
 	workouts        []storedHealthRecord
 }
 
-func buildDailyHealthRollups(ctx context.Context, db *sql.DB, afterDate, beforeDate string) ([]dailyHealthDayRollup, error) {
+func buildDailyHealthRollups(ctx context.Context, db sqlQueryRunner, selection healthDaySelection) ([]dailyHealthDayRollup, error) {
 	byDate := make(map[string]*dailyHealthDayRollup)
 	ensureDay := func(date string) *dailyHealthDayRollup {
 		if !healthCalendarDatePattern.MatchString(date) {
-			return nil
-		}
-		if afterDate != "" && date < afterDate {
-			return nil
-		}
-		if beforeDate != "" && date > beforeDate {
 			return nil
 		}
 		day := byDate[date]
@@ -806,7 +843,7 @@ func buildDailyHealthRollups(ctx context.Context, db *sql.DB, afterDate, beforeD
 	}
 
 	// 1. Explicit iOS HealthDailyMetrics records.
-	dailyMetricRecords, err := readStoredHealthRecords(ctx, db, "WHERE record_kind=?", string(healthRecordKindDailyMetrics))
+	dailyMetricRecords, err := selection.records(ctx, db, healthRecordKindDailyMetrics)
 	if err != nil {
 		return nil, err
 	}
@@ -821,7 +858,7 @@ func buildDailyHealthRollups(ctx context.Context, db *sql.DB, afterDate, beforeD
 	}
 
 	// 2. Apple Watch ActivitySummary ring records.
-	activityRecords, err := readStoredHealthRecords(ctx, db, "WHERE record_kind=?", string(healthRecordKindActivitySummary))
+	activityRecords, err := selection.records(ctx, db, healthRecordKindActivitySummary)
 	if err != nil {
 		return nil, err
 	}
@@ -832,45 +869,56 @@ func buildDailyHealthRollups(ctx context.Context, db *sql.DB, afterDate, beforeD
 		}
 		if day := ensureDay(summary.GetCalendarDate()); day != nil {
 			day.activitySummary = summary
+			// Statistics follow the device calendar. Rings follow Apple's
+			// activity date, which can differ while travelling.
+			if day.dailyMetrics != nil {
+				if summary.ActiveEnergyBurnedKilocalories != nil {
+					day.dailyMetrics.ActiveEnergyBurnedKilocalories = nil
+				}
+				if summary.AppleExerciseTimeMinutes != nil {
+					day.dailyMetrics.ExerciseMinutes = nil
+				}
+			}
 		}
 	}
 
 	// 3. Daily sample aggregates from health_samples (excluding sleep/stand hour noise).
-	sampleAggs, err := readDailyAggregatesForMetricTypes(ctx, db, nil, afterDate, beforeDate, 0)
+	sampleAggs, err := readDailyAggregatesForMetricTypes(ctx, db, nil, selection)
 	if err != nil {
 		return nil, err
 	}
 	for _, agg := range sampleAggs {
-		if agg.healthkitType == "HKCategoryTypeIdentifierSleepAnalysis" || agg.healthkitType == "HKCategoryTypeIdentifierAppleStandHour" {
+		if agg.coveredByStatistics || agg.healthkitType == "HKCategoryTypeIdentifierSleepAnalysis" || agg.healthkitType == "HKCategoryTypeIdentifierAppleStandHour" {
 			continue
 		}
 		if day := ensureDay(agg.calendarDate); day != nil {
+			if _, covered := activityRingAggregate(day.activitySummary, agg.healthkitType); covered {
+				continue
+			}
 			day.sampleMetrics = append(day.sampleMetrics, agg)
 		}
 	}
 
 	// 4. Sleep nights.
-	sleepNights, err := buildSleepNightRollups(ctx, db, afterDate, beforeDate)
+	sleepNights, err := buildSleepNightRollups(ctx, db, selection)
 	if err != nil {
 		return nil, err
 	}
 	for i := range sleepNights {
-		night := sleepNights[i]
-		if day := ensureDay(night.calendarDate); day != nil {
-			nightCopy := night
-			day.sleepNight = &nightCopy
+		if day := ensureDay(sleepNights[i].calendarDate); day != nil {
+			day.sleepNight = &sleepNights[i]
 		}
 	}
 
 	// 5. Workouts.
-	workouts, err := readStoredHealthRecords(ctx, db, "WHERE record_kind=? ORDER BY start_unix ASC", string(healthRecordKindWorkout))
+	workouts, err := selection.records(ctx, db, healthRecordKindWorkout)
 	if err != nil {
 		return nil, err
 	}
 	for _, workout := range workouts {
 		date := workout.calendarDate
 		if date == "" {
-			date = localCalendarDateForUnixAndOffset(workout.startUnix, workout.utcOffsetSeconds, workout.utcOffsetSeconds != 0)
+			date = localCalendarDateForUnixAndOffset(workout.startUnix, workout.utcOffsetSeconds)
 		}
 		if day := ensureDay(date); day != nil {
 			day.workouts = append(day.workouts, workout)
@@ -898,12 +946,13 @@ func buildDailyHealthRollups(ctx context.Context, db *sql.DB, afterDate, beforeD
 // storedNotableCategoryEvent represents one rare discrete HKCategoryType sample
 // read from health_samples for indexing and opening.
 type storedNotableCategoryEvent struct {
-	contentHash      string
+	reference        string
 	healthkitType    string
 	calendarDate     string
 	startUnix        int64
 	endUnix          int64
 	utcOffsetSeconds int32
+	deviceTimeZone   bool
 	rawValue         string
 	sourceName       string
 	sourceVersion    string
@@ -911,22 +960,20 @@ type storedNotableCategoryEvent struct {
 	metadataJSON     string
 }
 
-func readNotableCategoryEvents(ctx context.Context, db *sql.DB, contentHashFilter string) ([]storedNotableCategoryEvent, error) {
+func readNotableCategoryEvents(ctx context.Context, db sqlQueryRunner, reference string, changedAfter *trawlkit.ArchiveIndexRevision) ([]storedNotableCategoryEvent, error) {
 	query := `
-		SELECT content_hash, healthkit_type, calendar_date, start_unix, end_unix, utc_offset_seconds,
-		       raw_value, source_name, source_version, device, metadata_json
+		SELECT event_reference, healthkit_type, calendar_date, start_unix, end_unix, utc_offset_seconds,
+		       raw_value, source_name, source_version, device, metadata_json, utc_offset_from_device_time_zone
 		FROM health_samples
-		WHERE healthkit_type LIKE 'HKCategoryTypeIdentifier%'
-		  AND healthkit_type NOT IN (
-		    'HKCategoryTypeIdentifierSleepAnalysis',
-		    'HKCategoryTypeIdentifierAppleStandHour',
-		    'HKCategoryTypeIdentifierHandwashingEvent',
-		    'HKCategoryTypeIdentifierToothbrushingEvent'
-		  )`
+		WHERE event_reference IS NOT NULL`
 	var args []any
-	if contentHashFilter != "" {
-		query += " AND content_hash = ?"
-		args = append(args, contentHashFilter)
+	if reference != "" {
+		query += " AND event_reference=?"
+		args = append(args, reference)
+	}
+	if changedAfter != nil {
+		query += " AND event_reference IN (SELECT reference FROM health_index_changes WHERE revision>? AND reference GLOB 'health:event/*')"
+		args = append(args, *changedAfter)
 	}
 	query += " ORDER BY start_unix ASC"
 	rows, err := db.QueryContext(ctx, query, args...)
@@ -938,7 +985,7 @@ func readNotableCategoryEvents(ctx context.Context, db *sql.DB, contentHashFilte
 	for rows.Next() {
 		var event storedNotableCategoryEvent
 		if err := rows.Scan(
-			&event.contentHash,
+			&event.reference,
 			&event.healthkitType,
 			&event.calendarDate,
 			&event.startUnix,
@@ -949,6 +996,7 @@ func readNotableCategoryEvents(ctx context.Context, db *sql.DB, contentHashFilte
 			&event.sourceVersion,
 			&event.device,
 			&event.metadataJSON,
+			&event.deviceTimeZone,
 		); err != nil {
 			return nil, err
 		}
