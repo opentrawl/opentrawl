@@ -23,10 +23,15 @@ struct HealthPushView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("iPhone Sync")
+            .task {
+                store.followMobileLogProgress()
+                await store.refreshHomeStatus()
+            }
             .refreshable {
                 await store.refreshOutboxSummary()
                 await store.flushAllPendingOutboxes()
                 store.followMobileLogProgress()
+                await store.refreshHomeStatus()
                 if store.isRemindersPushEnabled {
                     await store.syncRemindersToHome(force: true)
                 }
@@ -102,39 +107,16 @@ struct HealthPushView: View {
                         .buttonStyle(.bordered)
                 }
                 .padding(.vertical, 4)
-            case let .syncing(headline, detail, fraction):
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(headline).font(.headline)
-                        Spacer()
-                        ProgressView().controlSize(.small)
-                    }
-                    if let fraction {
-                        ProgressView(value: fraction)
-                            .tint(TrawlDesign.Colors.matchRed)
-                    }
-                    Text(detail)
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
+            case .syncing:
+                HStack {
+                    Text("Reading Apple Health").font(.headline)
+                    Spacer()
+                    ProgressView().controlSize(.small)
                 }
-                .padding(.vertical, 4)
-            case let .waitingForUnlock(pending):
-                Label(
-                    "Waiting to read Health while unlocked (\(pending) queued).",
-                    systemImage: "lock.fill"
-                )
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            case let .backfillIncomplete(summary):
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Older readings still pending", systemImage: "clock.arrow.circlepath")
-                        .foregroundStyle(TrawlDesign.Colors.selectBlue)
-                        .font(.headline)
-                    Text("\(summary.uploadedBatchCount.formatted()) batches received. History resumes when Apple Health is available.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
+            case .waitingForUnlock:
+                Label("Waiting for iPhone to unlock", systemImage: "lock.fill")
+            case .backfillIncomplete:
+                Label("Older readings still pending", systemImage: "clock.arrow.circlepath")
             case let .tokenNeedsIngestPermission(message):
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Pairing token is read-only", systemImage: "exclamationmark.triangle.fill")
@@ -149,25 +131,41 @@ struct HealthPushView: View {
                         .textSelection(.enabled)
                 }
                 .padding(.vertical, 4)
-            case let .queued(pendingBatches, lastError):
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("\(pendingBatches) \(pendingBatches == 1 ? "batch" : "batches") queued on iPhone", systemImage: "tray.full.fill")
-                        .foregroundStyle(TrawlDesign.Colors.warningAmberText)
-                        .font(.headline)
-                    if let lastError, !lastError.isEmpty {
-                        Text(lastError).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.vertical, 4)
+            case .queued:
+                Label("Waiting for \(store.homeHostName) to confirm receipt", systemImage: "tray.full")
             case .collectionChecked:
-                if let last = store.healthDeliverySummary.lastUploadedTime {
-                    LabeledContent("Last upload", value: last.formatted(.relative(presentation: .named)))
-                } else {
-                    Text("No readings sent yet").foregroundStyle(.secondary)
-                }
+                Label("Finished checking Apple Health", systemImage: "checkmark.circle")
             case let .failed(message):
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(TrawlDesign.Colors.matchRed)
+            }
+            if store.isHealthPushEnabled && store.isConnectedToHome {
+                healthDeliveryStatus
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var healthDeliveryStatus: some View {
+        let delivery = store.healthDeliverySummary
+        if delivery.pendingBatchCount > 0 {
+            LabeledContent("Upload queue on iPhone", value: delivery.pendingBatchCount == 1
+                ? "1 batch" : "\(delivery.pendingBatchCount.formatted()) batches")
+            if let error = delivery.lastUploadFailureMessage, !delivery.tokenRejectedForIngest {
+                Text(error).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        if let position = store.mobileLogProgress[.health], position.indexed < position.received {
+            if position.applied < position.received {
+                Label("Importing on \(store.homeHostName)", systemImage: "tray.and.arrow.down")
+            } else {
+                Label("Updating search on \(store.homeHostName)", systemImage: "magnifyingglass")
+            }
+        } else if delivery.uploadedBatchCount > 0 && delivery.pendingBatchCount == 0 {
+            if store.mobileLogProgress[.health]?.indexed == UInt64(delivery.uploadedBatchCount) {
+                Label("Search index updated", systemImage: "checkmark.circle")
+            } else {
+                Text("Search status unconfirmed").foregroundStyle(.secondary)
             }
         }
     }
@@ -187,24 +185,35 @@ struct HealthPushView: View {
         }
     }
 
+    @ViewBuilder
     private var countsSection: some View {
-        let summary = store.healthDeliverySummary
-        return Section("Health delivery") {
-            if summary.pendingBatchCount > 0 {
-                LabeledContent("Queued on iPhone", value: summary.pendingBatchCount.formatted())
-            }
-            LabeledContent("Batches received", value: summary.uploadedBatchCount.formatted())
-            archiveProgress(.health, uploaded: summary.uploadedBatchCount)
-            if summary.uploadedBatchCount > 0 {
-                LabeledContent("Samples sent", value: summary.uploadedSampleCount.formatted())
-                LabeledContent("Workouts sent", value: summary.uploadedWorkoutCount.formatted())
-                LabeledContent("Sleep stages sent", value: summary.uploadedSleepSessionCount.formatted())
-                if summary.uploadedElectrocardiogramCount > 0 {
-                    LabeledContent("ECGs sent", value: summary.uploadedElectrocardiogramCount.formatted())
+        if store.isConnectedToHome {
+            let health = store.homeStatus?.trawlerStatuses.first { $0.id.registeredTrawlerIdentity == "health" }
+            Section {
+                if let health, !health.archiveContentCountsAfterLastSuccessfullyCompletedUpdate.isEmpty {
+                    ForEach(health.archiveContentCountsAfterLastSuccessfullyCompletedUpdate, id: \.archiveContentKindDisplayName) { count in
+                        let label = count.archiveContentKindDisplayName
+                        LabeledContent(label.prefix(1).uppercased() + label.dropFirst(), value: count.archiveContentCount.formatted())
+                    }
+                    if let updated = health.lastSuccessfullyCompletedArchiveUpdateTime {
+                        LabeledContent("Last import", value: updated.formatted(date: .abbreviated, time: .shortened))
+                    }
+                } else if store.isRefreshingHomeStatus {
+                    ProgressView("Checking archive")
+                } else {
+                    Text("Archive totals unavailable").foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Health archived on \(store.homeHostName)")
+            } footer: {
+                if store.homeStatusError != nil, health != nil {
+                    Text("Couldn’t refresh the archive. Showing the last confirmed totals.")
+                } else if health != nil {
+                    Text("Matching workouts from HealthFit and Apple Health count once.")
                 }
             }
+            .monospacedDigit()
         }
-        .monospacedDigit()
     }
 
     @ViewBuilder

@@ -181,7 +181,8 @@ extension Trawl_Federation_FederatedTrawlerStatusOperation {
         archiveContentCountsAfterLastSuccessfullyCompletedUpdate:
           trawlerArchiveStatus.archiveContentCountsAfterLastSuccessfullyCompletedUpdate.map {
             ArchiveContentCountAfterLastSuccessfullyCompletedUpdate(
-              archiveContentCount: $0.archiveContentCount)
+              archiveContentCount: $0.archiveContentCount,
+              archiveContentKindDisplayName: $0.archiveContentKindDisplayName)
           },
         lastSuccessfullyCompletedArchiveUpdateTime:
           trawlerArchiveStatus.hasLastSuccessfullyCompletedArchiveUpdateTime

@@ -97,10 +97,10 @@ public enum HealthSyncDisplayState: Equatable, Sendable {
     case unavailable
     case notEnabled
     case needsHomeConnection
-    case syncing(headline: String, detail: String, fraction: Double?)
-    case waitingForUnlock(pendingBatches: Int)
-    case backfillIncomplete(summary: HealthIngestDeliverySummary)
-    case queued(pendingBatches: Int, lastError: String?)
+    case syncing
+    case waitingForUnlock
+    case backfillIncomplete
+    case queued
     case tokenNeedsIngestPermission(String)
     case collectionChecked
     case failed(String)
@@ -187,9 +187,6 @@ public final class MobileAppStore {
     public private(set) var isHealthAvailable = false
     public private(set) var isHealthPushEnabled = false
     public private(set) var isHealthSyncRunning = false
-    public private(set) var healthSyncHeadline = ""
-    public private(set) var healthSyncDetail = ""
-    public private(set) var healthSyncFraction: Double?
     public private(set) var healthSyncError: String?
     public private(set) var healthWaitingForUnlock = false
     public private(set) var healthHasMoreHistory = false
@@ -378,9 +375,6 @@ public final class MobileAppStore {
 
     public var healthSyncState: HealthSyncDisplayState {
         guard isHealthAvailable else { return .unavailable }
-        if isHealthSyncRunning {
-            return .syncing(headline: healthSyncHeadline, detail: healthSyncDetail, fraction: healthSyncFraction)
-        }
         guard isHealthPushEnabled else { return .notEnabled }
         if healthDeliverySummary.tokenRejectedForIngest {
             return .tokenNeedsIngestPermission(
@@ -391,21 +385,11 @@ public final class MobileAppStore {
         if !isConnectedToHome {
             return .needsHomeConnection
         }
-        if healthWaitingForUnlock {
-            return .waitingForUnlock(pendingBatches: healthDeliverySummary.pendingBatchCount)
-        }
-        if let error = healthSyncError {
-            return .failed(error)
-        }
-        if healthDeliverySummary.pendingBatchCount > 0 {
-            return .queued(
-                pendingBatches: healthDeliverySummary.pendingBatchCount,
-                lastError: healthDeliverySummary.lastUploadFailureMessage
-            )
-        }
-        if healthHasMoreHistory {
-            return .backfillIncomplete(summary: healthDeliverySummary)
-        }
+        if let error = healthSyncError { return .failed(error) }
+        if healthWaitingForUnlock { return .waitingForUnlock }
+        if isHealthSyncRunning { return .syncing }
+        if healthHasMoreHistory { return .backfillIncomplete }
+        if healthDeliverySummary.pendingBatchCount > 0 { return .queued }
         if let message = healthDeliverySummary.lastUploadFailureMessage { return .failed(message) }
         return .collectionChecked
     }
@@ -912,12 +896,8 @@ public final class MobileAppStore {
         historyPausedForUpload = false
         healthSyncError = nil
         setHealthWaitingForUnlock(false)
-        healthSyncHeadline = "Reading Apple Health"
-        healthSyncDetail = "Daily summaries, workouts, and sleep first"
-        healthSyncFraction = 0.02
         defer {
             isHealthSyncRunning = false
-            healthSyncFraction = nil
             if healthCollectionRequested {
                 healthCollectionRequested = false
                 Task { await self.processHealthChanges() }
@@ -936,13 +916,6 @@ public final class MobileAppStore {
                 reconcileFullDailyHistory: reconcileFullDailyHistory,
                 onDrainCheckpoint: { [weak self] in
                     Task { @MainActor [weak self] in await self?.flushPendingHealthBatches() }
-                },
-                onProgress: { [weak self] progress in
-                    await MainActor.run {
-                        self?.healthSyncHeadline = progress.phaseDescription
-                        self?.healthSyncDetail = "\(progress.completedTypeCount) of \(progress.totalTypeCount) types · \(progress.readRecordCount.formatted()) records"
-                        self?.healthSyncFraction = progress.completionFraction
-                    }
                 }
             )
             historyPausedForUpload = passResult.historyPausedForUpload
@@ -1182,9 +1155,6 @@ public final class MobileAppStore {
         let store = sampleConnectedWithHealthUpToDate(scenarioID: "health-backfill")
         store.selectedTab = .healthPush
         store.isHealthSyncRunning = true
-        store.healthSyncHeadline = "Reading Heart Rate"
-        store.healthSyncDetail = "28 of 188 types · 64,200 records"
-        store.healthSyncFraction = 0.42
         return store
     }
 

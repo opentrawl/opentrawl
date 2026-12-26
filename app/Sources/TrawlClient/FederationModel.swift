@@ -105,9 +105,11 @@ public struct RegisteredTrawlerCatalogEntry: Sendable, Equatable, Identifiable {
 
 public struct ArchiveContentCountAfterLastSuccessfullyCompletedUpdate: Sendable, Equatable {
   public let archiveContentCount: UInt64
+  public let archiveContentKindDisplayName: String
 
-  public init(archiveContentCount: UInt64) {
+  public init(archiveContentCount: UInt64, archiveContentKindDisplayName: String = "") {
     self.archiveContentCount = archiveContentCount
+    self.archiveContentKindDisplayName = archiveContentKindDisplayName
   }
 }
 

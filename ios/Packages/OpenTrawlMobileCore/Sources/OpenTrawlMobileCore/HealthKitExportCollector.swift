@@ -6,35 +6,6 @@ import TrawlClient
 #if canImport(HealthKit)
 import HealthKit
 
-/// Progress update emitted while reading Apple Health deltas into the durable
-/// protobuf outbox.
-public struct HealthKitCollectionProgress: Sendable, Equatable {
-    public let phaseDescription: String
-    public let completedTypeCount: Int
-    public let totalTypeCount: Int
-    public let readRecordCount: Int
-    public let spooledBatchCount: Int
-
-    public var completionFraction: Double {
-        guard totalTypeCount > 0 else { return 0 }
-        return min(1.0, Double(completedTypeCount) / Double(totalTypeCount))
-    }
-
-    public init(
-        phaseDescription: String,
-        completedTypeCount: Int,
-        totalTypeCount: Int,
-        readRecordCount: Int,
-        spooledBatchCount: Int
-    ) {
-        self.phaseDescription = phaseDescription
-        self.completedTypeCount = completedTypeCount
-        self.totalTypeCount = totalTypeCount
-        self.readRecordCount = readRecordCount
-        self.spooledBatchCount = spooledBatchCount
-    }
-}
-
 /// Result of one Apple Health collection pass into the durable outbox.
 public struct HealthKitCollectionPassResult: Sendable, Equatable {
     public var spooledBatchCount: Int = 0
@@ -338,8 +309,7 @@ public struct HealthKitExportCollector: Sendable {
         diagnosticLog: MobileSyncDiagnosticLog? = nil,
         timeBudget: Duration? = nil,
         reconcileFullDailyHistory: Bool = false,
-        onDrainCheckpoint: (@Sendable () async -> Void)? = nil,
-        onProgress: (@Sendable (HealthKitCollectionProgress) async -> Void)? = nil
+        onDrainCheckpoint: (@Sendable () async -> Void)? = nil
     ) async throws -> HealthKitCollectionPassResult {
         let clock = ContinuousClock()
         let started = clock.now
@@ -347,7 +317,6 @@ public struct HealthKitExportCollector: Sendable {
         try Task.checkCancellation()
         var schedule = try await anchorStore.readSchedule()
         var result = HealthKitCollectionPassResult()
-        var completedTypeCount = 0
 
         func recordReadFailure(_ error: Error, for identifier: String) async throws {
             try Task.checkCancellation()
@@ -453,19 +422,7 @@ public struct HealthKitExportCollector: Sendable {
             } else {
                 try await anchorStore.saveAnchorData(encoded, forTypeIdentifier: identifier)
             }
-            let full = page.addedSamples.count + page.deletedObjects.count >= Self.maximumRecordsPerUploadedBatch
-            if recent == nil && !full { completedTypeCount += 1 }
-            if let onProgress {
-                let totalRead = result.readSampleCount + result.readWorkoutCount + result.readSleepSessionCount + result.readElectrocardiogramCount
-                await onProgress(HealthKitCollectionProgress(
-                    phaseDescription: "Reading \(Self.humanLabel(for: identifier))",
-                    completedTypeCount: completedTypeCount,
-                    totalTypeCount: orderedTypes.count,
-                    readRecordCount: totalRead,
-                    spooledBatchCount: result.spooledBatchCount
-                ))
-            }
-            return full
+            return page.addedSamples.count + page.deletedObjects.count >= Self.maximumRecordsPerUploadedBatch
         }
 
         // Rotate interrupted sweeps and reserve some of each short wake for
@@ -1313,38 +1270,6 @@ public struct HealthKitExportCollector: Sendable {
         case .yoga: "yoga"
         default: "other"
         }
-    }
-
-    public static func humanLabel(for identifier: String) -> String {
-        var name = identifier
-        for prefix in [
-            "HKQuantityTypeIdentifier",
-            "HKCategoryTypeIdentifier",
-            "HKDataTypeIdentifier",
-            "HKWorkoutTypeIdentifier",
-        ] where name.hasPrefix(prefix) {
-            name = String(name.dropFirst(prefix.count))
-        }
-        if name.isEmpty { return "Workouts" }
-        if name.hasPrefix("Apple"), name.count > 5 { name = String(name.dropFirst(5)) }
-        if name == "Electrocardiogram" { return "ECG" }
-        var words: [String] = []
-        var current = ""
-        let chars = Array(name)
-        for (i, ch) in chars.enumerated() {
-            let prev = i > 0 ? chars[i - 1] : nil
-            let next = i + 1 < chars.count ? chars[i + 1] : nil
-            if !current.isEmpty && (
-                (ch.isUppercase && (prev?.isLowercase == true || next?.isLowercase == true))
-                || (ch.isNumber && prev?.isLetter == true && !current.allSatisfy(\.isUppercase))
-            ) {
-                words.append(current)
-                current = ""
-            }
-            current.append(ch)
-        }
-        words.append(current)
-        return words.joined(separator: " ")
     }
 }
 #endif
