@@ -60,7 +60,7 @@ Plugins run in a strict macOS sandbox. You approve the exact folders, websites, 
 
 ## Privacy and security
 
-- **Everything stays on your Mac today.** Your archives live in `~/.opentrawl` as plain SQLite files. OpenTrawl runs no servers, requires no account, and collects no telemetry.
+- **Everything stays on your Mac today.** Your archives live in `~/.opentrawl` as plain SQLite files. OpenTrawl requires no hosted server, no account, and collects no telemetry.
 - **Read-only by design.** OpenTrawl copies your history so you and your AI can search it. It never sends messages, edits notes, or writes back to your apps.
 - **What goes to your AI.** Whatever your agent reads from your archive (including full conversations, notes, or emails you ask it to open) goes to your AI provider under its privacy terms. Your full archive stays on your machine rather than being uploaded upfront.
 - **Open source and auditable.** Inspect the code yourself, or use the Mac app's audit prompt to have an AI check the exact app bundle before you grant permissions.
@@ -71,7 +71,7 @@ OpenTrawl runs locally on macOS today. Here is what we are building next so your
 
 - **Simpler Mac setup without Full Disk Access:** Connect messaging and cloud apps directly so Full Disk Access becomes an optional toggle only if you want Apple-locked apps like iMessage and Apple Notes.
 - **Phone and Linux:** iPhone and Android apps (for Apple Health, mobile photos, contacts, and messaging) plus Linux and Docker support for always-on agent servers.
-- **One-click agent connections (MCP):** Connect agents like Claude, Codex, OpenClaw, Hermes, and T3 Code directly and choose which sources each agent can see (for example, let a coding agent search your notes without seeing your bank history).
+- **One-click agent connections:** Configure MCP connections and per-agent source permissions directly in the Mac app.
 - **Optional encrypted sync and paid private hosting:** Sync across your Mac, phone, and Linux machines while servers store only data they cannot decrypt, plus optional paid cloud hosting so your phone and cloud agents can search your archive at any hour, encrypted so that we cannot read it.
 - **More sources:** Signal and community-maintained plugins.
 
@@ -81,6 +81,10 @@ OpenTrawl runs locally on macOS today. Here is what we are building next so your
 - **[Agent Keyring](https://agent-keyring.jjpcodes.com/)**: 1Password for the Agentic OS. Let your AI agents sign in as you anywhere you work, using the passwords you already keep in Apple Passwords, approved on your Mac, iPhone, or Apple Watch.
 
 ## For agents and developers
+
+- **MCP server:** OpenTrawl ships a local, read-only MCP server with five tools: `trawl_search`, `trawl_open`, `trawl_around`, `trawl_who` and `trawl_status`. Each agent can have its own set of permitted sources.
+
+  [Set up MCP with Claude Code or Codex](https://jjpcodes.com/agents/guides/search-imessage-whatsapp-email-with-ai/#how-do-i-choose-which-apps-claude-code-or-codex-can-search).
 
 - **Agent CLI & skill:** Run `/Applications/OpenTrawl.app/Contents/Helpers/trawl` with no arguments, `--help`, or `skill` for the complete command reference, bundled `SKILL.md`, and exit codes (`0` complete, `1` failed, `2` bad usage, `3` partial result). Machine-readable site overview: [`https://opentrawl.sh/llms.txt`](https://opentrawl.sh/llms.txt).
 - **Build from source:** Install Nix, [devenv](https://devenv.sh), and [direnv](https://direnv.net), then run `direnv allow` and `scripts/dev-bin` (or `app/scripts/dev-run --candidate <name>` for a separate signed `OpenTrawl Dev.app`, and `app/scripts/cold-run --candidate <name>` to reset dev onboarding).
