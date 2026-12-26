@@ -206,6 +206,104 @@ func (*TrawlerArchiveUpdateEvent_Progress) isTrawlerArchiveUpdateEvent_Kind() {}
 
 func (*TrawlerArchiveUpdateEvent_Result) isTrawlerArchiveUpdateEvent_Kind() {}
 
+// The paired app can give a writer upload access to one of its own sources.
+// Issuing again replaces that writer's token. It cannot grant archive reads.
+type IssueIngestTokenRequest struct {
+	state         protoimpl.MessageState              `protogen:"open.v1"`
+	Source        *identity.RegisteredTrawlerIdentity `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	WriterId      string                              `protobuf:"bytes,2,opt,name=writer_id,json=writerId,proto3" json:"writer_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IssueIngestTokenRequest) Reset() {
+	*x = IssueIngestTokenRequest{}
+	mi := &file_trawl_app_app_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IssueIngestTokenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IssueIngestTokenRequest) ProtoMessage() {}
+
+func (x *IssueIngestTokenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_trawl_app_app_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IssueIngestTokenRequest.ProtoReflect.Descriptor instead.
+func (*IssueIngestTokenRequest) Descriptor() ([]byte, []int) {
+	return file_trawl_app_app_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *IssueIngestTokenRequest) GetSource() *identity.RegisteredTrawlerIdentity {
+	if x != nil {
+		return x.Source
+	}
+	return nil
+}
+
+func (x *IssueIngestTokenRequest) GetWriterId() string {
+	if x != nil {
+		return x.WriterId
+	}
+	return ""
+}
+
+type IssueIngestTokenResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BearerToken   string                 `protobuf:"bytes,1,opt,name=bearer_token,json=bearerToken,proto3" json:"bearer_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IssueIngestTokenResponse) Reset() {
+	*x = IssueIngestTokenResponse{}
+	mi := &file_trawl_app_app_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IssueIngestTokenResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IssueIngestTokenResponse) ProtoMessage() {}
+
+func (x *IssueIngestTokenResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_trawl_app_app_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IssueIngestTokenResponse.ProtoReflect.Descriptor instead.
+func (*IssueIngestTokenResponse) Descriptor() ([]byte, []int) {
+	return file_trawl_app_app_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *IssueIngestTokenResponse) GetBearerToken() string {
+	if x != nil {
+		return x.BearerToken
+	}
+	return ""
+}
+
 // Contiguous positions for a single writer, source and lane.
 type MobileLogProgress struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -220,7 +318,7 @@ type MobileLogProgress struct {
 
 func (x *MobileLogProgress) Reset() {
 	*x = MobileLogProgress{}
-	mi := &file_trawl_app_app_proto_msgTypes[2]
+	mi := &file_trawl_app_app_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -232,7 +330,7 @@ func (x *MobileLogProgress) String() string {
 func (*MobileLogProgress) ProtoMessage() {}
 
 func (x *MobileLogProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_trawl_app_app_proto_msgTypes[2]
+	mi := &file_trawl_app_app_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -245,7 +343,7 @@ func (x *MobileLogProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MobileLogProgress.ProtoReflect.Descriptor instead.
 func (*MobileLogProgress) Descriptor() ([]byte, []int) {
-	return file_trawl_app_app_proto_rawDescGZIP(), []int{2}
+	return file_trawl_app_app_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *MobileLogProgress) GetReceived() uint64 {
@@ -294,7 +392,12 @@ const file_trawl_app_app_proto_rawDesc = "" +
 	"\x19TrawlerArchiveUpdateEvent\x12E\n" +
 	"\bprogress\x18\x01 \x01(\v2'.trawl.app.TrawlerArchiveUpdateProgressH\x00R\bprogress\x12R\n" +
 	"\x06result\x18\x02 \x01(\v28.trawl.federation.FederatedTrawlerArchiveUpdateOperationH\x00R\x06resultB\x06\n" +
-	"\x04kind\"\xa0\x01\n" +
+	"\x04kind\"y\n" +
+	"\x17IssueIngestTokenRequest\x12A\n" +
+	"\x06source\x18\x01 \x01(\v2).trawl.identity.RegisteredTrawlerIdentityR\x06source\x12\x1b\n" +
+	"\twriter_id\x18\x02 \x01(\tR\bwriterId\"=\n" +
+	"\x18IssueIngestTokenResponse\x12!\n" +
+	"\fbearer_token\x18\x01 \x01(\tR\vbearerToken\"\xa0\x01\n" +
 	"\x11MobileLogProgress\x12\x1a\n" +
 	"\breceived\x18\x01 \x01(\x04R\breceived\x12\x18\n" +
 	"\aapplied\x18\x02 \x01(\x04R\aapplied\x12\x18\n" +
@@ -321,25 +424,28 @@ func file_trawl_app_app_proto_rawDescGZIP() []byte {
 }
 
 var file_trawl_app_app_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_trawl_app_app_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_trawl_app_app_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_trawl_app_app_proto_goTypes = []any{
 	(ArchiveBuildPhase)(0),                                    // 0: trawl.app.ArchiveBuildPhase
 	(*TrawlerArchiveUpdateProgress)(nil),                      // 1: trawl.app.TrawlerArchiveUpdateProgress
 	(*TrawlerArchiveUpdateEvent)(nil),                         // 2: trawl.app.TrawlerArchiveUpdateEvent
-	(*MobileLogProgress)(nil),                                 // 3: trawl.app.MobileLogProgress
-	(*identity.RegisteredTrawlerIdentity)(nil),                // 4: trawl.identity.RegisteredTrawlerIdentity
-	(*federation.FederatedTrawlerArchiveUpdateOperation)(nil), // 5: trawl.federation.FederatedTrawlerArchiveUpdateOperation
+	(*IssueIngestTokenRequest)(nil),                           // 3: trawl.app.IssueIngestTokenRequest
+	(*IssueIngestTokenResponse)(nil),                          // 4: trawl.app.IssueIngestTokenResponse
+	(*MobileLogProgress)(nil),                                 // 5: trawl.app.MobileLogProgress
+	(*identity.RegisteredTrawlerIdentity)(nil),                // 6: trawl.identity.RegisteredTrawlerIdentity
+	(*federation.FederatedTrawlerArchiveUpdateOperation)(nil), // 7: trawl.federation.FederatedTrawlerArchiveUpdateOperation
 }
 var file_trawl_app_app_proto_depIdxs = []int32{
-	4, // 0: trawl.app.TrawlerArchiveUpdateProgress.updating_trawler:type_name -> trawl.identity.RegisteredTrawlerIdentity
+	6, // 0: trawl.app.TrawlerArchiveUpdateProgress.updating_trawler:type_name -> trawl.identity.RegisteredTrawlerIdentity
 	0, // 1: trawl.app.TrawlerArchiveUpdateProgress.phase:type_name -> trawl.app.ArchiveBuildPhase
 	1, // 2: trawl.app.TrawlerArchiveUpdateEvent.progress:type_name -> trawl.app.TrawlerArchiveUpdateProgress
-	5, // 3: trawl.app.TrawlerArchiveUpdateEvent.result:type_name -> trawl.federation.FederatedTrawlerArchiveUpdateOperation
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	7, // 3: trawl.app.TrawlerArchiveUpdateEvent.result:type_name -> trawl.federation.FederatedTrawlerArchiveUpdateOperation
+	6, // 4: trawl.app.IssueIngestTokenRequest.source:type_name -> trawl.identity.RegisteredTrawlerIdentity
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_trawl_app_app_proto_init() }
@@ -357,7 +463,7 @@ func file_trawl_app_app_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_trawl_app_app_proto_rawDesc), len(file_trawl_app_app_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   3,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

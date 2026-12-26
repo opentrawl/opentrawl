@@ -19,6 +19,7 @@ import (
 	reminderscontract "github.com/opentrawl/opentrawl/trawlers/reminders/proto/trawl/reminders"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/mobilelog"
+	app "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/app"
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
 	photo "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/photo"
@@ -28,16 +29,17 @@ import (
 )
 
 const (
-	remoteAppStatusPath          = "/app/status"
-	remoteAppSearchPath          = "/app/search"
-	remoteAppOpenPath            = "/app/open"
-	remoteAppPhotoPath           = "/app/photo"
-	remoteAppIngestHealthPath    = "/app/ingest/health"
-	remoteAppIngestRemindersPath = "/app/ingest/reminders"
-	remoteAppIngestInboxPath     = "/app/ingest/inbox"
-	remoteAppIngestLocationPath  = "/app/ingest/location"
-	remoteAppProtobufMimeType    = "application/x-protobuf"
-	remoteAppMaxIngestBytes      = 16 * 1024 * 1024
+	remoteAppStatusPath           = "/app/status"
+	remoteAppSearchPath           = "/app/search"
+	remoteAppOpenPath             = "/app/open"
+	remoteAppPhotoPath            = "/app/photo"
+	remoteAppIssueIngestTokenPath = "/app/ingest-token"
+	remoteAppIngestHealthPath     = "/app/ingest/health"
+	remoteAppIngestRemindersPath  = "/app/ingest/reminders"
+	remoteAppIngestInboxPath      = "/app/ingest/inbox"
+	remoteAppIngestLocationPath   = "/app/ingest/location"
+	remoteAppProtobufMimeType     = "application/x-protobuf"
+	remoteAppMaxIngestBytes       = 16 * 1024 * 1024
 )
 
 func (handler *agentMCPHTTPHandler) handleRemoteAppRequest(
@@ -464,6 +466,42 @@ func writeAppProtobufHTTPResponse(response http.ResponseWriter, message proto.Me
 	_, _ = response.Write(payload)
 }
 
+func (handler *agentMCPHTTPHandler) handleIssueIngestToken(response http.ResponseWriter, request *http.Request, scope agentSourceScope) {
+	if request.Method != http.MethodPost {
+		response.Header().Set("Allow", http.MethodPost)
+		writeMCPHTTPError(response, http.StatusMethodNotAllowed, "use POST to issue an upload token")
+		return
+	}
+	if scope.pairingHash == "" || scope.ingestWriterID != "" {
+		writeMCPHTTPError(response, http.StatusForbidden, "an upload token cannot issue another token")
+		return
+	}
+	var grant app.IssueIngestTokenRequest
+	if !readRemoteAppProtobuf(response, request, 4096, &grant, "IssueIngestTokenRequest") {
+		return
+	}
+	source := grant.GetSource().GetRegisteredTrawlerIdentity()
+	if !(mobilelog.Stream{WriterID: grant.WriterId}).Valid() || !slices.Contains(supportedRemoteIngestSourceIdentities, source) {
+		writeMCPHTTPError(response, http.StatusBadRequest, "invalid source or writer")
+		return
+	}
+	if !scope.allowsIngestSource(source) {
+		writeMCPHTTPError(response, http.StatusForbidden, "this pairing cannot upload to this source")
+		return
+	}
+	bearer, err := issueIngestToken(handler.service.stateRoot, scope, source, grant.WriterId)
+	switch {
+	case errors.Is(err, errAgentAccessTokenNotRecognised):
+		writeMCPHTTPError(response, http.StatusUnauthorized, err.Error())
+	case errors.Is(err, errIngestGrantLimit):
+		writeMCPHTTPError(response, http.StatusConflict, err.Error())
+	case err != nil:
+		writeMCPHTTPError(response, http.StatusInternalServerError, "could not issue upload token")
+	default:
+		writeAppProtobufHTTPResponse(response, &app.IssueIngestTokenResponse{BearerToken: bearer})
+	}
+}
+
 // The caller can inspect its own upload progress with ingest permission alone.
 // Log progress contains no archive contents or identifiers for other writers.
 func (handler *agentMCPHTTPHandler) mobileLogProgress(response http.ResponseWriter, request *http.Request, scope agentSourceScope) {
@@ -475,6 +513,10 @@ func (handler *agentMCPHTTPHandler) mobileLogProgress(response http.ResponseWrit
 	query := request.URL.Query()
 	historical, err := strconv.ParseBool(query.Get("historical"))
 	stream := mobilelog.Stream{WriterID: query.Get("writer"), Historical: historical}
+	if scope.ingestWriterID != "" && stream.WriterID != scope.ingestWriterID {
+		writeMCPHTTPError(response, http.StatusForbidden, "this upload token belongs to a different writer")
+		return
+	}
 	if err != nil || !stream.Valid() || (historical && source != "health") {
 		writeMCPHTTPError(response, http.StatusBadRequest, "invalid mobile log")
 		return
@@ -534,7 +576,7 @@ func readRemoteAppIngestProtobufPayload(
 	scope agentSourceScope,
 	sourceIdentity string,
 	maxBytes int64,
-	target proto.Message,
+	target mobilelog.Batch,
 	payloadTypeName string,
 ) bool {
 	if request.Method != http.MethodPost {
@@ -546,6 +588,17 @@ func readRemoteAppIngestProtobufPayload(
 		writeMCPHTTPError(response, http.StatusForbidden, "this access token cannot ingest "+sourceIdentity+" batches")
 		return false
 	}
+	if !readRemoteAppProtobuf(response, request, maxBytes, target, payloadTypeName) {
+		return false
+	}
+	if scope.ingestWriterID != "" && target.GetLogPosition().GetWriterId() != scope.ingestWriterID {
+		writeMCPHTTPError(response, http.StatusForbidden, "this upload token belongs to a different writer")
+		return false
+	}
+	return true
+}
+
+func readRemoteAppProtobuf(response http.ResponseWriter, request *http.Request, maxBytes int64, target proto.Message, payloadTypeName string) bool {
 	contentType := strings.ToLower(strings.TrimSpace(strings.Split(request.Header.Get("Content-Type"), ";")[0]))
 	if contentType != remoteAppProtobufMimeType {
 		writeMCPHTTPError(response, http.StatusUnsupportedMediaType, "Content-Type must be application/x-protobuf")
@@ -557,15 +610,15 @@ func readRemoteAppIngestProtobufPayload(
 		return false
 	}
 	if len(limitedBody) == 0 {
-		writeMCPHTTPError(response, http.StatusBadRequest, sourceIdentity+" ingest batch is empty")
+		writeMCPHTTPError(response, http.StatusBadRequest, payloadTypeName+" is empty")
 		return false
 	}
 	if int64(len(limitedBody)) > maxBytes {
-		writeMCPHTTPError(response, http.StatusRequestEntityTooLarge, sourceIdentity+" ingest batch exceeded size limit")
+		writeMCPHTTPError(response, http.StatusRequestEntityTooLarge, payloadTypeName+" exceeded size limit")
 		return false
 	}
 	if err := proto.Unmarshal(limitedBody, target); err != nil {
-		writeMCPHTTPError(response, http.StatusBadRequest, sourceIdentity+" ingest payload is not a valid "+payloadTypeName+" protobuf")
+		writeMCPHTTPError(response, http.StatusBadRequest, "invalid "+payloadTypeName+" protobuf")
 		return false
 	}
 	return true

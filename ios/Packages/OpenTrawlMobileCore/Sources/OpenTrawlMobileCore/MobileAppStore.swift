@@ -158,7 +158,7 @@ private struct StebeSampleHomeTransport: RemoteArchiveHomeTransport {
 @MainActor @Observable
 public final class MobileAppStore {
     public static let defaultSuggestedServerAddress = "http://your-mac.your-tailnet.ts.net:7391"
-    private static let savedServerAddressKey = "OpenTrawlHomeArchiveServerAddress"
+    private static let savedServerAddressKey = OpenTrawlSharedContainer.savedServerAddressKey
     private static let legacySavedServerAddressKey = "ArchiveServerAddress"
     private static let healthEnabledKey = "OpenTrawlHealthPushEnabled"
     private static let healthWaitingForUnlockKey = "OpenTrawlHealthWaitingForUnlock"
@@ -223,6 +223,7 @@ public final class MobileAppStore {
     private let isSamplePreviewStore: Bool
     private var didBootstrapPair = false
     private var isAdoptingICloudPairing = false
+    private var inboxProvisioning: Task<Void, Never>?
     private var pathMonitor: NWPathMonitor?
     private var lastNetworkPathSatisfied = false
     private var lastTailscaleTunnelUp = false
@@ -313,11 +314,8 @@ public final class MobileAppStore {
         if let savedAddress,
            let url = RemoteArchiveEndpointConfiguration.normalizedServerBaseURL(from: savedAddress) {
             userDefaults.set(url.absoluteString, forKey: Self.savedServerAddressKey)
-            if !isSamplePreviewStore {
-                OpenTrawlSharedContainer.mirrorServerAddressToSharedDefaults(url.absoluteString)
-                if let keychain = credentialStore as? KeychainSecretCredentialStore {
-                    keychain.mirrorSecretToSharedGroupIfPresent(account: Self.tokenAccount(for: url))
-                }
+            if !isSamplePreviewStore, let keychain = credentialStore as? KeychainSecretCredentialStore {
+                keychain.retireLocalMirror(account: OpenTrawlSharedContainer.tokenAccount(for: url))
             }
             self.serverBaseURL = url
             if let token = savedToken(for: url) {
@@ -465,46 +463,23 @@ public final class MobileAppStore {
             try await connectHome(address: cloudURL.absoluteString, token: cloudRecord.bearerToken)
             userDefaults.set(Int(cloudRecord.updatedAtUnixSeconds), forKey: Self.adoptedCloudPairingTimestampKey)
             await diagnosticLog.record(category: "pair", message: "iCloud Keychain pairing succeeded")
-        } catch let clientError as TrawlClientError {
-            switch clientError {
-            case .remoteServerUnreachable, .timedOut:
-                // Only cache iCloud credentials offline on genuine reachability
-                // errors; never cache rejected tokens, insecure transports, or
-                // cancelled checks.
-                let writeStatus = credentialStore.writeSecret(
-                    Data(cloudRecord.bearerToken.utf8),
-                    account: Self.tokenAccount(for: cloudURL)
-                )
-                if writeStatus == errSecSuccess {
-                    userDefaults.set(cloudURL.absoluteString, forKey: Self.savedServerAddressKey)
-                    OpenTrawlSharedContainer.mirrorServerAddressToSharedDefaults(cloudURL.absoluteString)
-                    serverBaseURL = cloudURL
-                    transport = transportFactory(
-                        RemoteArchiveEndpointConfiguration(serverBaseURL: cloudURL, bearerToken: cloudRecord.bearerToken)
-                    )
-                    userDefaults.set(Int(cloudRecord.updatedAtUnixSeconds), forKey: Self.adoptedCloudPairingTimestampKey)
-                    await diagnosticLog.record(category: "pair", message: "saved iCloud Keychain pairing offline; will verify on reconnect")
-                }
-            default:
-                await diagnosticLog.record(category: "pair", message: "iCloud Keychain pairing rejected: \(clientError.localizedDescription)")
-            }
-        } catch is URLError {
-            let writeStatus = credentialStore.writeSecret(
-                Data(cloudRecord.bearerToken.utf8),
-                account: Self.tokenAccount(for: cloudURL)
-            )
-            if writeStatus == errSecSuccess {
-                userDefaults.set(cloudURL.absoluteString, forKey: Self.savedServerAddressKey)
-                OpenTrawlSharedContainer.mirrorServerAddressToSharedDefaults(cloudURL.absoluteString)
-                serverBaseURL = cloudURL
-                transport = transportFactory(
+        } catch {
+            switch error {
+            case TrawlClientError.remoteServerUnreachable, TrawlClientError.timedOut, is URLError:
+                let candidate = transportFactory(
                     RemoteArchiveEndpointConfiguration(serverBaseURL: cloudURL, bearerToken: cloudRecord.bearerToken)
                 )
-                userDefaults.set(Int(cloudRecord.updatedAtUnixSeconds), forKey: Self.adoptedCloudPairingTimestampKey)
-                await diagnosticLog.record(category: "pair", message: "saved iCloud Keychain pairing offline; will verify on reconnect")
+                do {
+                    try await savePairing(candidate)
+                    userDefaults.set(Int(cloudRecord.updatedAtUnixSeconds), forKey: Self.adoptedCloudPairingTimestampKey)
+                    await diagnosticLog.record(category: "pair", message: "saved iCloud Keychain pairing offline")
+                    await ensureInboxUploadAccess()
+                } catch {
+                    await diagnosticLog.record(category: "pair", message: "could not save offline pairing")
+                }
+            default:
+                await diagnosticLog.record(category: "pair", message: "iCloud Keychain pairing rejected")
             }
-        } catch {
-            await diagnosticLog.record(category: "pair", message: "iCloud Keychain pairing failed: \(error.localizedDescription)")
         }
     }
 
@@ -554,25 +529,7 @@ public final class MobileAppStore {
             RemoteArchiveEndpointConfiguration(serverBaseURL: url, bearerToken: effectiveToken)
         )
         let freshStatus = try await candidate.status()
-        if transport?.endpointConfiguration != candidate.endpointConfiguration {
-            stopDelivery()
-        }
-
-        let writeStatus = credentialStore.writeSecret(Data(effectiveToken.utf8), account: Self.tokenAccount(for: url))
-        guard writeStatus == errSecSuccess else {
-            throw TrawlClientError.remoteAuthenticationRequired
-        }
-        if let previous = serverBaseURL, Self.tokenAccount(for: previous) != Self.tokenAccount(for: url) {
-            credentialStore.deleteSecret(account: Self.tokenAccount(for: previous))
-            await photoCache.clearAll()
-        }
-        userDefaults.set(url.absoluteString, forKey: Self.savedServerAddressKey)
-        if !isSamplePreviewStore {
-            OpenTrawlSharedContainer.mirrorServerAddressToSharedDefaults(url.absoluteString)
-        }
-        serverBaseURL = url
-        transport = candidate
-        connectionRevision &+= 1
+        try await savePairing(candidate)
         homeStatus = freshStatus
         homeSources = HomeArchiveSourceSummary.summaries(from: freshStatus)
         homeStatusError = nil
@@ -582,9 +539,70 @@ public final class MobileAppStore {
         await remindersOutbox.clearFailureState()
         await locationOutbox.clearFailureState()
         await flushAllPendingOutboxes()
+        await ensureInboxUploadAccess()
+    }
+
+    private func savePairing(_ candidate: any RemoteArchiveHomeTransport) async throws {
+        let endpoint = candidate.endpointConfiguration
+        let url = endpoint.serverBaseURL
+        let account = OpenTrawlSharedContainer.tokenAccount(for: url)
+        if transport?.endpointConfiguration != endpoint { stopDelivery() }
+        guard credentialStore.writeSecret(Data(endpoint.bearerToken.utf8), account: account) == errSecSuccess else {
+            throw TrawlClientError.remoteAuthenticationRequired
+        }
+        let previous = serverBaseURL
+        userDefaults.set(url.absoluteString, forKey: Self.savedServerAddressKey)
+        serverBaseURL = url
+        transport = candidate
+        connectionRevision &+= 1
+        if let previous, OpenTrawlSharedContainer.tokenAccount(for: previous) != account {
+            credentialStore.deleteSecret(account: OpenTrawlSharedContainer.tokenAccount(for: previous))
+            await photoCache.clearAll()
+        }
+    }
+
+    /// The API replaces the previous secret on issue. Concurrent foreground
+    /// and background launches must share one request for this writer.
+    public func ensureInboxUploadAccess() async {
+        guard !isSamplePreviewStore, let client = transport as? HTTPTrawlClient else { return }
+        if let inboxProvisioning { await inboxProvisioning.value; return }
+        let work = Task {
+            let archive = client.configuration.serverBaseURL
+            do {
+                let writerID = try await inboxOutbox.writerID(boundTo: archive)
+                try Task.checkCancellation()
+                if let saved = InboxUploadCredential.load(),
+                   saved.archive == archive, saved.writerID == writerID, !saved.token.isEmpty { return }
+                let token = try await client.issueIngestToken(source: .inbox, writerID: writerID)
+                try Task.checkCancellation()
+                try InboxUploadCredential(archive: archive, writerID: writerID, token: token).save()
+                await diagnosticLog.record(category: "pair", message: "Inbox upload access ready")
+            } catch {
+                guard !Task.isCancelled else { return }
+                let reason: String
+                switch error {
+                case TrawlClientError.remoteAccessDenied, TrawlClientError.remoteAuthenticationRequired:
+                    reason = "permission denied"
+                case TrawlClientError.remoteServerUnreachable, TrawlClientError.timedOut,
+                     TrawlClientError.remoteInsecureTransportRejected, is URLError:
+                    reason = "archive unreachable"
+                case TrawlClientError.remoteRequestRejected, TrawlClientError.remoteEndpointUnsupported:
+                    reason = "archive rejected request"
+                default:
+                    reason = "could not prepare or save access"
+                }
+                await diagnosticLog.record(category: "pair", message: "Inbox upload access deferred: \(reason)")
+            }
+        }
+        inboxProvisioning = work
+        await work.value
+        if !work.isCancelled { inboxProvisioning = nil }
     }
 
     private func stopDelivery() {
+        inboxProvisioning?.cancel()
+        inboxProvisioning = nil
+        if !isSamplePreviewStore { InboxUploadCredential.clear() }
         progressTask?.cancel()
         progressTask = nil
         mobileLogProgress.removeAll()
@@ -594,13 +612,10 @@ public final class MobileAppStore {
     public func forgetHome() {
         stopDelivery()
         if let serverBaseURL {
-            credentialStore.deleteSecret(account: Self.tokenAccount(for: serverBaseURL))
+            credentialStore.deleteSecret(account: OpenTrawlSharedContainer.tokenAccount(for: serverBaseURL))
         }
         userDefaults.removeObject(forKey: Self.savedServerAddressKey)
         userDefaults.removeObject(forKey: Self.legacySavedServerAddressKey)
-        if !isSamplePreviewStore {
-            OpenTrawlSharedContainer.mirrorServerAddressToSharedDefaults("")
-        }
         serverBaseURL = nil
         transport = nil
         connectionRevision &+= 1
@@ -623,6 +638,7 @@ public final class MobileAppStore {
             homeStatus = fresh
             homeSources = HomeArchiveSourceSummary.summaries(from: fresh)
             homeStatusError = nil
+            await ensureInboxUploadAccess()
         } catch TrawlClientError.cancelled {
             return
         } catch TrawlClientError.remoteAuthenticationRequired {
@@ -703,7 +719,11 @@ public final class MobileAppStore {
         progressTask = nil
     }
 
-    public func mobileUploadFinished() async {
+    public func mobileUploadFinished(shareEvent: Bool) async {
+        if shareEvent {
+            await flushPendingInboxBatches()
+            await ensureInboxUploadAccess()
+        }
         await refreshOutboxSummary()
         followMobileLogProgress()
         #if canImport(HealthKit)
@@ -1017,7 +1037,10 @@ public final class MobileAppStore {
                     || (remindersSummary.lastUploadFailureMessage != nil)
                     || (locationSummary.lastUploadFailureMessage != nil)
                 let becameReachable = !wasSatisfied || (!wasTailscaleUp && isTailscaleUp)
-                if becameReachable { self.followMobileLogProgress() }
+                if becameReachable {
+                    self.followMobileLogProgress()
+                    Task { await self.ensureInboxUploadAccess() }
+                }
                 if totalPending > 0 && (becameReachable || hadFailure) {
                     await self.diagnosticLog.record(category: "network", message: "network/Tailscale satisfied; draining \(totalPending) pending batches across all streams")
                     await self.flushAllPendingOutboxes()
@@ -1029,6 +1052,7 @@ public final class MobileAppStore {
     }
 
     public func handleProtectedDataDidBecomeAvailable() {
+        Task { await self.ensureInboxUploadAccess() }
         guard healthWaitingForUnlock, isHealthPushEnabled else { return }
         setHealthWaitingForUnlock(false)
         Task { await processHealthChanges() }
@@ -1185,12 +1209,8 @@ public final class MobileAppStore {
         userDefaults.set(hasMore, forKey: Self.healthHasMoreHistoryKey)
     }
 
-    private static func tokenAccount(for url: URL) -> String {
-        "archive-token:" + RemoteArchiveEndpointConfiguration.originKey(for: url)
-    }
-
     private func savedToken(for url: URL) -> String? {
-        credentialStore.readSecret(account: Self.tokenAccount(for: url))
+        credentialStore.readSecret(account: OpenTrawlSharedContainer.tokenAccount(for: url))
             .flatMap { String(data: $0, encoding: .utf8) }
             .flatMap { $0.isEmpty ? nil : $0 }
     }

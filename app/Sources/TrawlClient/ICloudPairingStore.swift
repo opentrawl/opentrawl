@@ -33,7 +33,7 @@ public enum ICloudPairingReadResult: Sendable, Equatable {
 }
 
 /// Reads and writes `HomeArchiveCloudPairingRecord` in iCloud Keychain so an
-/// OpenTrawl Mac archive and the user's iPhone (plus Share Extension) pair
+/// OpenTrawl Mac archive and the user's iPhone pair
 /// automatically with zero manual tokens or QR codes, mirroring Agent Keyring's
 /// iCloud Keychain pairing model.
 public struct ICloudPairingStore: Sendable {

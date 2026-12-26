@@ -25,6 +25,17 @@ message TrawlerArchiveUpdateEvent {
   }
 }
 
+// The paired app can give a writer upload access to one of its own sources.
+// Issuing again replaces that writer's token. It cannot grant archive reads.
+message IssueIngestTokenRequest {
+  trawl.identity.RegisteredTrawlerIdentity source = 1;
+  string writer_id = 2;
+}
+
+message IssueIngestTokenResponse {
+  string bearer_token = 1;
+}
+
 // Contiguous positions for a single writer, source and lane.
 message MobileLogProgress {
   uint64 received = 1;

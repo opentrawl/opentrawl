@@ -453,7 +453,7 @@ public struct HTTPTrawlClient: TrawlClient {
     else {
       throw TrawlClientError.invalidProtobuf
     }
-    let data = try await fetchAuthenticatedGET(
+    let data = try await fetchAuthenticated(
       path: "/app/photo",
       queryItems: [URLQueryItem(name: "link", value: link.globallyRoutableTrawlLink)],
       accept: "image/jpeg, image/*",
@@ -473,6 +473,21 @@ public struct HTTPTrawlClient: TrawlClient {
     #else
     return hasActiveTailscaleTunnelInterface()
     #endif
+  }
+
+  public func issueIngestToken(source: MobileIngestSource, writerID: String) async throws -> String {
+    var grant = Trawl_App_IssueIngestTokenRequest()
+    grant.source.registeredTrawlerIdentity = source.rawValue
+    grant.writerID = writerID
+    let data = try await fetchAuthenticated(
+      path: "/app/ingest-token", queryItems: [], accept: "application/x-protobuf",
+      timeout: Self.defaultStatusTimeout, maximumResponseBytes: 4096,
+      unavailableErrorOnMissingOrServiceUnavailable: false, protobufBody: grant.serializedData()
+    )
+    guard let response = try? Trawl_App_IssueIngestTokenResponse(serializedBytes: data),
+      !response.bearerToken.isEmpty, response.bearerToken != configuration.bearerToken
+    else { throw TrawlClientError.invalidProtobuf }
+    return response.bearerToken
   }
 
   public func mobileLogProgress(
@@ -574,7 +589,7 @@ public struct HTTPTrawlClient: TrawlClient {
     queryItems: [URLQueryItem],
     timeout: TimeInterval
   ) async throws -> Message {
-    let data = try await fetchAuthenticatedGET(
+    let data = try await fetchAuthenticated(
       path: path,
       queryItems: queryItems,
       accept: "application/x-protobuf",
@@ -649,13 +664,14 @@ public struct HTTPTrawlClient: TrawlClient {
   }
   #endif
 
-  private func fetchAuthenticatedGET(
+  private func fetchAuthenticated(
     path: String,
     queryItems: [URLQueryItem],
     accept: String,
     timeout: TimeInterval,
     maximumResponseBytes: Int,
-    unavailableErrorOnMissingOrServiceUnavailable: Bool
+    unavailableErrorOnMissingOrServiceUnavailable: Bool,
+    protobufBody: Data? = nil
   ) async throws -> Data {
     guard !configuration.bearerToken.isEmpty else {
       throw TrawlClientError.remoteAuthenticationRequired
@@ -675,7 +691,11 @@ public struct HTTPTrawlClient: TrawlClient {
     }
 
     var request = URLRequest(url: requestURL)
-    request.httpMethod = "GET"
+    if let protobufBody {
+      request.httpMethod = "POST"
+      request.httpBody = protobufBody
+      request.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")
+    }
     request.timeoutInterval = timeout
     request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     request.setValue("Bearer \(configuration.bearerToken)", forHTTPHeaderField: "Authorization")

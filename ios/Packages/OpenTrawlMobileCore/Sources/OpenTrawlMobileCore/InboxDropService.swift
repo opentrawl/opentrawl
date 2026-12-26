@@ -129,10 +129,18 @@ public enum InboxDropSubmissionService {
             _ = try await targetOutbox.enqueue(batch, batchIdentifier: batchID, itemCount: group.count)
         }
 
-        guard let config = OpenTrawlSharedContainer.loadPairedEndpointConfiguration(
-            credentialStore: credentialStore
-        ) else {
-            return .savedPendingPairing(itemCount: items.count)
+        let config: RemoteArchiveEndpointConfiguration
+        if OpenTrawlSharedContainer.inShareExtension {
+            guard let endpoint = try? await targetOutbox.shareEndpoint() else {
+                await MobileLogUploads.requestInboxRetry()
+                return .queued(itemCount: items.count)
+            }
+            config = endpoint
+        } else {
+            guard let endpoint = OpenTrawlSharedContainer.appEndpoint(credentialStore: credentialStore) else {
+                return .savedPendingPairing(itemCount: items.count)
+            }
+            config = endpoint
         }
 
         await targetOutbox.drain(using: HTTPTrawlClient(configuration: config))

@@ -478,7 +478,7 @@ final class RemoteArchiveServerController {
 
   /// Publishes this Mac's Tailscale archive URL and one reusable all-sources
   /// device token into the user's end-to-end encrypted iCloud Keychain so their
-  /// iPhone and Share Sheet pair automatically without manual tokens or QR codes.
+  /// iPhone pairs automatically without manual tokens or QR codes.
   private func publishICloudPairingIfNeeded(advertisedAddress: String) {
     // Only publish from the signed OpenTrawl Mac app bundle, never unit tests.
     guard Bundle.main.bundleIdentifier == "org.opentrawl.trawl" else { return }

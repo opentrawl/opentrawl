@@ -9,7 +9,7 @@ import TrawlClient
 /// the same time. Only reconnect to the extension's session on an iOS wake.
 @MainActor
 public enum MobileLogUploads {
-    public static var onChange: (@MainActor () async -> Void)?
+    public static var onChange: (@MainActor (_ shareEvent: Bool) async -> Void)?
     public static var isInBackground = true {
         didSet {
             if isInBackground {
@@ -22,7 +22,7 @@ public enum MobileLogUploads {
 
     private static let appIdentifier = "org.opentrawl.ios.ingest"
     private static let shareIdentifier = "org.opentrawl.ios.share.ingest"
-    private static let inExtension = Bundle.main.bundleURL.pathExtension == "appex"
+    private static let inExtension = OpenTrawlSharedContainer.inShareExtension
     private static var foreground: URLSession?
     private static var background: URLSession?
     private static var share: URLSession?
@@ -114,6 +114,12 @@ public enum MobileLogUploads {
             guard destinations[stream.source]?.endpoint == destination.endpoint,
                   session === foreground || session === background || session === share else { return }
             do {
+                if session === share {
+                    guard stream.source == .inbox, let credential = InboxUploadCredential.load(),
+                          credential.writerID == head.writerID,
+                          credential.archive == destination.endpoint.serverBaseURL,
+                          credential.token == destination.endpoint.bearerToken else { return }
+                }
                 let client = HTTPTrawlClient(configuration: destination.endpoint, session: session)
                 let request = try client.mobileUploadRequest(source: stream.source)
                 if let active = tasks.first(where: {
@@ -158,7 +164,7 @@ public enum MobileLogUploads {
         }
     }
 
-    private nonisolated static func requestInboxRetry() async {
+    nonisolated static func requestInboxRetry() async {
         #if os(iOS)
         let request = BGProcessingTaskRequest(identifier: "org.opentrawl.ios.sync")
         request.requiresNetworkConnectivity = true
@@ -215,12 +221,31 @@ public enum MobileLogUploads {
             do {
                 try await log.finish(upload, data: data, response: task.response, error: error)
             } catch {
+                if session === share, let failure = error as? TrawlClientError {
+                    switch failure {
+                    case .remoteAuthenticationRequired, .remoteAccessDenied:
+                        let sent = task.originalRequest?.value(forHTTPHeaderField: "Authorization")
+                        if let current = InboxUploadCredential.load(),
+                           sent == nil || sent == "Bearer \(current.token)" {
+                            InboxUploadCredential.clear()
+                        }
+                        if inExtension { await requestInboxRetry() }
+                    default:
+                        break
+                    }
+                }
                 await retryIfTransient(error, stream: stream)
                 throw error
             }
             guard session === foreground || session === background || session === share else { return }
-            if destinations[stream.source] == nil,
-               let paired = OpenTrawlSharedContainer.loadPairedEndpointConfiguration(),
+            // On a cold Share Sheet wake the app owns the next upload. Never
+            // construct a request with the app token on the extension session.
+            if session === share && !inExtension {
+                await onChange?(true)
+                return
+            }
+            if session !== share, destinations[stream.source] == nil,
+               let paired = OpenTrawlSharedContainer.appEndpoint(),
                let request = try? HTTPTrawlClient(configuration: paired, session: session).mobileUploadRequest(source: stream.source),
                request.url == task.originalRequest?.url {
                 destinations[stream.source] = Destination(log: log, endpoint: paired)
@@ -229,7 +254,7 @@ public enum MobileLogUploads {
         } catch {
             Logger.mobileUpload.error("Mobile upload paused: \(error)")
         }
-        await onChange?()
+        await onChange?(session === share)
     }
 
     fileprivate static func finishedEvents(_ session: URLSession) {

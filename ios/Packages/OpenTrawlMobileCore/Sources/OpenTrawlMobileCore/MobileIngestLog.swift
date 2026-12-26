@@ -57,6 +57,14 @@ struct MobileIngestLog: Sendable {
 
     func cursor() throws -> MobileLogCursor { try open().cursor() }
 
+    func writerID(boundTo archive: URL) throws -> String {
+        let database = try open()
+        return try database.transaction {
+            try database.bind(to: archive)
+            return try database.cursor().writerID
+        }
+    }
+
     func progress(using transport: any RemoteArchiveHomeTransport) async throws -> Trawl_App_MobileLogProgress {
         let cursor = try cursor()
         guard cursor.archive == nil || cursor.archive == transport.endpointConfiguration.serverBaseURL.absoluteString else {
@@ -89,7 +97,9 @@ struct MobileIngestLog: Sendable {
         let archive = OpenTrawlSharedContainer.pairedArchiveURL()
         let database = try open()
         try database.transaction {
-            try database.bind(to: archive)
+            // The extension only appends. It cannot change the app's chosen
+            // destination or reset its writer while provisioning is offline.
+            if !OpenTrawlSharedContainer.inShareExtension { try database.bind(to: archive) }
             let cursor = try database.cursor()
             let number = (historical ? cursor.historical : cursor.live) + 1
             var batch = original

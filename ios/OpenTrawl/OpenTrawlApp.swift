@@ -80,9 +80,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        MobileLogUploads.onChange = { [weak self] in
-            await self?.store.mobileUploadFinished()
+        MobileLogUploads.onChange = { [weak self] shareEvent in
+            await self?.store.mobileUploadFinished(shareEvent: shareEvent)
         }
+        Task { await store.ensureInboxUploadAccess() }
         MobileBackgroundSyncScheduler.register(store: store)
         store.startHealthKitBackgroundObservers()
         store.startConnectivityMonitor()
@@ -118,6 +119,7 @@ enum MobileBackgroundSyncScheduler {
                 schedule()
                 let syncWork = Task { @MainActor in
                     await store.flushAllPendingOutboxes()
+                    await store.ensureInboxUploadAccess()
                     if store.isRemindersPushEnabled {
                         await store.syncRemindersToHome()
                     }

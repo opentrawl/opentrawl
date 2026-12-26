@@ -76,6 +76,17 @@ public actor DurableStreamIngestOutbox {
         }
     }
 
+    func writerID(boundTo archive: URL) throws -> String {
+        try log.writerID(boundTo: archive)
+    }
+
+    func shareEndpoint() throws -> RemoteArchiveEndpointConfiguration? {
+        let cursor = try log.cursor()
+        guard log.source == .inbox, let credential = InboxUploadCredential.load(),
+              credential.archive.absoluteString == cursor.archive,
+              credential.writerID == cursor.writerID else { return nil }
+        return RemoteArchiveEndpointConfiguration(serverBaseURL: credential.archive, bearerToken: credential.token)
+    }
 
     public func logProgress(using transport: any RemoteArchiveHomeTransport) async throws -> Trawl_App_MobileLogProgress {
         try await log.progress(using: transport)

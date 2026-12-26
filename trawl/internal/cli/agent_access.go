@@ -46,9 +46,22 @@ type agentAccessTokenRecord struct {
 	AllSourcesAllowed          bool                       `json:"all_sources_allowed"`
 	AllowedSources             []string                   `json:"allowed_sources"`
 	AllowedIngestSources       []string                   `json:"allowed_ingest_sources,omitempty"`
+	IngestGrants               []ingestGrant              `json:"ingest_grants,omitempty"`
 	CreatedTime                time.Time                  `json:"created_time"`
 	ExpiresTime                *time.Time                 `json:"expires_time,omitempty"`
 	RevokedTime                *time.Time                 `json:"revoked_time,omitempty"`
+}
+
+// Grants live on the pairing so revoking, expiring or removing it also
+// disables its writers. They are never credentials for stdio or the relay.
+type ingestGrant struct {
+	Source            string `json:"source"`
+	WriterID          string `json:"writer_id"`
+	BearerTokenSHA256 string `json:"bearer_token_sha256"`
+}
+
+func (token agentAccessTokenRecord) active(now time.Time) bool {
+	return token.RevokedTime == nil && (token.ExpiresTime == nil || now.Before(*token.ExpiresTime))
 }
 
 func (token agentAccessTokenRecord) allowsSurface(surface agentAccessTokenSurface) bool {
@@ -64,6 +77,7 @@ const (
 	agentAccessTokenFileName       = "access-tokens.json"
 	agentAccessStoreLockFileName   = ".store.lock"
 	agentAccessBearerTokenPrefix   = "otk_"
+	ingestBearerTokenPrefix        = "oti_"
 	agentAccessAllSourcesKeyword   = "all"
 	agentAccessNoSourcesKeyword    = "none"
 	agentAccessTokenEnvironmentKey = "OPENTRAWL_ACCESS_TOKEN"
@@ -335,14 +349,75 @@ func findActiveAgentAccessToken(stateRoot, bearerToken string) (agentAccessToken
 	wanted := []byte(bearerTokenSHA256Hex(bearerToken))
 	now := time.Now().UTC()
 	for _, token := range tokens {
-		if subtle.ConstantTimeCompare([]byte(token.BearerTokenSHA256), wanted) == 1 && token.RevokedTime == nil {
-			if token.ExpiresTime != nil && !now.Before(*token.ExpiresTime) {
-				return agentAccessTokenRecord{}, errAgentAccessTokenNotRecognised
-			}
+		if subtle.ConstantTimeCompare([]byte(token.BearerTokenSHA256), wanted) == 1 && token.active(now) {
 			return token, nil
 		}
 	}
 	return agentAccessTokenRecord{}, errAgentAccessTokenNotRecognised
+}
+
+var errIngestGrantLimit = errors.New("too many upload writers for this pairing")
+
+func issueIngestToken(stateRoot string, parent agentSourceScope, source, writerID string) (string, error) {
+	var bearer string
+	err := withAgentAccessStoreLock(stateRoot, func() error {
+		tokens, err := loadAgentAccessTokens(stateRoot)
+		if err != nil {
+			return err
+		}
+		for i := range tokens {
+			token := &tokens[i]
+			if token.BearerTokenSHA256 != parent.pairingHash || !token.active(time.Now()) ||
+				!token.allowsSurface(agentAccessTokenSurfaceLocal) || !slices.Contains(token.AllowedIngestSources, source) {
+				continue
+			}
+			secret := make([]byte, 32)
+			if _, err := rand.Read(secret); err != nil {
+				return err
+			}
+			bearer = ingestBearerTokenPrefix + base64.RawURLEncoding.EncodeToString(secret)
+			grant := ingestGrant{Source: source, WriterID: writerID, BearerTokenSHA256: bearerTokenSHA256Hex(bearer)}
+			index := slices.IndexFunc(token.IngestGrants, func(g ingestGrant) bool {
+				return g.Source == source && g.WriterID == writerID
+			})
+			if index >= 0 {
+				token.IngestGrants[index] = grant
+			} else {
+				// This file is read on every request. Bound even a misbehaving client.
+				const maxWritersPerPairing = 32
+				if len(token.IngestGrants) >= maxWritersPerPairing {
+					return errIngestGrantLimit
+				}
+				token.IngestGrants = append(token.IngestGrants, grant)
+			}
+			return saveAgentAccessTokens(stateRoot, tokens)
+		}
+		return errAgentAccessTokenNotRecognised
+	})
+	return bearer, err
+}
+
+func findIngestScope(stateRoot, bearer string) (agentSourceScope, error) {
+	tokens, err := loadAgentAccessTokens(stateRoot)
+	if err != nil {
+		return agentSourceScope{}, err
+	}
+	wanted := []byte(bearerTokenSHA256Hex(bearer))
+	now := time.Now()
+	for _, token := range tokens {
+		if !token.allowsSurface(agentAccessTokenSurfaceLocal) || !token.active(now) {
+			continue
+		}
+		for _, grant := range token.IngestGrants {
+			if subtle.ConstantTimeCompare([]byte(grant.BearerTokenSHA256), wanted) == 1 &&
+				slices.Contains(token.AllowedIngestSources, grant.Source) {
+				scope := newAgentSourceScopeWithIngest(token.AgentName, false, nil, []string{grant.Source})
+				scope.ingestWriterID = grant.WriterID
+				return scope, nil
+			}
+		}
+	}
+	return agentSourceScope{}, errAgentAccessTokenNotRecognised
 }
 
 func (token agentAccessTokenRecord) agentSourceScope() agentSourceScope {
@@ -368,6 +443,8 @@ func allowedSourcesDisplayText(allSourcesAllowed bool, allowedSourceIdentities [
 // explicitly granted on a local device token, ingest). Read-only agent tokens
 // never carry allowedIngestSourceIdentities.
 type agentSourceScope struct {
+	pairingHash                   string
+	ingestWriterID                string
 	agentName                     string
 	allSourcesAllowed             bool
 	allowedSourceIdentities       map[string]struct{}

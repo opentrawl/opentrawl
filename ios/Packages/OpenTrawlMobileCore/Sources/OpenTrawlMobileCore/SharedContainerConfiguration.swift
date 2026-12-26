@@ -1,15 +1,11 @@
 import Foundation
+import Security
 import TrawlClient
 
 public enum OpenTrawlSharedContainer {
     public static let appGroupIdentifier = "group.org.opentrawl.ios"
     public static let savedServerAddressKey = "OpenTrawlHomeArchiveServerAddress"
-    public static let savedServerAddressKeychainAccount = "archive-server-address"
-    public static let accessTokenAccount = "archive-access-token"
-
-    public static func sharedDefaults() -> UserDefaults {
-        UserDefaults(suiteName: appGroupIdentifier) ?? .standard
-    }
+    static let inShareExtension = Bundle.main.bundleURL.pathExtension == "appex"
 
     static func outboxRootDirectory(for source: MobileIngestSource) throws -> URL {
         let container: URL
@@ -37,47 +33,47 @@ public enum OpenTrawlSharedContainer {
         "archive-token:" + RemoteArchiveEndpointConfiguration.originKey(for: url)
     }
 
-    // Only the app adopts an iCloud pairing. The extension must use the
-    // destination selected by the app, even during a change of credentials.
-    static func pairedArchiveURL(
-        credentialStore: any SecretCredentialStore = KeychainSecretCredentialStore(),
-        fallbackDefaults: UserDefaults = .standard
-    ) -> URL? {
-        let address = sharedDefaults().string(forKey: savedServerAddressKey)
-            ?? credentialStore.readSecret(account: savedServerAddressKeychainAccount)
-                .flatMap { String(data: $0, encoding: .utf8) }
-            ?? fallbackDefaults.string(forKey: savedServerAddressKey)
-        guard let address,
+    static func pairedArchiveURL() -> URL? {
+        guard !inShareExtension,
+              let address = UserDefaults.standard.string(forKey: savedServerAddressKey),
               let url = RemoteArchiveEndpointConfiguration.normalizedServerBaseURL(from: address),
               RemoteArchiveEndpointConfiguration.usesEncryptedOrLoopbackTransport(for: url),
               url.user == nil, url.password == nil else { return nil }
         return url
     }
 
-    public static func loadPairedEndpointConfiguration(
-        credentialStore: any SecretCredentialStore = KeychainSecretCredentialStore(),
-        fallbackDefaults: UserDefaults = .standard
+    static func appEndpoint(
+        credentialStore: any SecretCredentialStore = KeychainSecretCredentialStore()
     ) -> RemoteArchiveEndpointConfiguration? {
-        if let url = pairedArchiveURL(credentialStore: credentialStore, fallbackDefaults: fallbackDefaults),
-           let tokenData = credentialStore.readSecret(account: tokenAccount(for: url)),
-           let token = String(data: tokenData, encoding: .utf8),
-           !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return RemoteArchiveEndpointConfiguration(serverBaseURL: url, bearerToken: token)
-        }
-        return nil
+        guard let url = pairedArchiveURL(),
+              let data = credentialStore.readSecret(account: tokenAccount(for: url)),
+              let token = String(data: data, encoding: .utf8), !token.isEmpty else { return nil }
+        return RemoteArchiveEndpointConfiguration(serverBaseURL: url, bearerToken: token)
+    }
+}
+
+/// One device-only Keychain item keeps the URL, writer and upload credential
+/// together when the app changes pairing while the extension is running.
+struct InboxUploadCredential: Codable, Equatable {
+    let archive: URL
+    let writerID: String
+    let token: String
+
+    private static let account = "inbox-upload"
+    private static let keychain = KeychainSecretCredentialStore.inbox
+
+    static func load() -> Self? {
+        guard let data = keychain.readSecret(account: account) else { return nil }
+        return try? PropertyListDecoder().decode(Self.self, from: data)
     }
 
-    public static func mirrorServerAddressToSharedDefaults(
-        _ address: String,
-        credentialStore: any SecretCredentialStore = KeychainSecretCredentialStore()
-    ) {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            UserDefaults(suiteName: appGroupIdentifier)?.removeObject(forKey: savedServerAddressKey)
-            credentialStore.deleteSecret(account: savedServerAddressKeychainAccount)
-        } else {
-            UserDefaults(suiteName: appGroupIdentifier)?.set(trimmed, forKey: savedServerAddressKey)
-            _ = credentialStore.writeSecret(Data(trimmed.utf8), account: savedServerAddressKeychainAccount)
-        }
+    func save() throws {
+        let data = try PropertyListEncoder().encode(self)
+        guard Self.keychain.writeSecret(data, account: Self.account) == errSecSuccess,
+              Self.load() == self else { throw CocoaError(.fileWriteNoPermission) }
+    }
+
+    static func clear() {
+        keychain.deleteSecret(account: account)
     }
 }

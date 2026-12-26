@@ -680,13 +680,17 @@ func (handler *agentMCPHTTPHandler) ServeHTTP(response http.ResponseWriter, requ
 			return
 		}
 		handler.handleRemoteAppRequest(response, request, scope)
-	case remoteAppIngestHealthPath, remoteAppIngestRemindersPath, remoteAppIngestInboxPath, remoteAppIngestLocationPath:
+	case remoteAppIssueIngestTokenPath, remoteAppIngestHealthPath, remoteAppIngestRemindersPath, remoteAppIngestInboxPath, remoteAppIngestLocationPath:
 		if !handler.allowRemoteAppRoutes {
 			writeMCPHTTPError(response, http.StatusNotFound, "no such endpoint; use POST /mcp")
 			return
 		}
 		scope, ok := handler.authenticateRequest(response, request)
 		if !ok {
+			return
+		}
+		if request.URL.Path == remoteAppIssueIngestTokenPath {
+			handler.handleIssueIngestToken(response, request, scope)
 			return
 		}
 		if request.Method == http.MethodGet {
@@ -752,18 +756,24 @@ func (handler *agentMCPHTTPHandler) authenticateRequest(
 	if !hasBearer {
 		return writeUnauthorized("send Authorization: Bearer <token> or sign in with OAuth 2.1")
 	}
-	token, err := findActiveAgentAccessToken(handler.service.stateRoot, bearerToken)
-	if err != nil {
-		return writeUnauthorized(errAgentAccessTokenNotRecognised.Error())
-	}
 	requiredSurface := handler.surface
 	if requiredSurface == "" {
 		requiredSurface = agentAccessTokenSurfaceLocal
 	}
-	if !token.allowsSurface(requiredSurface) {
+	if requiredSurface == agentAccessTokenSurfaceLocal && strings.HasPrefix(bearerToken, ingestBearerTokenPrefix) {
+		scope, err := findIngestScope(handler.service.stateRoot, bearerToken)
+		if err != nil {
+			return writeUnauthorized(errAgentAccessTokenNotRecognised.Error())
+		}
+		return scope, true
+	}
+	token, err := findActiveAgentAccessToken(handler.service.stateRoot, bearerToken)
+	if err != nil || !token.allowsSurface(requiredSurface) {
 		return writeUnauthorized(errAgentAccessTokenNotRecognised.Error())
 	}
-	return token.agentSourceScope(), true
+	scope := token.agentSourceScope()
+	scope.pairingHash = token.BearerTokenSHA256
+	return scope, true
 }
 
 func writeMCPHTTPError(response http.ResponseWriter, statusCode int, message string) {

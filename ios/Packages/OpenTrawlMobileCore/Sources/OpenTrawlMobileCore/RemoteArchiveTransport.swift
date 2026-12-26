@@ -27,144 +27,78 @@ public protocol SecretCredentialStore: Sendable {
     func deleteSecret(account: String)
 }
 
-/// Keychain store using `AfterFirstUnlockThisDeviceOnly` so background syncs
-/// and the iOS Share Extension can authenticate to the user's home archive
-/// even while the iPhone screen is locked.
-///
-/// When `sharedAccessGroupSuffix` is configured, reads check the shared access
-/// group first and fall back to the default app keychain (preserving existing
-/// pairings seamlessly), and writes mirror into the shared group when entitled.
+/// Every operation names an access group. An unqualified Keychain read or
+/// update can match an item in *any* group the process is entitled to use.
 public struct KeychainSecretCredentialStore: SecretCredentialStore {
-    private let serviceIdentifier: String
-    private let sharedAccessGroupSuffix: String?
+    private static let appPrefix = Bundle.main.object(forInfoDictionaryKey: "OpenTrawlKeychainPrefix") as? String
+    private let accessGroup: String?
+    private let service: String
 
-    public init(
-        serviceIdentifier: String = "org.opentrawl.ios",
-        sharedAccessGroupSuffix: String? = "org.opentrawl.shared"
-    ) {
-        self.serviceIdentifier = serviceIdentifier
-        self.sharedAccessGroupSuffix = sharedAccessGroupSuffix
+    public init() {
+        self.init(group: Self.appPrefix.map { $0 + "org.opentrawl.ios" }, service: "org.opentrawl.ios")
+    }
+
+    private init(group: String?, service: String) {
+        self.accessGroup = group
+        self.service = service
+    }
+
+    static let inbox = KeychainSecretCredentialStore(
+        group: OpenTrawlSharedContainer.appGroupIdentifier, service: "org.opentrawl.ios.share"
+    )
+
+    private func query(account: String) -> [String: Any]? {
+        guard let accessGroup else { return nil }
+        return [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccessGroup as String: accessGroup,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false,
+        ]
     }
 
     public func readSecret(account: String) -> Data? {
-        if let accessGroup = resolvedSharedAccessGroup(),
-           let shared = readSingleSecret(account: account, accessGroup: accessGroup) {
-            return shared
-        }
-        return readSingleSecret(account: account, accessGroup: nil)
+        guard var query = query(account: account) else { return nil }
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        return result as? Data
     }
 
     @discardableResult
     public func writeSecret(_ data: Data, account: String) -> OSStatus {
-        let primaryStatus = writeSingleSecret(data, account: account, accessGroup: nil)
-        if let accessGroup = resolvedSharedAccessGroup() {
-            let sharedStatus = writeSingleSecret(data, account: account, accessGroup: accessGroup)
-            if primaryStatus == errSecSuccess || sharedStatus == errSecSuccess {
-                return errSecSuccess
-            }
-            return sharedStatus
-        }
-        return primaryStatus
-    }
-
-    public func deleteSecret(account: String) {
-        deleteSingleSecret(account: account, accessGroup: nil)
-        if let accessGroup = resolvedSharedAccessGroup() {
-            deleteSingleSecret(account: account, accessGroup: accessGroup)
-        }
-    }
-
-    /// Mirrors an existing default-keychain secret into the shared keychain
-    /// access group so app extensions (such as the Share Sheet) can read it.
-    public func mirrorSecretToSharedGroupIfPresent(account: String) {
-        guard let accessGroup = resolvedSharedAccessGroup() else { return }
-        if readSingleSecret(account: account, accessGroup: accessGroup) != nil {
-            return
-        }
-        if let existing = readSingleSecret(account: account, accessGroup: nil) {
-            _ = writeSingleSecret(existing, account: account, accessGroup: accessGroup)
-        }
-    }
-
-    private func readSingleSecret(account: String, accessGroup: String?) -> Data? {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceIdentifier,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        if let accessGroup {
-            query[kSecAttrAccessGroup as String] = accessGroup
-        }
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess else { return nil }
-        return result as? Data
-    }
-
-    private func writeSingleSecret(_ data: Data, account: String, accessGroup: String?) -> OSStatus {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceIdentifier,
-            kSecAttrAccount as String: account,
-        ]
-        if let accessGroup {
-            query[kSecAttrAccessGroup as String] = accessGroup
-        }
+        guard var query = query(account: account) else { return errSecMissingEntitlement }
         let attributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-        if updateStatus != errSecItemNotFound {
-            return updateStatus
-        }
-        var insertItem = query
-        insertItem.merge(attributes) { _, updated in updated }
-        return SecItemAdd(insertItem as CFDictionary, nil)
+        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        guard status == errSecItemNotFound else { return status }
+        query.merge(attributes) { _, updated in updated }
+        return SecItemAdd(query as CFDictionary, nil)
     }
 
-    private func deleteSingleSecret(account: String, accessGroup: String?) {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceIdentifier,
-            kSecAttrAccount as String: account,
-        ]
-        if let accessGroup {
-            query[kSecAttrAccessGroup as String] = accessGroup
-        }
+    public func deleteSecret(account: String) {
+        guard let query = query(account: account) else { return }
         SecItemDelete(query as CFDictionary)
     }
 
-    /// Resolves the app's team prefix at runtime from a probe keychain entry
-    /// without hardcoding any Apple Team ID in source code.
-    private func resolvedSharedAccessGroup() -> String? {
-        guard let suffix = sharedAccessGroupSuffix, !suffix.isEmpty else { return nil }
-        let probeAccount = "opentrawl-access-group-probe"
-        let probeQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceIdentifier,
-            kSecAttrAccount as String: probeAccount,
-            kSecReturnAttributes as String: true,
-        ]
-        var result: AnyObject?
-        var status = SecItemCopyMatching(probeQuery as CFDictionary, &result)
-        if status == errSecItemNotFound {
-            var addQuery = probeQuery
-            addQuery[kSecValueData as String] = Data("1".utf8)
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            status = SecItemAdd(addQuery as CFDictionary, &result)
+    // Earlier builds mirrored local credentials into the Mac pairing group.
+    // Preserve a mirror-only pairing before removing the local copies. The
+    // synchronisable iCloud pairing uses a different service and is untouched.
+    func retireLocalMirror(account: String) {
+        guard let prefix = Self.appPrefix else { return }
+        let mirror = Self(group: prefix + ICloudPairingStore.defaultSharedAccessGroupSuffix, service: service)
+        if let token = mirror.readSecret(account: account) {
+            if readSecret(account: account) == nil {
+                guard writeSecret(token, account: account) == errSecSuccess else { return }
+            }
+            mirror.deleteSecret(account: account)
         }
-        guard status == errSecSuccess,
-              let dict = result as? [String: Any],
-              let fullGroup = dict[kSecAttrAccessGroup as String] as? String,
-              let dotIndex = fullGroup.firstIndex(of: ".") else {
-            return nil
-        }
-        let prefix = fullGroup[..<dotIndex]
-        guard !prefix.isEmpty else { return nil }
-        return "\(prefix).\(suffix)"
+        mirror.deleteSecret(account: "archive-server-address")
+        deleteSecret(account: "archive-server-address")
     }
 }
 
