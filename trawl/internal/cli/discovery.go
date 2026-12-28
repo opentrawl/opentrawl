@@ -20,7 +20,7 @@ type InstalledTrawler struct {
 // standalone plugins into the installed trawler model.
 func discoverInstalledTrawlers(ctx context.Context) []InstalledTrawler {
 	if serving, isAgentRequest := agentServingContextFrom(ctx); isAgentRequest {
-		return serving.agentSourceScope.installedTrawlersAllowed(serving.installedTrawlersDiscoveredAtServerStart)
+		return serving.scopedTrawlers.installedTrawlers
 	}
 	return buildRegisteredTrawlerManifestSnapshotForContext(ctx, "").installedTrawlers
 }

@@ -72,10 +72,8 @@ func (handler *agentMCPHTTPHandler) handleRemoteAppStatus(
 	scope agentSourceScope,
 ) {
 	agentRuntime := handler.service.newAgentRequestRuntime(request.Context(), scope)
-	scopedSnapshot := scope.registeredTrawlerManifestSnapshotAllowed(
-		handler.service.registeredTrawlerManifestSnapshotAtServerStart,
-	)
-	statusResponse := agentRuntime.appStatusResponse(agentRuntime.ctx, scopedSnapshot)
+	serving, _ := agentServingContextFrom(agentRuntime.ctx)
+	statusResponse := agentRuntime.appStatusResponse(agentRuntime.ctx, serving.scopedTrawlers)
 	writeAppProtobufHTTPResponse(response, statusResponse)
 }
 

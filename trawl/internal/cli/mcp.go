@@ -365,7 +365,7 @@ func (c *McpCmd) Run(r *Runtime) error {
 }
 
 func (c *McpCmd) runStdio(r *Runtime) error {
-	service := newAgentArchiveService(r.ctx, r.stateRoot)
+	service := newAgentArchiveService(r.stateRoot)
 	bearerToken := strings.TrimSpace(os.Getenv(agentAccessTokenEnvironmentKey))
 	var resolveScope mcpScopeResolver
 	if bearerToken != "" {
@@ -380,7 +380,7 @@ func (c *McpCmd) runStdio(r *Runtime) error {
 			return token.agentSourceScope(), nil
 		}
 	} else {
-		allSourcesAllowed, allowedSourceIdentities, err := r.resolveAllowedSources(service.installedTrawlersDiscoveredAtServerStart, c.Sources)
+		allSourcesAllowed, allowedSourceIdentities, err := r.resolveAllowedSources(buildRegisteredTrawlerManifestSnapshotForContext(r.ctx, r.stateRoot).installedTrawlers, c.Sources)
 		if err != nil {
 			return err
 		}
@@ -393,8 +393,8 @@ func (c *McpCmd) runStdio(r *Runtime) error {
 }
 
 func (c *McpCmd) runRelay(r *Runtime) error {
-	service := newAgentArchiveService(r.ctx, r.stateRoot)
-	sourceNames := discoveredSourceNames(service)
+	service := newAgentArchiveService(r.stateRoot)
+	sourceNames := discoveredSourceNames(r)
 	relayOrigin, err := resolveRelayDeviceOrigin(r.stateRoot, c.RelayDomain)
 	if err != nil {
 		return render.AgentAccessOperationFailed("Cannot resolve relay device identity: " + err.Error())
@@ -469,7 +469,7 @@ func (c *McpCmd) runHTTP(r *Runtime) error {
 	}
 	useTLS := tlsCertPath != ""
 
-	service := newAgentArchiveService(r.ctx, r.stateRoot)
+	service := newAgentArchiveService(r.stateRoot)
 	tailscaleHostName, tailscaleIPv4 := detectTailscaleIdentity(r.ctx)
 	listenAddress := strings.TrimSpace(c.Listen)
 	if c.Tailscale {
@@ -510,7 +510,7 @@ func (c *McpCmd) runHTTP(r *Runtime) error {
 	remoteArchiveBaseURL := scheme + "://" + net.JoinHostPort(advertisedHost, port)
 	mcpEndpointURL := remoteArchiveBaseURL + "/mcp"
 
-	sourceNames := discoveredSourceNames(service)
+	sourceNames := discoveredSourceNames(r)
 	oauthServer := newRemoteMCPOAuthServer(r.stateRoot, remoteArchiveBaseURL, agentAccessTokenSurfaceLocal, sourceNames)
 	var pairingCode string
 	var pairingExpires time.Time
@@ -586,9 +586,10 @@ func (c *McpCmd) runHTTP(r *Runtime) error {
 	return nil
 }
 
-func discoveredSourceNames(service *agentArchiveService) []string {
-	sourceNames := make([]string, 0, len(service.installedTrawlersDiscoveredAtServerStart))
-	for _, trawler := range service.installedTrawlersDiscoveredAtServerStart {
+func discoveredSourceNames(r *Runtime) []string {
+	installed := buildRegisteredTrawlerManifestSnapshotForContext(r.ctx, r.stateRoot).installedTrawlers
+	sourceNames := make([]string, 0, len(installed))
+	for _, trawler := range installed {
 		if trawler.TrawlerDiscoveryError == nil {
 			sourceNames = append(sourceNames, installedTrawlerIdentityText(trawler))
 		}
