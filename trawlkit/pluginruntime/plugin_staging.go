@@ -35,7 +35,8 @@ func (digest *PluginExecutableSHA256) UnmarshalText(text []byte) error {
 // to stage under <stateRoot>/plugins/<plugin_id>/.
 type StageExternalPluginRequest struct {
 	SourceExecutablePath       string
-	ExpectedSHA256             *PluginExecutableSHA256
+	ExpectedSHA256             PluginExecutableSHA256
+	CheckSourceAccess          func(*trawlkit.RegisteredTrawlerIdentity) error
 	ApprovedReadPaths          []string
 	ApprovedNetworkHosts       []string
 	ApprovedSelfHostedHosts    []*plugincontract.SelfHostedNetworkHostApproval
@@ -99,7 +100,7 @@ func StageExternalPluginExecutable(
 	if err != nil {
 		return StagedExternalPluginOutcome{}, err
 	}
-	inspected, err := InspectExternalPluginExecutable(ctx, req.SourceExecutablePath, req.ExpectedSHA256, reservedBuiltInIDs)
+	inspected, err := InspectExternalPluginExecutable(ctx, req.SourceExecutablePath, &req.ExpectedSHA256, reservedBuiltInIDs)
 	if err != nil {
 		return StagedExternalPluginOutcome{}, err
 	}
@@ -108,6 +109,13 @@ func StageExternalPluginExecutable(
 	digestHex := inspected.GetExecutableSha256Hex()
 	trustRecord, err := buildValidatedPluginTrustRecord(pluginID, digestHex, req)
 	if err != nil {
+		return StagedExternalPluginOutcome{}, err
+	}
+
+	if req.CheckSourceAccess == nil {
+		return StagedExternalPluginOutcome{}, errors.New("plugin installation requires a source access check")
+	}
+	if err := req.CheckSourceAccess(manifestResp.GetRegisteredTrawlerManifest().GetRegisteredTrawler()); err != nil {
 		return StagedExternalPluginOutcome{}, err
 	}
 
@@ -266,14 +274,22 @@ func buildValidatedPluginTrustRecord(
 		}
 		record.ApprovedAuthOrigins = append(record.ApprovedAuthOrigins, "https://"+strings.ToLower(parsed.Host))
 	}
-	if override := strings.TrimSpace(req.ApprovedArchiveDirOverride); override != "" {
-		absOverride, err := filepath.Abs(override)
-		if err != nil {
-			return nil, fmt.Errorf("approved archive directory %q: %w", override, err)
-		}
-		record.ApprovedArchiveDirectoryOverride = absOverride
+	override, err := ResolvePluginArchiveDirectoryOverride(req.ApprovedArchiveDirOverride)
+	if err != nil {
+		return nil, err
 	}
+	record.ApprovedArchiveDirectoryOverride = override
 	return record, nil
+}
+
+func ResolvePluginArchiveDirectoryOverride(override string) (string, error) {
+	if override == "" {
+		return "", nil
+	}
+	if strings.TrimSpace(override) != override {
+		return "", fmt.Errorf("invalid archive directory %q", override)
+	}
+	return filepath.Abs(override)
 }
 
 func stageInspectedPluginBinary(sourcePath, destinationPath, expectedSHA256 string) error {

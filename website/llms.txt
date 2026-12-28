@@ -14,7 +14,7 @@ OpenTrawl runs locally on the user's Mac with no OpenTrawl servers, no account, 
 - [Full LLM Reference](https://opentrawl.sh/llms-full.txt): Complete CLI, architecture, 11-source, and plugin reference for the current release
 - [Apps & Plugins](https://opentrawl.sh/plugins.html): Built-in sources, standalone plugins, and the plugin authoring prompt
 - [Privacy & Encryption](https://opentrawl.sh/security.html): Local privacy boundary today and planned end-to-end encrypted sync and cloud tiers
-- [Plugin Authoring Skill](https://raw.githubusercontent.com/opentrawl/opentrawl/main/skills/build-trawl-plugin/SKILL.md): Build and install standalone external plugins with `trawl plugin install`
+- [Plugin Authoring Skill](https://raw.githubusercontent.com/opentrawl/opentrawl/main/trawl/internal/cli/skill/build-trawl-plugin/SKILL.md): Build and install standalone external plugins with `trawl plugin install`
 - [Vision](https://github.com/opentrawl/opentrawl/blob/main/docs/vision.md): Product direction, Bitter Lesson substrate principles, and privacy levels
 - [Trawler Control Contract](https://github.com/opentrawl/opentrawl/blob/main/docs/contract.md): Protobuf boundary, typed records, links, and output rules
 
@@ -35,7 +35,7 @@ OpenTrawl runs locally on the user's Mac with no OpenTrawl servers, no account, 
 ## Quick CLI Surface (v0.1.21)
 
 - Core read-only CLI: `trawl status`, `trawl search`, `trawl open LINK`, `trawl around TARGET`, `trawl who NAME`, `trawl conversations`, `trawl messages --conversation=LINK`
-- Source & power commands: `trawl update`, `trawl semantic status|enable|build|disable`, `trawl plugin list|install|remove`, `trawl index status|rebuild`
+- Source & power commands: `trawl update`, `trawl semantic status|enable|build|disable`, `trawl plugin discover|list|inspect|install|remove`, `trawl index status|rebuild`
 
 ## Optional
 

@@ -181,7 +181,7 @@ func ExecuteTrawlerWire(args []string) int {
 // protobuf worker process invoked via trawlkit.HiddenBundledPluginWorkerSubcommand.
 func ExecuteBundledPluginWorker(args []string) int {
 	if len(args) != 1 {
-		return pluginruntime.ServeBundledPluginWorkerError(
+		return pluginruntime.ReportPluginStartupFailure(
 			fmt.Errorf("bundled plugin worker requires one plugin identifier, got %d arguments", len(args)),
 		)
 	}
@@ -191,5 +191,5 @@ func ExecuteBundledPluginWorker(args []string) int {
 			return registration.ServeBundledPluginWorker()
 		}
 	}
-	return pluginruntime.ServeBundledPluginWorkerError(fmt.Errorf("unknown bundled plugin %q", pluginID))
+	return pluginruntime.ReportPluginStartupFailure(fmt.Errorf("unknown bundled plugin %q", pluginID))
 }

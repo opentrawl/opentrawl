@@ -39,7 +39,6 @@ type ExternalPluginTrawlerConfig struct {
 	DiscoveryOrigin  PluginDiscoveryOrigin
 	Manifest         *plugincontract.PluginManifestResponse
 	TrustRecord      *plugincontract.PluginTrustRecord
-	SecretStore      secrets.PluginSecretStore
 }
 
 // ExternalPluginTrawler adapts one sandboxed plugin worker (either a bundled
@@ -52,7 +51,6 @@ type ExternalPluginTrawler struct {
 	discoveryOrigin  PluginDiscoveryOrigin
 	manifest         *plugincontract.PluginManifestResponse
 	trustRecord      *plugincontract.PluginTrustRecord
-	secretStore      secrets.PluginSecretStore
 }
 
 type externalPluginIndexExportingTrawler struct {
@@ -79,7 +77,6 @@ func NewExternalPluginTrawler(cfg ExternalPluginTrawlerConfig) trawlkit.Trawler 
 		discoveryOrigin:  cfg.DiscoveryOrigin,
 		manifest:         proto.Clone(cfg.Manifest).(*plugincontract.PluginManifestResponse),
 		trustRecord:      cloneTrustRecord(cfg.TrustRecord),
-		secretStore:      cfg.SecretStore,
 	}
 	if base.manifest.GetDeclaredCapabilities().GetSupportsArchiveIndexChangeExport() {
 		return &externalPluginIndexExportingTrawler{ExternalPluginTrawler: base}
@@ -778,7 +775,7 @@ func (p *ExternalPluginTrawler) invokeMutatingOperationWithExtraReadPaths(
 	readOnlyFiles, readOnlyDirs := p.effectiveMutatingReadPaths(string(paths.TrawlerConfigurationPath))
 	readOnlyFiles = append(readOnlyFiles, extraReadFiles...)
 	readOnlyDirs = append(readOnlyDirs, extraReadDirs...)
-	secretBroker, err := p.effectiveSecretBroker()
+	secretBroker, err := p.effectiveSecretBroker(opts.StateRoot)
 	if err != nil {
 		return pluginInvocationOutcome{}, err
 	}
@@ -855,7 +852,7 @@ func (p *ExternalPluginTrawler) effectiveMutatingReadPaths(configPath string) (f
 	return files, dirs
 }
 
-func (p *ExternalPluginTrawler) effectiveSecretBroker() (*secrets.PluginSecretBroker, error) {
+func (p *ExternalPluginTrawler) effectiveSecretBroker(stateRoot string) (*secrets.PluginSecretBroker, error) {
 	var readKeys, writeKeys []string
 	if p.discoveryOrigin.TrustsDeclaredCapabilities() {
 		readKeys = append(readKeys, p.manifest.GetDeclaredCapabilities().GetDeclaredReadSecretKeys()...)
@@ -868,7 +865,11 @@ func (p *ExternalPluginTrawler) effectiveSecretBroker() (*secrets.PluginSecretBr
 	if len(readKeys) == 0 && len(writeKeys) == 0 {
 		return nil, nil
 	}
-	return secrets.NewPluginSecretBroker(p.secretStore, p.pluginIdentifier, readKeys, writeKeys)
+	store, err := secrets.NewPlatformPluginSecretStore(stateRoot)
+	if err != nil {
+		return nil, err
+	}
+	return secrets.NewPluginSecretBroker(store, p.pluginIdentifier, readKeys, writeKeys)
 }
 
 func (p *ExternalPluginTrawler) effectiveAuthOrigins() []string {

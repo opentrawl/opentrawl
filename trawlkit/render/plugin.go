@@ -83,14 +83,26 @@ func (output TrawlCommandOutput) WriteExternalPluginList(list ExternalPluginList
 	}, rows, 4)
 }
 
+type ExternalPluginSourceAccess struct {
+	ArchiveDirectory          string
+	ReplacesInstalledPlugin   bool
+	ExistingSourceDirectories []string
+	Indexed                   bool
+	SourceAgents              []string
+	AllSourceAgents           []string
+	RequiresReuseApproval     bool
+}
+
 // WriteExternalPluginInspection shows declarations, never an executable command.
-func (output TrawlCommandOutput) WriteExternalPluginInspection(inspected *plugincontract.CachedPluginManifestRecord, replacing bool) error {
+func (output TrawlCommandOutput) WriteExternalPluginInspection(inspected *plugincontract.CachedPluginManifestRecord, source ExternalPluginSourceAccess) error {
 	manifest := inspected.GetPluginManifest().GetRegisteredTrawlerManifest()
 	access := inspected.GetPluginManifest().GetDeclaredCapabilities()
 	rows := [][]string{
 		{"plugin", manifest.GetRegisteredTrawler().GetRegisteredTrawlerIdentity()},
 		{"display name", strconv.Quote(manifest.GetRegisteredTrawlerDisplayName())},
-		{"replaces installed plugin", strconv.FormatBool(replacing)},
+		{"replaces installed plugin", strconv.FormatBool(source.ReplacesInstalledPlugin)},
+		{"writable archive", strconv.Quote(source.ArchiveDirectory)},
+		{"existing search index", strconv.FormatBool(source.Indexed)},
 		{"sha256", inspected.GetExecutableSha256Hex()},
 		{"exports index", strconv.FormatBool(access.GetSupportsArchiveIndexChangeExport())},
 	}
@@ -98,6 +110,12 @@ func (output TrawlCommandOutput) WriteExternalPluginInspection(inspected *plugin
 		for _, request := range requests {
 			rows = append(rows, []string{label, strconv.Quote(request)})
 		}
+	}
+	add("existing source directory", source.ExistingSourceDirectories)
+	add("agent with source grant", source.SourceAgents)
+	add("agent with all sources", source.AllSourceAgents)
+	if source.RequiresReuseApproval {
+		rows = append(rows, []string{"approval required", "--reuse-source " + manifest.GetRegisteredTrawler().GetRegisteredTrawlerIdentity()})
 	}
 	add("changes archive", access.GetMutatingBespokeCommandNames())
 	rows = append(rows, []string{"one-time read", "file passed with --file on update or archive changes"})
@@ -107,6 +125,9 @@ func (output TrawlCommandOutput) WriteExternalPluginInspection(inspected *plugin
 	add("self-hosted", access.GetDeclaredSelfHostedNetworkHosts())
 	add("read secret", access.GetDeclaredReadSecretKeys())
 	add("write secret", access.GetDeclaredWriteSecretKeys())
+	if len(access.GetDeclaredReadSecretKeys())+len(access.GetDeclaredWriteSecretKeys()) > 0 {
+		rows = append(rows, []string{"secret scope", "includes existing values for this source in this state root"})
+	}
 	add("auth origin", access.GetDeclaredAuthOrigins())
 	if len(rows) == beforeGrants {
 		rows = append(rows, []string{"static requests", "none"})
@@ -158,7 +179,7 @@ func (output TrawlCommandOutput) WriteExternalPluginInstalled(installed External
 func (output TrawlCommandOutput) WriteExternalPluginRemoved(pluginIdentifier string) error {
 	writer := output.standardOutput
 	id := strings.TrimSpace(pluginIdentifier)
-	return writeLine(writer, "Removed staged plugin "+id+". Its local archive was kept.")
+	return writeLine(writer, "Removed staged plugin "+id+". Its archive, stored credentials and agent access were left unchanged.")
 }
 
 func fallbackText(value string, fallback string) string {

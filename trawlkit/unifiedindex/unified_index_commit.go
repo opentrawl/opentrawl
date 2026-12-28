@@ -25,6 +25,10 @@ const maximumIndexedBodyRuneCount = 1_000_000
 
 // OpenUnifiedIndexReadWrite opens <stateRoot>/index.db creating its schema if needed.
 func OpenUnifiedIndexReadWrite(ctx context.Context, stateRoot string) (*store.Store, error) {
+	// Concurrent first imports must finish switching the new database to WAL
+	// before another connection tries to initialise it.
+	indexWriteMutex.Lock()
+	defer indexWriteMutex.Unlock()
 	indexPath := ResolveIndexDatabasePath(stateRoot)
 	if err := os.MkdirAll(filepath.Dir(indexPath), 0o700); err != nil {
 		return nil, fmt.Errorf("create unified index directory: %w", err)

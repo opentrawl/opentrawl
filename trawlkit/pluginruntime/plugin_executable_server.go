@@ -51,9 +51,9 @@ func (registration BundledMultiCallPluginRegistration) ServeBundledPluginWorker(
 	return servePlugin(registration.Factory())
 }
 
-// ServeBundledPluginWorkerError writes a terminal plugin error frame to stdout
-// when multi-call worker dispatch receives invalid or unknown plugin arguments.
-func ServeBundledPluginWorkerError(err error) int {
+// ReportPluginStartupFailure writes a terminal plugin error frame to stdout
+// when a worker cannot construct a valid source.
+func ReportPluginStartupFailure(err error) int {
 	stdout, _ := output.ProcessOutputStreams()
 	writer := &serializedPluginFrameWriter{w: stdout}
 	return writeTerminalPluginError(writer, err)

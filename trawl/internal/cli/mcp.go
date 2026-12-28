@@ -302,7 +302,7 @@ func (service *agentArchiveService) handleMCPMessage(ctx context.Context, resolv
 				Extensions: &mcpInitializeExtensions{Skills: &mcpInitializeSkillsExtension{}},
 			},
 			ServerInfo:   mcpServerImplementationInfo{Name: mcpServerName, Version: Version},
-			Instructions: "OpenTrawl searches the user's own archives locally and read-only. Start with trawl_search, then trawl_open a result's link. This connection can read only the sources trawl_status lists. Read skill://opentrawl/SKILL.md for archive usage guidance and skill://personal-wiki/SKILL.md when building or refreshing a personal wiki.",
+			Instructions: "OpenTrawl searches the user's own archives locally and read-only. Start with trawl_search, then trawl_open a result's link. This connection can read only the sources trawl_status lists. Read skill://opentrawl/SKILL.md for archive usage guidance and skill://personal-wiki/SKILL.md when building or refreshing a personal wiki. For a new source read skill://build-trawl-plugin/SKILL.md.",
 		})
 		if err != nil {
 			return mcpErrorResponse(request.ID, mcpErrorCodeInvalidRequest, "result could not be encoded: "+err.Error())

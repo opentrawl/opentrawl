@@ -66,7 +66,7 @@ Maintenance, semantic search, plugins, and agent setup (only when asked):
 - `trawl update [TRAWLER...]` — refresh local archives from source apps or APIs
 - `trawl index status|rebuild` — inspect or rebuild unified `index.db`
 - `trawl semantic status|enable|build|disable` — manage optional Apple Silicon local hybrid semantic search (`semantic.db`)
-- `trawl plugin list|inspect|install|remove` — inspect requested access before installing a standalone plugin. To add a source, follow the [Go plugin skill](https://raw.githubusercontent.com/opentrawl/opentrawl/main/skills/build-trawl-plugin/SKILL.md).
+- `trawl plugin discover URL` lists commit-pinned GitHub plugin directories. Use `trawl skill --plugins` or `skill://build-trawl-plugin/SKILL.md` before building or installing a new source.
 - `trawl connect [AGENT] [--sources TRAWLERS] [--transport stdio|http] [--skill] [--write]` — preview exact MCP and `SKILL.md` config diffs and write scoped setup
 - `trawl mcp [--sources TRAWLERS] [--http] [--listen HOST:PORT]` — serve read-only MCP tools over stdio or Streamable HTTP
 - `trawl token create|list|revoke` — manage per-agent source-scoped MCP bearer tokens

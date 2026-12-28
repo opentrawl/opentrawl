@@ -11,8 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-
-	"github.com/opentrawl/opentrawl/trawlkit"
 )
 
 const (
@@ -25,7 +23,7 @@ const (
 )
 
 // EncryptedFilePluginSecretStore keeps plugin secrets in one AES-256-GCM
-// sealed file. It is the secret store on platforms without a native keychain.
+// sealed file for secondary archive roots and platforms without a keychain.
 //
 // The key lives in a separate 0600 file outside the OpenTrawl state root, so
 // copying, backing up or syncing the state root never carries readable
@@ -49,13 +47,7 @@ func NewEncryptedFilePluginSecretStore(encryptedSecretFilePath, secretFileKeyPat
 	}
 }
 
-// DefaultEncryptedFilePluginSecretStore uses $OPENTRAWL_STATE_ROOT/.secrets.enc
-// and the key in the user configuration directory.
-func DefaultEncryptedFilePluginSecretStore() (*EncryptedFilePluginSecretStore, error) {
-	stateRoot, err := trawlkit.ResolveStateRoot("")
-	if err != nil {
-		return nil, err
-	}
+func encryptedFilePluginSecretStore(stateRoot string) (*EncryptedFilePluginSecretStore, error) {
 	userConfigurationDirectory, err := os.UserConfigDir()
 	if err != nil {
 		return nil, fmt.Errorf("find user configuration directory for the secret key: %w", err)

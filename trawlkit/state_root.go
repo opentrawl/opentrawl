@@ -10,6 +10,7 @@ import (
 )
 
 const StateRootEnvironment = "OPENTRAWL_STATE_ROOT"
+const DefaultStateDirectoryName = ".opentrawl"
 
 // ResolveStateRoot returns the one root for OpenTrawl-owned archives,
 // configuration and logs. Source databases continue to resolve from the real
@@ -27,7 +28,7 @@ func ResolveStateRoot(explicit string) (string, error) {
 			if err != nil || strings.TrimSpace(home) == "" {
 				return "", fmt.Errorf("resolve home for OpenTrawl state: %w", err)
 			}
-			root = filepath.Join(home, ".opentrawl")
+			root = filepath.Join(home, DefaultStateDirectoryName)
 		}
 	}
 	root = filepath.Clean(config.ExpandHome(root))

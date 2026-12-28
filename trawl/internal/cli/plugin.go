@@ -1,37 +1,44 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
+	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/pluginruntime"
 	plugincontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/plugin"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
+	"github.com/opentrawl/opentrawl/trawlkit/unifiedindex"
 )
 
 type PluginCmd struct {
-	Inspect PluginInspectCmd `cmd:"" help:"Show the executable hash and requested access without installing"`
-	List    PluginListCmd    `cmd:"" default:"withargs" help:"List bundled and external plugins"`
-	Install PluginInstallCmd `cmd:"" help:"Stage a standalone plugin executable and pin its hash and capabilities"`
-	Remove  PluginRemoveCmd  `cmd:"" help:"Remove a staged standalone plugin; keep its archive"`
+	Discover PluginDiscoverCmd `cmd:"" help:"List plugin source directories at a public GitHub URL"`
+	Inspect  PluginInspectCmd  `cmd:"" help:"Show the executable hash and requested access without installing"`
+	List     PluginListCmd     `cmd:"" default:"withargs" help:"List bundled and external plugins"`
+	Install  PluginInstallCmd  `cmd:"" help:"Stage a standalone plugin executable and pin its hash and capabilities"`
+	Remove   PluginRemoveCmd   `cmd:"" help:"Remove a staged standalone plugin; keep its archive"`
 }
 
 type PluginListCmd struct{}
 
 type PluginInspectCmd struct {
-	Path string `arg:"" name:"path" help:"Path to standalone plugin executable"`
+	Path       string `arg:"" name:"path" help:"Path to standalone plugin executable"`
+	ArchiveDir string `name:"archive-dir" placeholder:"DIR" help:"Inspect the archive directory to use at install time"`
 }
 
 type PluginInstallCmd struct {
-	SHA256 *pluginruntime.PluginExecutableSHA256 `name:"sha256" placeholder:"DIGEST" help:"Require the exact SHA-256 shown by plugin inspect"`
+	SHA256      pluginruntime.PluginExecutableSHA256 `required:"" name:"sha256" placeholder:"DIGEST" help:"Exact SHA-256 shown by plugin inspect"`
+	ReuseSource string                               `name:"reuse-source" placeholder:"ID" help:"Approve reuse of this source's state and existing agent access"`
 
 	Path             string   `arg:"" name:"path" help:"Path to standalone plugin executable"`
 	AllowHost        []string `sep:"none" name:"allow-host" placeholder:"HOST:PORT" help:"Approve an outbound public HTTPS host and port"`
 	AllowSelfHosted  []string `sep:"none" name:"allow-self-hosted" placeholder:"HOST:PORT=CIDR" help:"Approve an outbound self-hosted HTTPS host on explicit IP ranges"`
 	AllowReadPath    []string `sep:"none" name:"allow-read-path" placeholder:"PATH" help:"Approve a read-only file or directory path"`
-	AllowReadSecret  []string `sep:"none" name:"allow-read-secret" placeholder:"KEY" help:"Approve a readable Keychain secret key"`
-	AllowWriteSecret []string `sep:"none" name:"allow-write-secret" placeholder:"KEY" help:"Approve a writable Keychain secret key"`
+	AllowReadSecret  []string `sep:"none" name:"allow-read-secret" placeholder:"KEY" help:"Approve a readable plugin secret key"`
+	AllowWriteSecret []string `sep:"none" name:"allow-write-secret" placeholder:"KEY" help:"Approve a writable plugin secret key"`
 	AllowAuthOrigin  []string `sep:"none" name:"allow-auth-origin" placeholder:"ORIGIN" help:"Approve an https:// authentication origin"`
 	ArchiveDir       string   `name:"archive-dir" placeholder:"DIR" help:"Override the plugin archive directory"`
 }
@@ -61,11 +68,76 @@ func (c *PluginInspectCmd) Run(r *Runtime) error {
 	if err != nil {
 		return render.ExternalPluginOperationFailed(err.Error())
 	}
-	replacing, err := pluginruntime.StagedPluginExists(r.stateRoot, inspected.GetPluginManifest().GetRegisteredTrawlerManifest().GetRegisteredTrawler())
+	access, err := r.pluginSourceAccess(inspected.GetPluginManifest().GetRegisteredTrawlerManifest().GetRegisteredTrawler(), c.ArchiveDir)
 	if err != nil {
 		return render.ExternalPluginOperationFailed(err.Error())
 	}
-	return r.output.WriteExternalPluginInspection(inspected, replacing)
+	return r.output.WriteExternalPluginInspection(inspected, access)
+}
+
+// Inspect and install check the same source, including access that survives removal.
+func (r *Runtime) pluginSourceAccess(source *trawlkit.RegisteredTrawlerIdentity, archiveDir string) (render.ExternalPluginSourceAccess, error) {
+	var access render.ExternalPluginSourceAccess
+	installed, err := pluginruntime.StagedPluginExists(r.stateRoot, source)
+	if err != nil {
+		return access, err
+	}
+	access.ReplacesInstalledPlugin = installed
+	id := trawlkit.RegisteredTrawlerIdentityText(source)
+	archiveDir, err = pluginruntime.ResolvePluginArchiveDirectoryOverride(archiveDir)
+	if err != nil {
+		return access, err
+	}
+	paths, base, err := trawlkit.ResolveExternalPluginArchivePathLayout(r.stateRoot, id, archiveDir)
+	if err != nil {
+		return access, err
+	}
+	access.ArchiveDirectory = paths.TrawlerArchiveDirectoryPath
+	for _, path := range []string{base, archiveDir} {
+		if path == "" {
+			continue
+		}
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return access, err
+		}
+		if !info.IsDir() {
+			return access, fmt.Errorf("plugin directory %q is not a directory", path)
+		}
+		access.ExistingSourceDirectories = append(access.ExistingSourceDirectories, path)
+	}
+	index, err := unifiedindex.OpenUnifiedIndexReadOnly(r.ctx, r.stateRoot, true)
+	if err != nil {
+		return access, err
+	}
+	if index != nil {
+		defer func() { _ = index.Close() }()
+		_, access.Indexed, err = unifiedindex.ReadTrawlerIndexCursor(r.ctx, index.DB(), id)
+		if err != nil {
+			return access, err
+		}
+	}
+	tokens, err := loadAgentAccessTokens(r.stateRoot)
+	if err != nil {
+		return access, fmt.Errorf("check existing agent access: %w", err)
+	}
+	for _, token := range tokens {
+		if token.RevokedTime != nil || !token.agentSourceScope().allowsSource(id) {
+			continue
+		}
+		// OAuth grants can renew after the current bearer token expires.
+		if token.AllSourcesAllowed {
+			access.AllSourceAgents = append(access.AllSourceAgents, token.AgentName)
+		} else {
+			access.SourceAgents = append(access.SourceAgents, token.AgentName)
+		}
+	}
+	access.RequiresReuseApproval = installed || access.Indexed || len(access.ExistingSourceDirectories) != 0 ||
+		len(access.SourceAgents) != 0 || len(access.AllSourceAgents) != 0
+	return access, nil
 }
 
 func (c *PluginInstallCmd) Run(r *Runtime) error {
@@ -77,22 +149,38 @@ func (c *PluginInstallCmd) Run(r *Runtime) error {
 		}
 		selfHostedApprovals = append(selfHostedApprovals, parsed)
 	}
-	outcome, err := pluginruntime.StageExternalPluginExecutable(
-		r.ctx,
-		r.stateRoot,
-		pluginruntime.StageExternalPluginRequest{
-			SourceExecutablePath:       c.Path,
-			ExpectedSHA256:             c.SHA256,
-			ApprovedReadPaths:          c.AllowReadPath,
-			ApprovedNetworkHosts:       c.AllowHost,
-			ApprovedSelfHostedHosts:    selfHostedApprovals,
-			ApprovedReadSecretKeys:     c.AllowReadSecret,
-			ApprovedWriteSecretKeys:    c.AllowWriteSecret,
-			ApprovedAuthOrigins:        c.AllowAuthOrigin,
-			ApprovedArchiveDirOverride: c.ArchiveDir,
+	request := pluginruntime.StageExternalPluginRequest{
+		SourceExecutablePath: c.Path,
+		ExpectedSHA256:       c.SHA256,
+		CheckSourceAccess: func(source *trawlkit.RegisteredTrawlerIdentity) error {
+			id := trawlkit.RegisteredTrawlerIdentityText(source)
+			if c.ReuseSource != "" && c.ReuseSource != id {
+				return fmt.Errorf("--reuse-source must match the inspected plugin ID %q", id)
+			}
+			access, err := r.pluginSourceAccess(source, c.ArchiveDir)
+			if err != nil {
+				return err
+			}
+			if access.RequiresReuseApproval && c.ReuseSource == "" {
+				return fmt.Errorf("review existing access and data for %q with trawl plugin inspect before approving --reuse-source %s", id, id)
+			}
+			return nil
 		},
-		builtInTrawlerSnapshot().reservedPluginIdentifiers(),
-	)
+		ApprovedReadPaths:          c.AllowReadPath,
+		ApprovedNetworkHosts:       c.AllowHost,
+		ApprovedSelfHostedHosts:    selfHostedApprovals,
+		ApprovedReadSecretKeys:     c.AllowReadSecret,
+		ApprovedWriteSecretKeys:    c.AllowWriteSecret,
+		ApprovedAuthOrigins:        c.AllowAuthOrigin,
+		ApprovedArchiveDirOverride: c.ArchiveDir,
+	}
+	// Keep grants stable from the reuse check until the new source is discoverable.
+	var outcome pluginruntime.StagedExternalPluginOutcome
+	err := withAgentAccessStoreLock(r.stateRoot, func() error {
+		var stageErr error
+		outcome, stageErr = pluginruntime.StageExternalPluginExecutable(r.ctx, r.stateRoot, request, builtInTrawlerSnapshot().reservedPluginIdentifiers())
+		return stageErr
+	})
 	if err != nil {
 		return render.ExternalPluginOperationFailed(err.Error())
 	}

@@ -128,7 +128,7 @@ func (r *Runtime) runTrawlerUpdateContext(
 ) (*updatecontract.TrawlerArchiveUpdateReport, error) {
 	executor := r.trawlerExecutor()
 	report, err := executor.Update(ctx, trawler.Trawler, trawlerArguments)
-	for err == nil && report.GetHasPendingMobileImports() {
+	for err == nil && report.GetHasPendingArchivePages() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -141,7 +141,7 @@ func (r *Runtime) runTrawlerUpdateContext(
 		removed := report.GetArchiveRecordCountRemovedByThisUpdate() + next.GetArchiveRecordCountRemovedByThisUpdate()
 		report = &updatecontract.TrawlerArchiveUpdateReport{
 			ArchiveRecordCountAddedByThisUpdate: &added, ArchiveRecordCountUpdatedByThisUpdate: &changed,
-			ArchiveRecordCountRemovedByThisUpdate: &removed, HasPendingMobileImports: next.GetHasPendingMobileImports(),
+			ArchiveRecordCountRemovedByThisUpdate: &removed, HasPendingArchivePages: next.GetHasPendingArchivePages(),
 		}
 	}
 	return report, err

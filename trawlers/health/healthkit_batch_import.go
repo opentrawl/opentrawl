@@ -265,7 +265,7 @@ func (app *App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutio
 		ArchiveRecordCountAddedByThisUpdate:   proto.Uint64(totalStats.totalAdded()),
 		ArchiveRecordCountUpdatedByThisUpdate: proto.Uint64(totalStats.totalUpdated()),
 		ArchiveRecordCountRemovedByThisUpdate: proto.Uint64(totalStats.recordsRemoved),
-		HasPendingMobileImports:               hasMore,
+		HasPendingArchivePages:                hasMore,
 	}, errors.Join(failures...)
 }
 

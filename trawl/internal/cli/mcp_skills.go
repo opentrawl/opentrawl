@@ -92,6 +92,7 @@ func mcpEmbeddedSkills() []mcpEmbeddedSkillRecord {
 		markdown string
 	}{
 		{uri: "skill://opentrawl/SKILL.md", markdown: canonicalOpenTrawlSkillMarkdown},
+		{uri: "skill://build-trawl-plugin/SKILL.md", markdown: pluginAuthoringSkill},
 		{uri: "skill://personal-wiki/SKILL.md", markdown: canonicalPersonalWikiSkillMarkdown},
 	}
 	records := make([]mcpEmbeddedSkillRecord, 0, len(sources))

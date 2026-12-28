@@ -27,9 +27,9 @@ type TrawlerArchiveUpdateReport struct {
 	ArchiveRecordCountUpdatedByThisUpdate *uint64                `protobuf:"varint,2,opt,name=archive_record_count_updated_by_this_update,json=archiveRecordCountUpdatedByThisUpdate,proto3,oneof" json:"archive_record_count_updated_by_this_update,omitempty"`
 	ArchiveRecordCountRemovedByThisUpdate *uint64                `protobuf:"varint,3,opt,name=archive_record_count_removed_by_this_update,json=archiveRecordCountRemovedByThisUpdate,proto3,oneof" json:"archive_record_count_removed_by_this_update,omitempty"`
 	// The next pass should run after committing the current search changes.
-	HasPendingMobileImports bool `protobuf:"varint,4,opt,name=has_pending_mobile_imports,json=hasPendingMobileImports,proto3" json:"has_pending_mobile_imports,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	HasPendingArchivePages bool `protobuf:"varint,4,opt,name=has_pending_archive_pages,json=hasPendingArchivePages,proto3" json:"has_pending_archive_pages,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *TrawlerArchiveUpdateReport) Reset() {
@@ -83,9 +83,9 @@ func (x *TrawlerArchiveUpdateReport) GetArchiveRecordCountRemovedByThisUpdate() 
 	return 0
 }
 
-func (x *TrawlerArchiveUpdateReport) GetHasPendingMobileImports() bool {
+func (x *TrawlerArchiveUpdateReport) GetHasPendingArchivePages() bool {
 	if x != nil {
-		return x.HasPendingMobileImports
+		return x.HasPendingArchivePages
 	}
 	return false
 }
@@ -94,12 +94,12 @@ var File_trawl_update_update_proto protoreflect.FileDescriptor
 
 const file_trawl_update_update_proto_rawDesc = "" +
 	"\n" +
-	"\x19trawl/update/update.proto\x12\ftrawl.update\"\x86\x04\n" +
+	"\x19trawl/update/update.proto\x12\ftrawl.update\"\x84\x04\n" +
 	"\x1aTrawlerArchiveUpdateReport\x12[\n" +
 	")archive_record_count_added_by_this_update\x18\x01 \x01(\x04H\x00R#archiveRecordCountAddedByThisUpdate\x88\x01\x01\x12_\n" +
 	"+archive_record_count_updated_by_this_update\x18\x02 \x01(\x04H\x01R%archiveRecordCountUpdatedByThisUpdate\x88\x01\x01\x12_\n" +
-	"+archive_record_count_removed_by_this_update\x18\x03 \x01(\x04H\x02R%archiveRecordCountRemovedByThisUpdate\x88\x01\x01\x12;\n" +
-	"\x1ahas_pending_mobile_imports\x18\x04 \x01(\bR\x17hasPendingMobileImportsB,\n" +
+	"+archive_record_count_removed_by_this_update\x18\x03 \x01(\x04H\x02R%archiveRecordCountRemovedByThisUpdate\x88\x01\x01\x129\n" +
+	"\x19has_pending_archive_pages\x18\x04 \x01(\bR\x16hasPendingArchivePagesB,\n" +
 	"*_archive_record_count_added_by_this_updateB.\n" +
 	",_archive_record_count_updated_by_this_updateB.\n" +
 	",_archive_record_count_removed_by_this_updateBCZAgithub.com/opentrawl/opentrawl/trawlkit/proto/trawl/update;updateb\x06proto3"
