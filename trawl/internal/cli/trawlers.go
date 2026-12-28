@@ -69,7 +69,7 @@ func buildRegisteredTrawlerManifestSnapshotForContext(ctx context.Context, state
 		installedTrawlers:               make([]InstalledTrawler, 0, len(trawlerFactories)),
 		registeredTrawlerCatalogEntries: make([]*federation.RegisteredTrawlerCatalogEntry, 0, len(trawlerFactories)),
 	}
-	seenRegisteredTrawlerIdentities := make(map[string]struct{}, len(trawlerFactories))
+	seenRegisteredTrawlerIdentities := reservedHostNames()
 	for factoryIndex, newTrawler := range trawlerFactories {
 		installedTrawler := installedTrawlerRunningInsideTrawl(newTrawler())
 		if installedTrawler.TrawlerDiscoveryError == nil {

@@ -202,7 +202,8 @@ from a newer binary.
 For other sources pass only the agreed flags from `plugin install --help`.
 Use `--allow-host` for public endpoints or `--allow-self-hosted` with exact IP
 ranges for private endpoints. Approve reads and writes to secret keys separately.
-Installation grants the flags you pass. Never copy a blanket set of grants.
+Repeat each flag for each grant. Installation grants the flags you pass.
+Never copy a blanket set of grants.
 
 Finish setup before the first update. Run the import yourself. Installation
 alone does not populate the index. Use a distinctive phrase from the original
@@ -216,8 +217,8 @@ record and copy the returned link verbatim.
 
 Run `"$trawl" open "$link"` with that result. Compare the opened content with
 the source. Repeat the import on unchanged input. Check the same link still
-opens without duplicates. Verify global
-search and, where used, the Mac app and the intended agent's `trawl_search`
+opens without duplicates. Verify global search and, where used, the Mac app
+and the intended agent's `trawl_search`
 and `trawl_open`. Check `trawl_status` on that connection. Never widen a
 restricted agent's scope to make a test pass. Report actual coverage and how
 the next refresh happens. On failure inspect `-vv` locally without sharing raw

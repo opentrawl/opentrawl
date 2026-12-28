@@ -100,6 +100,7 @@ type remoteMCPOAuthPendingClient struct {
 }
 
 type remoteMCPOAuthPendingConsent struct {
+	OfferedSources   []string
 	CSRFToken        string
 	ClientIdentifier string
 	ClientName       string
@@ -273,7 +274,6 @@ type remoteMCPOAuthServer struct {
 	stateRoot         string
 	fixedPublicOrigin string
 	surface           agentAccessTokenSurface
-	availableSources  []string
 	now               func() time.Time
 	cimdHTTPClient    *http.Client
 
@@ -285,9 +285,7 @@ type remoteMCPOAuthServer struct {
 	pairingFailuresByIP map[string][]time.Time
 }
 
-func newRemoteMCPOAuthServer(stateRoot, fixedPublicOrigin string, surface agentAccessTokenSurface, availableSources []string) *remoteMCPOAuthServer {
-	sortedSources := slices.Clone(availableSources)
-	slices.Sort(sortedSources)
+func newRemoteMCPOAuthServer(stateRoot, fixedPublicOrigin string, surface agentAccessTokenSurface) *remoteMCPOAuthServer {
 	if surface == "" {
 		surface = agentAccessTokenSurfaceLocal
 	}
@@ -295,7 +293,6 @@ func newRemoteMCPOAuthServer(stateRoot, fixedPublicOrigin string, surface agentA
 		stateRoot:           stateRoot,
 		fixedPublicOrigin:   strings.TrimRight(strings.TrimSpace(fixedPublicOrigin), "/"),
 		surface:             surface,
-		availableSources:    sortedSources,
 		now:                 time.Now,
 		cimdHTTPClient:      newSSRFProtectedCIMDHTTPClient(),
 		pendingClients:      map[string]remoteMCPOAuthPendingClient{},
@@ -555,12 +552,17 @@ func (server *remoteMCPOAuthServer) handleAuthorizeGet(response http.ResponseWri
 		redirectHost = parsedRedirect.Host
 	}
 
+	// A new consent form sees current installations. A submitted form can
+	// grant only sources that were on that form.
+	offeredSources := discoveredSourceNames(request.Context(), server.stateRoot)
+	slices.Sort(offeredSources)
 	now := server.now().UTC()
 	clientIP := requestRemoteIP(request)
 	server.mu.Lock()
 	server.pruneExpiredEphemeralStateLocked(now)
 	server.evictPendingConsentSlotIfNeededLocked(clientIP)
 	server.pendingConsents[csrfToken] = remoteMCPOAuthPendingConsent{
+		OfferedSources:   offeredSources,
 		CSRFToken:        csrfToken,
 		ClientIdentifier: clientRecord.ClientIdentifier,
 		ClientName:       clientRecord.ClientName,
@@ -579,8 +581,8 @@ func (server *remoteMCPOAuthServer) handleAuthorizeGet(response http.ResponseWri
 		ClientName:      clientRecord.ClientName,
 		RedirectHost:    redirectHost,
 		CSRFToken:       csrfToken,
-		Sources:         server.availableSources,
-		SelectedSources: selectedSourcesMap(server.availableSources),
+		Sources:         offeredSources,
+		SelectedSources: selectedSourcesMap(offeredSources),
 	})
 }
 
@@ -654,7 +656,7 @@ func (server *remoteMCPOAuthServer) handleAuthorizePost(response http.ResponseWr
 			ClientName:      pending.ClientName,
 			RedirectHost:    pending.RedirectHost,
 			CSRFToken:       pending.CSRFToken,
-			Sources:         server.availableSources,
+			Sources:         pending.OfferedSources,
 			SelectedSources: selectedSourcesMap(selectedSources),
 			ErrorMessage:    "Pairing code does not match the code shown on your Mac.",
 		})
@@ -663,7 +665,7 @@ func (server *remoteMCPOAuthServer) handleAuthorizePost(response http.ResponseWr
 
 	allowedSources := make([]string, 0, len(selectedSources))
 	for _, candidate := range selectedSources {
-		if slices.Contains(server.availableSources, candidate) && !slices.Contains(allowedSources, candidate) {
+		if slices.Contains(pending.OfferedSources, candidate) && !slices.Contains(allowedSources, candidate) {
 			allowedSources = append(allowedSources, candidate)
 		}
 	}
@@ -673,7 +675,7 @@ func (server *remoteMCPOAuthServer) handleAuthorizePost(response http.ResponseWr
 			ClientName:      pending.ClientName,
 			RedirectHost:    pending.RedirectHost,
 			CSRFToken:       pending.CSRFToken,
-			Sources:         server.availableSources,
+			Sources:         pending.OfferedSources,
 			SelectedSources: map[string]bool{},
 			ErrorMessage:    "Select at least one source to share.",
 		})

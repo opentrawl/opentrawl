@@ -327,7 +327,7 @@ func validateDiscoveredPluginIdentity(
 		return fmt.Errorf("staged plugin directory %q does not match manifest identity %q", candidate.expectedPluginID, pluginID)
 	}
 	if _, collides := reservedBuiltInIDs[pluginID]; collides {
-		return fmt.Errorf("external plugin identity %q collides with a built-in trawler", pluginID)
+		return fmt.Errorf("external plugin identity %q collides with a built-in trawler or reserved host name", pluginID)
 	}
 	return nil
 }

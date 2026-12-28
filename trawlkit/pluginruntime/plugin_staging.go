@@ -73,7 +73,7 @@ func InspectExternalPluginExecutable(
 		return nil, fmt.Errorf("invalid plugin identifier: %w", err)
 	}
 	if _, collides := reservedBuiltInIDs[pluginID]; collides {
-		return nil, fmt.Errorf("plugin identifier %q collides with a built-in trawler", pluginID)
+		return nil, fmt.Errorf("plugin identifier %q is reserved by OpenTrawl", pluginID)
 	}
 
 	return &plugincontract.CachedPluginManifestRecord{ExecutableSha256Hex: digestHex, PluginManifest: manifestResp}, nil
@@ -215,8 +215,8 @@ func buildValidatedPluginTrustRecord(
 		})
 	}
 	for _, rawPath := range req.ApprovedReadPaths {
-		absPath, err := filepath.Abs(strings.TrimSpace(rawPath))
-		if err != nil || strings.TrimSpace(rawPath) == "" {
+		absPath, err := filepath.Abs(rawPath)
+		if err != nil || rawPath == "" || rawPath != strings.TrimSpace(rawPath) || absPath != strings.TrimSpace(absPath) {
 			return nil, fmt.Errorf("approved read path %q is invalid", rawPath)
 		}
 		record.ApprovedReadPaths = append(record.ApprovedReadPaths, absPath)

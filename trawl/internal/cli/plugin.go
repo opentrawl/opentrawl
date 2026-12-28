@@ -27,12 +27,12 @@ type PluginInstallCmd struct {
 	SHA256 *pluginruntime.PluginExecutableSHA256 `name:"sha256" placeholder:"DIGEST" help:"Require the exact SHA-256 shown by plugin inspect"`
 
 	Path             string   `arg:"" name:"path" help:"Path to standalone plugin executable"`
-	AllowHost        []string `name:"allow-host" placeholder:"HOST:PORT" help:"Approve an outbound public HTTPS host and port"`
-	AllowSelfHosted  []string `name:"allow-self-hosted" placeholder:"HOST:PORT=CIDR" help:"Approve an outbound self-hosted HTTPS host on explicit IP ranges"`
-	AllowReadPath    []string `name:"allow-read-path" placeholder:"PATH" help:"Approve a read-only file or directory path"`
-	AllowReadSecret  []string `name:"allow-read-secret" placeholder:"KEY" help:"Approve a readable Keychain secret key"`
-	AllowWriteSecret []string `name:"allow-write-secret" placeholder:"KEY" help:"Approve a writable Keychain secret key"`
-	AllowAuthOrigin  []string `name:"allow-auth-origin" placeholder:"ORIGIN" help:"Approve an https:// authentication origin"`
+	AllowHost        []string `sep:"none" name:"allow-host" placeholder:"HOST:PORT" help:"Approve an outbound public HTTPS host and port"`
+	AllowSelfHosted  []string `sep:"none" name:"allow-self-hosted" placeholder:"HOST:PORT=CIDR" help:"Approve an outbound self-hosted HTTPS host on explicit IP ranges"`
+	AllowReadPath    []string `sep:"none" name:"allow-read-path" placeholder:"PATH" help:"Approve a read-only file or directory path"`
+	AllowReadSecret  []string `sep:"none" name:"allow-read-secret" placeholder:"KEY" help:"Approve a readable Keychain secret key"`
+	AllowWriteSecret []string `sep:"none" name:"allow-write-secret" placeholder:"KEY" help:"Approve a writable Keychain secret key"`
+	AllowAuthOrigin  []string `sep:"none" name:"allow-auth-origin" placeholder:"ORIGIN" help:"Approve an https:// authentication origin"`
 	ArchiveDir       string   `name:"archive-dir" placeholder:"DIR" help:"Override the plugin archive directory"`
 }
 
@@ -42,7 +42,7 @@ type PluginRemoveCmd struct {
 
 func (c *PluginListCmd) Run(r *Runtime) error {
 	bundled := pluginruntime.LoadBundledMultiCallPlugins(bundledMultiCallPlugins)
-	external := pluginruntime.DiscoverExternalPlugins(r.ctx, r.stateRoot, reservedFirstPartyTrawlerIdentitySet())
+	external := pluginruntime.DiscoverExternalPlugins(r.ctx, r.stateRoot, reservedPluginIdentifiers())
 	rows := make([]render.ExternalPluginRowPresentation, 0, len(bundled)+len(external))
 	for _, plugin := range bundled {
 		rows = append(rows, externalPluginRowPresentation(plugin))
@@ -54,7 +54,7 @@ func (c *PluginListCmd) Run(r *Runtime) error {
 }
 
 func (c *PluginInspectCmd) Run(r *Runtime) error {
-	inspected, err := pluginruntime.InspectExternalPluginExecutable(r.ctx, c.Path, nil, reservedFirstPartyTrawlerIdentitySet())
+	inspected, err := pluginruntime.InspectExternalPluginExecutable(r.ctx, c.Path, nil, reservedPluginIdentifiers())
 	if err != nil {
 		return render.ExternalPluginOperationFailed(err.Error())
 	}
@@ -84,7 +84,7 @@ func (c *PluginInstallCmd) Run(r *Runtime) error {
 			ApprovedAuthOrigins:        c.AllowAuthOrigin,
 			ApprovedArchiveDirOverride: c.ArchiveDir,
 		},
-		reservedFirstPartyTrawlerIdentitySet(),
+		reservedPluginIdentifiers(),
 	)
 	if err != nil {
 		return render.ExternalPluginOperationFailed(err.Error())
@@ -110,8 +110,20 @@ func (c *PluginRemoveCmd) Run(r *Runtime) error {
 	return r.output.WriteExternalPluginRemoved(c.Plugin)
 }
 
-func reservedFirstPartyTrawlerIdentitySet() map[string]struct{} {
-	identities := make(map[string]struct{}, len(trawlerFactories)+len(bundledMultiCallPlugins))
+// Source IDs also name writable archive directories and agent access scopes.
+func reservedHostNames() map[string]struct{} {
+	names := map[string]struct{}{
+		agentAccessDirectoryName: {}, "trawl": {}, "plugins": {}, "shortrefs": {}, "logs": {},
+		agentAccessAllSourcesKeyword: {}, agentAccessNoSourcesKeyword: {},
+	}
+	for _, name := range builtInCommandNames {
+		names[name] = struct{}{}
+	}
+	return names
+}
+
+func reservedPluginIdentifiers() map[string]struct{} {
+	identities := reservedHostNames()
 	for _, newTrawler := range trawlerFactories {
 		declaration := newTrawler().RegisteredTrawlerDeclaration()
 		if id := trawlkit.RegisteredTrawlerIdentityText(declaration.RegisteredTrawler); id != "" {
