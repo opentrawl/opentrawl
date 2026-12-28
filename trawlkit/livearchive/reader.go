@@ -132,7 +132,7 @@ func (r *readerPlugin[ID, Page, Checkpoint]) PrepareArchiveUpdate(req *trawlkit.
 		return render.ExternalPluginOperationFailed("Approve the source HTTPS host before updating")
 	}
 	if r.Credential != nil && len(req.BrokeredSecrets[credentialKey]) == 0 {
-		return render.TrawlerIsNotConnected(string(r.Name))
+		return render.AccountNeedsReconnect(string(r.Name))
 	}
 	return nil
 }
@@ -144,9 +144,13 @@ type Client struct {
 	http      *http.Client
 	authorize *Credential
 	key       []byte
+	retryPath string
 }
 
 func (c Client) Get(ctx context.Context, path string, query url.Values) (*http.Response, error) {
+	if err := c.checkRetryTime(); err != nil {
+		return nil, err
+	}
 	target := url.URL{Scheme: "https", Host: string(c.host), Path: path, RawQuery: query.Encode()}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
@@ -171,9 +175,9 @@ func (c Client) Get(ctx context.Context, path string, query url.Values) (*http.R
 	_ = response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, render.ExternalPluginOperationFailed("Check the account and permissions on " + string(c.host))
-	case http.StatusTooManyRequests:
-		return nil, render.ExternalPluginOperationFailed("Rate limit reached on " + string(c.host) + ". Retry later")
+		return nil, render.AccountNeedsReconnect(string(c.host))
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		return nil, c.retryAfter(response.Header.Get("Retry-After"), response.StatusCode)
 	default:
 		return nil, render.ExternalPluginOperationFailed(string(c.host) + " returned " + http.StatusText(response.StatusCode))
 	}

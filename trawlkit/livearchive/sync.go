@@ -61,7 +61,7 @@ func (r *readerPlugin[ID, Page, Checkpoint]) Update(ctx context.Context, req *tr
 	// Only connect can rotate the key. It checks the stored account before
 	// saving it. Reuse that binding on continuation pages.
 	key := req.BrokeredSecrets[credentialKey]
-	site := Client{host: r.Host, http: req.PluginHTTPClient, authorize: r.Credential, key: key}
+	site := r.newClient(req, key)
 	account := progress.account
 	if !progress.started.Valid {
 		site, account, err = r.session(ctx, req, key)

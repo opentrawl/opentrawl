@@ -57,7 +57,7 @@ func (r *readerPlugin[ID, Page, Checkpoint]) session(ctx context.Context, req *t
 	if req.PluginHTTPClient == nil {
 		return Client{}, "", render.ExternalPluginOperationFailed("Approve the source HTTPS host first")
 	}
-	site := Client{host: r.Host, http: req.PluginHTTPClient, authorize: r.Credential, key: key}
+	site := r.newClient(req, key)
 	if r.Identify == nil {
 		return site, AccountID(r.Host), nil
 	}

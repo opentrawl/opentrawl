@@ -104,6 +104,7 @@ func (output TrawlCommandOutput) WriteExternalPluginInspection(inspected *plugin
 		{"display name", strconv.Quote(manifest.GetRegisteredTrawlerDisplayName())},
 		{"replaces installed plugin", strconv.FormatBool(source.ReplacesInstalledPlugin)},
 		{"writable archive", strconv.Quote(source.ArchiveDirectory)},
+		{"local agent access", "Unrestricted local MCP sessions can read this source as soon as it is installed."},
 		{"existing search index", strconv.FormatBool(source.Indexed)},
 		{"sha256", inspected.GetExecutableSha256Hex()},
 		{"exports index", strconv.FormatBool(access.GetSupportsArchiveIndexChangeExport())},

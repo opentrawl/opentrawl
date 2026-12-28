@@ -35,6 +35,7 @@ CGO_ENABLED=1 go build -tags=sqlite_fts5 -o ./trawl-intervals ./cmd/trawl-interv
 trawl plugin inspect ./trawl-intervals
 ```
 
+Unrestricted local MCP sessions can read the new source immediately.
 Check the exact binary hash, archive, hosts, credentials and agents with
 access. Set approved_sha256 to the reviewed digest. If inspection requires
 `--reuse-source intervals`, add it only after confirming the existing data

@@ -131,7 +131,7 @@ trawl plugin inspect "$binary"
 Show the owner the exact source URL and digest, requested hosts, folders,
 credential names, retained credentials, writable archive, retention and
 existing agents that can see it. Never show credential values.
-Check for previous installations and retained data. Wait for approval before
+Unrestricted local MCP sessions automatically see new sources, including sessions already running. Check for previous installations and retained data. Wait for approval before
 installing or importing. For an existing identity, request explicit approval
 for reuse and add --reuse-source with that exact ID only if approved. Recheck
 each new build. Never silently widen a restricted connection.

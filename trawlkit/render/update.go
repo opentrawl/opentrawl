@@ -123,7 +123,7 @@ func archiveUpdateFailureReason(failure *federation.TrawlerOperationFailure) str
 	case federation.FailureCode_FAILURE_CODE_CANCELLED:
 		return "Update cancelled."
 	case federation.FailureCode_FAILURE_CODE_AUTHENTICATION:
-		return "Check the account sign-in."
+		return AccountNeedsReconnect(failure.GetRegisteredTrawlerDisplayName()).Error()
 	default:
 		if failure.GetCommittedPages() != nil {
 			return TrawlerOperationDidNotComplete(failure).Error()
