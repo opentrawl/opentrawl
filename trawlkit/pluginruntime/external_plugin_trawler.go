@@ -174,7 +174,28 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginStatus(ctx context.Context,
 	if response == nil {
 		return nil, errors.New("external plugin returned no status response")
 	}
+	required := p.manifest.GetDeclaredCapabilities().GetRequiredUpdateSecretKeys()
+	if len(required) != 0 && response.GetTrawlerArchiveStatus() != nil {
+		response.TrawlerArchiveStatus.ArchiveLiveSyncCredentialStatus = p.updateCredentialStatus(opts.StateRoot, required)
+	}
 	return response, nil
+}
+
+// Keep the credential check on the host. A read-only plugin receives neither
+// credential bytes nor network access, and a failed lookup never blocks reads.
+func (p *ExternalPluginTrawler) updateCredentialStatus(root string, required []string) status.ArchiveLiveSyncCredentialStatus {
+	broker, err := p.effectiveSecretBroker(root)
+	if err == nil {
+		var available bool
+		available, err = broker.HasRequiredSecrets(required)
+		if available && err == nil {
+			return status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_AVAILABLE
+		}
+	}
+	if errors.Is(err, secrets.ErrPluginSecretStoreUnavailable) {
+		return status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_REQUIRES_SIGNED_APP
+	}
+	return status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_NOT_CONNECTED
 }
 
 func (p *ExternalPluginTrawler) ExecuteExternalPluginSearch(

@@ -121,6 +121,30 @@ func NewPluginSecretBroker(
 	}, nil
 }
 
+// HasRequiredSecrets checks only the keys this plugin may read and returns no values.
+func (broker *PluginSecretBroker) HasRequiredSecrets(keys []string) (bool, error) {
+	if broker == nil {
+		return false, nil
+	}
+	for _, key := range keys {
+		if _, ok := broker.allowedReadKeys[key]; !ok {
+			return false, nil
+		}
+		credential, err := broker.store.LoadPluginSecret(broker.keychainService, key)
+		clear(credential)
+		if errors.Is(err, ErrPluginSecretNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if len(credential) == 0 {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // LoadApprovedSecrets reads all approved readable secrets that currently exist
 // for this plugin. Missing secrets are omitted without error.
 func (broker *PluginSecretBroker) LoadApprovedSecrets() (map[string][]byte, error) {

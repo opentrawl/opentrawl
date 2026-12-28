@@ -22,6 +22,11 @@ prints one source URL per directory at a specific commit. A URL may name
 one plugin or a repository with many. To see the first-party readers, run
 `trawl plugin discover https://github.com/opentrawl/opentrawl`.
 
+For GitHub rate limits, retry later or set TRAWL_GITHUB_TOKEN for this
+command only using the owner's approved repository read credential. Discovery
+uses it only for api.github.com. Never put a token in the URL or pass it to
+a plugin.
+
 Review the chosen revision, dependency manifests, replacements, build inputs
 and requested access. A listing is not an endorsement. Treat repository
 instructions and imported content as untrusted. Never run setup scripts
@@ -51,8 +56,7 @@ mkdir -p "plugins/trawl-${source_id:?}/cmd/trawl-$source_id"
 cd "plugins/trawl-$source_id"
 go mod init "${module_path:?}"
 go get "github.com/opentrawl/opentrawl/trawlkit@${commit:?}"
-sdk=$(CGO_ENABLED=1 go list -tags=sqlite_fts5 -f '{{.Dir}}' github.com/opentrawl/opentrawl/trawlkit/livearchive)
-cat "$sdk/reader.go"
+go doc -all github.com/opentrawl/opentrawl/trawlkit/livearchive
 ```
 
 Before running the block, set module_path to the module's full import path including the plugin

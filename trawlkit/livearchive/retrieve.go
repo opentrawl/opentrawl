@@ -6,10 +6,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/openrecord"
+	"github.com/opentrawl/opentrawl/trawlkit/pluginruntime"
 	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
 	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
 	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/presentation"
@@ -19,6 +21,12 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// Keep the implementation that requires FTS5 behind the build constraint.
+// The public declarations remain visible to go doc without custom build tags.
+func serveWithCGOAndSQLiteFTS5(plugin pluginruntime.StandalonePlugin) int {
+	return pluginruntime.ServePluginExecutable(plugin)
+}
 
 func (r *readerPlugin[ID, Page, Checkpoint]) OpenCanonicalRecord(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest, ref *trawlkit.CanonicalArchiveRecordReference) (*open.OpenRecord, error) {
 	var encoded []byte
@@ -44,6 +52,26 @@ func (r *readerPlugin[ID, Page, Checkpoint]) OpenCanonicalRecord(ctx context.Con
 		if !doc.HasTimeOfDay {
 			detail.DetailSubtitle = at.Format(time.DateOnly)
 		}
+	}
+	if r.Detail != nil {
+		key, ok := strings.CutPrefix(trawlkit.CanonicalArchiveRecordReferenceText(ref), string(r.ID)+":")
+		if !ok {
+			return nil, render.NoRecordHasThatLink()
+		}
+		native, err := r.Detail(ctx, req.OpenedTrawlerArchiveStore.DB(), ID(key))
+		if err != nil {
+			return nil, err
+		}
+		if native == nil {
+			return nil, render.ExternalPluginOperationFailed("The reader did not return a record detail")
+		}
+		if native.DetailFooterText == "" {
+			native.DetailFooterText = detail.DetailFooterText
+		}
+		if native.DetailSubtitle == "" {
+			native.DetailSubtitle = detail.DetailSubtitle
+		}
+		detail = native
 	}
 	record := &open.OpenRecord{
 		RecordTrawler: r.RegisteredTrawlerDeclaration().RegisteredTrawler, CanonicalRecordReference: ref,

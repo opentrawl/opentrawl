@@ -4,12 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strconv"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/opentrawl/opentrawl/trawlkit/livearchive"
 	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
+	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/presentation"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
 )
 
@@ -46,9 +47,10 @@ func (a activity) writeActivity(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
+var safeActivityPath = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
 func (a activity) save(local time.Time, original []byte, changes *livearchive.Changes[activityID]) error {
-	number, ok := strings.CutPrefix(string(a.ID), "i")
-	if _, err := strconv.ParseUint(number, 10, 64); !ok || err != nil || a.Start.IsZero() || a.Sport == "" || a.Source == "" {
+	if !safeActivityPath.MatchString(string(a.ID)) || a.Start.IsZero() || a.Sport == "" || a.Source == "" {
 		return render.ExternalPluginOperationFailed("Activity has no usable identifier, sport, recorder or start time")
 	}
 	offset := local.Sub(a.Start)
@@ -65,7 +67,7 @@ func (a activity) save(local time.Time, original []byte, changes *livearchive.Ch
 		ObservedSourceLabels: []string{string(a.Source)}, OccurredUnixSeconds: a.Start.Unix(),
 		HasOccurredTime: true, HasTimeOfDay: true, UtcOffsetSeconds: int32(offset / time.Second),
 	}
-	if a.Duration != nil {
+	if a.Duration != nil && *a.Duration > 0 {
 		doc.HasEndTime = true
 		doc.EndUnixSeconds = doc.OccurredUnixSeconds + int64(*a.Duration)
 	}
@@ -75,19 +77,54 @@ func (a activity) save(local time.Time, original []byte, changes *livearchive.Ch
 	})
 }
 
-func (a activity) description(local time.Time) string {
-	fields := []string{string(a.Sport), local.Format("2 Jan 2006 15:04 local"), string(a.Source)}
+type measurement struct{ label, text string }
+
+func (a activity) measurements() []measurement {
+	var fields []measurement
 	if a.Length != nil {
-		fields = append(fields, fmt.Sprintf("%.2f km", *a.Length/1000))
+		fields = append(fields, measurement{"Distance", fmt.Sprintf("%.2f km", *a.Length/1000)})
 	}
 	if a.Climb != nil {
-		fields = append(fields, fmt.Sprintf("%.0f m ascent", *a.Climb))
+		fields = append(fields, measurement{"Ascent", fmt.Sprintf("%.0f m", *a.Climb)})
 	}
 	if a.Moving != nil {
-		fields = append(fields, (time.Duration(*a.Moving)*time.Second).String()+" moving")
+		fields = append(fields, measurement{"Moving time", (time.Duration(*a.Moving) * time.Second).String()})
 	}
 	if a.Duration != nil {
-		fields = append(fields, (time.Duration(*a.Duration)*time.Second).String()+" elapsed")
+		fields = append(fields, measurement{"Elapsed time", (time.Duration(*a.Duration) * time.Second).String()})
+	}
+	return fields
+}
+
+func (a activity) description(local time.Time) string {
+	fields := []string{string(a.Sport), local.Format("2 Jan 2006 15:04 local"), string(a.Source)}
+	for _, field := range a.measurements() {
+		fields = append(fields, field.text+" "+strings.ToLower(field.label))
 	}
 	return strings.TrimSpace(strings.Join(fields, " · ") + "\n\n" + a.Notes)
+}
+
+func openActivity(ctx context.Context, db *sql.DB, id activityID) (*presentation.TrawlerSpecificCommandDetailPresentation, error) {
+	var a activity
+	err := db.QueryRowContext(ctx, `SELECT sport,recorder,title,notes,elapsed_seconds,moving_seconds,distance_metres,climbing_metres
+ FROM activities WHERE id=?`, id).Scan(&a.Sport, &a.Source, &a.Title, &a.Notes, &a.Duration, &a.Moving, &a.Length, &a.Climb)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(a.Title) == "" {
+		a.Title = string(a.Sport)
+	}
+	detail := &presentation.TrawlerSpecificCommandDetailPresentation{DetailDisplayName: a.Title}
+	fields := []measurement{{"Sport", string(a.Sport)}, {"Recorded by", string(a.Source)}}
+	for _, field := range append(fields, a.measurements()...) {
+		detail.FieldsInDisplayOrder = append(detail.FieldsInDisplayOrder, &presentation.TrawlerSpecificCommandDetailPresentationField{
+			FieldDisplayName: field.label, FieldValue: &presentation.TrawlerSpecificCommandPresentationValue{
+				TypedValue: &presentation.TrawlerSpecificCommandPresentationValue_Text{Text: field.text},
+			},
+		})
+	}
+	if a.Notes != "" {
+		detail.Body = &presentation.TrawlerSpecificCommandDetailPresentation_BodyText{BodyText: a.Notes}
+	}
+	return detail, nil
 }

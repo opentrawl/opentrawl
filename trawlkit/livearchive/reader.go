@@ -1,5 +1,3 @@
-//go:build cgo && sqlite_fts5
-
 // Package livearchive builds standalone Go trawlers from a paginated reader.
 // The reader owns the source schema, identity and refresh semantics. The host
 // grants access and publishes each committed page to the shared index.
@@ -20,6 +18,7 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/index"
 	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/plugin"
+	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/presentation"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
 )
 
@@ -42,10 +41,13 @@ type Reader[ID, Page, Checkpoint ~string] struct {
 	Privacy          control.Privacy
 	Schema           ArchiveSchema
 	// A nil credential means public access. Private sources must verify the
-	// account both at connect time and before each page is written.
+	// account both at connect time and when a scan starts.
 	Credential *Credential
 	Identify   func(context.Context, Client) (AccountID, error)
-	ReadPage   func(context.Context, Client, Position[Page, Checkpoint], *Changes[ID]) (Next[Page, Checkpoint], error)
+	// Detail reads source-native fields locally when the index projection
+	// alone cannot describe the record. The default opens the indexed text.
+	Detail   func(context.Context, *sql.DB, ID) (*presentation.TrawlerSpecificCommandDetailPresentation, error)
+	ReadPage func(context.Context, Client, Position[Page, Checkpoint], *Changes[ID]) (Next[Page, Checkpoint], error)
 }
 
 type Position[Page, Checkpoint ~string] struct {
@@ -95,7 +97,7 @@ func Serve[ID, Page, Checkpoint ~string](reader Reader[ID, Page, Checkpoint]) in
 	if host, err := pluginproxy.NormalizeHostAndPort(string(reader.Host) + ":443"); err != nil || host != string(reader.Host)+":443" || strings.ContainsAny(string(reader.Host), ":/@?#") {
 		return pluginruntime.ReportPluginStartupFailure(render.ExternalPluginOperationFailed("Specify one lowercase HTTPS hostname without scheme, path or port"))
 	}
-	return pluginruntime.ServePluginExecutable(&readerPlugin[ID, Page, Checkpoint]{Reader: reader})
+	return serveWithCGOAndSQLiteFTS5(&readerPlugin[ID, Page, Checkpoint]{Reader: reader})
 }
 
 func (r *readerPlugin[ID, Page, Checkpoint]) RegisteredTrawlerDeclaration() trawlkit.RegisteredTrawlerDeclaration {
@@ -113,6 +115,7 @@ func (r *readerPlugin[ID, Page, Checkpoint]) DeclaredPluginCapabilities() *plugi
 	caps := &plugin.PluginDeclaredCapabilities{DeclaredNetworkHosts: []string{string(r.Host) + ":443"}}
 	if r.Credential != nil {
 		caps.DeclaredReadSecretKeys = []string{credentialKey}
+		caps.RequiredUpdateSecretKeys = []string{credentialKey}
 		caps.DeclaredWriteSecretKeys = []string{credentialKey}
 	}
 	return caps

@@ -188,3 +188,7 @@ func fallbackText(value string, fallback string) string {
 	}
 	return fallback
 }
+
+func IncompleteReaderCoverage(kind string, current uint64) string {
+	return kind + " at last completion (" + strconv.FormatUint(current, 10) + " archived so far, sync incomplete)"
+}

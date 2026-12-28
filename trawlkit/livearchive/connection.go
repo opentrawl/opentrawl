@@ -1,5 +1,3 @@
-//go:build cgo && sqlite_fts5
-
 package livearchive
 
 import (
@@ -107,22 +105,7 @@ func (r *readerPlugin[ID, Page, Checkpoint]) connect(ctx context.Context, req *t
 	return r.changeCredential(req, key)
 }
 
-func (r *readerPlugin[ID, Page, Checkpoint]) disconnect(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
-	// The status sandbox never receives credentials. Pause refresh until the
-	// next successful sync without affecting offline access.
-	path := req.TrawlerArchivePaths.TrawlerArchivePath
-	if _, err := os.Stat(path); err == nil {
-		archive, err := trawlkit.OpenExternalPluginArchiveStore(ctx, path, trawlkit.ArchiveStoreAccessReadWrite)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = archive.Close() }()
-		if _, err = archive.DB().ExecContext(ctx, syncSchema+"UPDATE reader_sync SET paused=1"); err != nil {
-			return nil, err
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, err
-	}
+func (r *readerPlugin[ID, Page, Checkpoint]) disconnect(_ context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
 	return r.changeCredential(req, nil)
 }
 

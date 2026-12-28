@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
+	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 )
 
 // WriteArchiveUpdate writes one row per app: whether its archive updated and
@@ -111,4 +112,16 @@ type archiveUpdateHumanRow struct {
 	trawler string
 	status  string
 	changes string
+}
+
+// IncludeCommittedPages reports only changes the host already indexed.
+// A provider's unclassified error may contain private data.
+func IncludeCommittedPages(failure *federation.TrawlerOperationFailure, report *update.TrawlerArchiveUpdateReport) {
+	reason := "Sync incomplete."
+	if failure.GetFailureCode() == federation.FailureCode_FAILURE_CODE_LIBRARY_WORDED_OPERATION_FAILURE {
+		reason = failure.GetFailureMessage()
+	}
+	changes := archiveRecordChanges(&federation.TrawlerArchiveUpdateResult{TrawlerArchiveUpdateReport: report})
+	failure.FailureCode = federation.FailureCode_FAILURE_CODE_LIBRARY_WORDED_OPERATION_FAILURE
+	failure.FailureMessage = reason + " Committed pages: " + changes + ". Run update again to resume."
 }

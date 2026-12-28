@@ -98,8 +98,13 @@ func (r *Runtime) updateTrawler(
 	report, err := r.runTrawlerUpdateContext(ctx, trawler, trawlerArguments)
 	if err != nil {
 		r.logTrawlerDone(trawler, "update", started, err)
-		r.indexRecordsArchivedByFailedUpdate(ctx, trawler)
-		return nil, federation.FailureForError(trawler.RegisteredTrawlerManifest, err)
+		failure := federation.FailureForError(trawler.RegisteredTrawlerManifest, err)
+		if report.GetHasPendingArchivePages() {
+			render.IncludeCommittedPages(failure, report)
+		} else {
+			r.indexRecordsArchivedByFailedUpdate(ctx, trawler)
+		}
+		return nil, failure
 	}
 	r.logTrawlerDone(trawler, "update", started, nil)
 	return &federationcontract.TrawlerArchiveUpdateResult{
@@ -130,11 +135,11 @@ func (r *Runtime) runTrawlerUpdateContext(
 	report, err := executor.Update(ctx, trawler.Trawler, trawlerArguments)
 	for err == nil && report.GetHasPendingArchivePages() {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return report, err
 		}
 		next, runErr := executor.Update(ctx, trawler.Trawler, trawlerArguments)
 		if runErr != nil {
-			return nil, runErr
+			return report, runErr
 		}
 		added := report.GetArchiveRecordCountAddedByThisUpdate() + next.GetArchiveRecordCountAddedByThisUpdate()
 		changed := report.GetArchiveRecordCountUpdatedByThisUpdate() + next.GetArchiveRecordCountUpdatedByThisUpdate()

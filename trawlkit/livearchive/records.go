@@ -1,5 +1,3 @@
-//go:build cgo && sqlite_fts5
-
 package livearchive
 
 import (
@@ -63,13 +61,13 @@ func (c *Changes[ID]) save(record Record[ID]) error {
 			return render.ExternalPluginOperationFailed("Use a permanent HTTPS link without credentials, query or fragment")
 		}
 	}
-	doc := record.Index
+	doc := proto.CloneOf(record.Index)
 	if strings.TrimSpace(doc.Title) == "" && strings.TrimSpace(doc.BodyText) == "" {
 		return render.ExternalPluginOperationFailed("A searchable record needs a title or text")
 	}
 	doc.StableRecordReference = ref
 	doc.ResolvedRecordReference = ref
-	encoded, err := proto.Marshal(doc)
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(doc)
 	if err != nil {
 		return err
 	}

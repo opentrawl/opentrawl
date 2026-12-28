@@ -1,5 +1,3 @@
-//go:build cgo && sqlite_fts5
-
 package livearchive
 
 import (
@@ -19,8 +17,7 @@ const syncSchema = `
 CREATE TABLE IF NOT EXISTS reader_sync (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), account TEXT NOT NULL,
  started INTEGER, resume TEXT NOT NULL DEFAULT '', checkpoint TEXT NOT NULL DEFAULT '',
- completed INTEGER, completed_count INTEGER NOT NULL DEFAULT 0, newest INTEGER,
- paused INTEGER NOT NULL DEFAULT 0
+ completed INTEGER, completed_count INTEGER NOT NULL DEFAULT 0, newest INTEGER
 );
 CREATE TABLE IF NOT EXISTS reader_pages (position TEXT PRIMARY KEY);
 `
@@ -29,7 +26,6 @@ type syncProgress struct {
 	account                    AccountID
 	started, completed, newest sql.NullInt64
 	count                      uint64
-	paused                     bool
 	resume, checkpoint         string
 }
 
@@ -39,8 +35,8 @@ func readProgress(ctx context.Context, db *sql.DB) (syncProgress, error) {
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='reader_sync')").Scan(&exists); err != nil || !exists {
 		return p, err
 	}
-	err := db.QueryRowContext(ctx, `SELECT account,started,completed,newest,completed_count,paused,resume,checkpoint FROM reader_sync`).
-		Scan(&p.account, &p.started, &p.completed, &p.newest, &p.count, &p.paused, &p.resume, &p.checkpoint)
+	err := db.QueryRowContext(ctx, `SELECT account,started,completed,newest,completed_count,resume,checkpoint FROM reader_sync`).
+		Scan(&p.account, &p.started, &p.completed, &p.newest, &p.count, &p.resume, &p.checkpoint)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, nil
 	}
@@ -57,17 +53,24 @@ func (p syncProgress) checkAccount(id AccountID) error {
 // Update commits one provider page. The host indexes it before asking for
 // another. A crash between those steps is recovered by the index change log.
 func (r *readerPlugin[ID, Page, Checkpoint]) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*update.TrawlerArchiveUpdateReport, error) {
-	site, account, err := r.session(ctx, req, req.BrokeredSecrets[credentialKey])
-	if err != nil {
-		return nil, err
-	}
 	db := req.OpenedTrawlerArchiveStore.DB()
 	progress, err := readProgress(ctx, db)
 	if err != nil {
 		return nil, err
 	}
-	if err = progress.checkAccount(account); err != nil {
-		return nil, err
+	// Only connect can rotate the key. It checks the stored account before
+	// saving it. Reuse that binding on continuation pages.
+	key := req.BrokeredSecrets[credentialKey]
+	site := Client{host: r.Host, http: req.PluginHTTPClient, authorize: r.Credential, key: key}
+	account := progress.account
+	if !progress.started.Valid {
+		site, account, err = r.session(ctx, req, key)
+		if err != nil {
+			return nil, err
+		}
+		if err = progress.checkAccount(account); err != nil {
+			return nil, err
+		}
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -111,7 +114,7 @@ func (r *readerPlugin[ID, Page, Checkpoint]) Update(ctx context.Context, req *tr
 		}
 	case next.checkpoint != "":
 		if _, err = tx.ExecContext(ctx, `DELETE FROM reader_pages;
- UPDATE reader_sync SET started=NULL,resume='',checkpoint=?,completed=unixepoch(),paused=0,
+ UPDATE reader_sync SET started=NULL,resume='',checkpoint=?,completed=unixepoch(),
  completed_count=(SELECT count(*) FROM reader_records),newest=(SELECT max(occurred) FROM reader_records)`, next.checkpoint); err != nil {
 			return nil, err
 		}
@@ -120,6 +123,9 @@ func (r *readerPlugin[ID, Page, Checkpoint]) Update(ctx context.Context, req *tr
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
+	}
+	if req.ReportTrawlerCommandProgress != nil {
+		req.ReportTrawlerCommandProgress(trawlkit.Progress{Phase: "page committed", Done: int64(changes.added + changes.changed + changes.removed), Message: string(r.Plural) + " changed"})
 	}
 	return &update.TrawlerArchiveUpdateReport{
 		ArchiveRecordCountAddedByThisUpdate:   &changes.added,
@@ -139,9 +145,6 @@ func (r *readerPlugin[ID, Page, Checkpoint]) Status(ctx context.Context, req *tr
 	if err != nil {
 		return nil, err
 	}
-	if p.paused {
-		archive.ArchiveLiveSyncCredentialStatus = status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_NOT_CONNECTED
-	}
 	if p.completed.Valid {
 		archive.LastSuccessfullyCompletedArchiveUpdateTime = timestamppb.New(time.Unix(p.completed.Int64, 0))
 		archive.TrawlerArchiveCanAnswerCurrentCommands = true
@@ -154,7 +157,12 @@ func (r *readerPlugin[ID, Page, Checkpoint]) Status(ctx context.Context, req *tr
 		name = string(r.Singular)
 	}
 	if p.started.Valid {
-		name += " in completed scans (sync incomplete)"
+		var current uint64
+		if err = req.OpenedTrawlerArchiveStore.DB().QueryRowContext(ctx, "SELECT count(*) FROM reader_records").Scan(&current); err != nil {
+			return nil, err
+		}
+		archive.TrawlerArchiveCanAnswerCurrentCommands = current > 0 || p.completed.Valid
+		name = render.IncompleteReaderCoverage(name, current)
 	}
 	if r.Coverage != "" {
 		name += " (" + r.Coverage + ")"

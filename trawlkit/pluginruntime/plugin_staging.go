@@ -156,7 +156,11 @@ func StagedPluginExists(stateRoot string, source *trawlkit.RegisteredTrawlerIden
 	if err := secrets.ValidatePluginIdentifier(id); err != nil {
 		return false, err
 	}
-	_, err := os.Stat(filepath.Join(stateRoot, "plugins", id, stagedPluginBinaryFilename))
+	resolved, err := trawlkit.ResolveStateRoot(stateRoot)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Stat(filepath.Join(resolved, "plugins", id, stagedPluginBinaryFilename))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}

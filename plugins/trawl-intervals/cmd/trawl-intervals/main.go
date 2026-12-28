@@ -29,7 +29,7 @@ func main() {
 			LeavesMachine:   "The API key and requested date range go to Intervals.icu.",
 			NetworkRequests: "HTTPS GET requests to intervals.icu during connection and sync.",
 		},
-		Identify: currentAthlete, Schema: activitySchema, ReadPage: readActivities,
+		Identify: currentAthlete, Schema: activitySchema, ReadPage: readActivities, Detail: openActivity,
 	}))
 }
 
