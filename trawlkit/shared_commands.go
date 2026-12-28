@@ -37,6 +37,23 @@ func (e sharedTrawlerCommandError) ErrorDescription() output.ErrorDescription {
 	}
 }
 
+// IndexedArchiveCommands declares the four root commands of an indexed source.
+func IndexedArchiveCommands() []TrawlerCommand {
+	var commands []TrawlerCommand
+	for _, operation := range []federation.SharedTrawlerOperation{
+		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS,
+		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE,
+		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_SEARCH,
+		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN,
+	} {
+		commands = append(commands, TrawlerCommand{
+			SharedTrawlerOperation:           operation,
+			TrawlerCommandDiscoveryPlacement: TrawlerCommandRoutedOnlyByRootSharedCommand,
+		})
+	}
+	return commands
+}
+
 func sharedTrawlerCommandDeclarations(trawler Trawler) (map[federation.SharedTrawlerOperation]TrawlerCommand, error) {
 	declarations := map[federation.SharedTrawlerOperation]TrawlerCommand{}
 	for _, command := range trawler.TrawlerCommands() {

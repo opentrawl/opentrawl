@@ -305,7 +305,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginUpdate(
 		_ = runLog.Finish(err)
 		return nil, err
 	}
-	extraReadFiles, extraReadDirs := collectExplicitCommandInputPaths(args)
+	extraReadFiles, extraReadDirs := p.collectExplicitCommandInputPaths(args)
 	outcome, invokeErr := p.invokeMutatingOperationWithExtraReadPaths(ctx, opts, paths, runLog, &plugincontract.PluginInvocationRequest{
 		Operation: &plugincontract.PluginInvocationRequest_Update{
 			Update: &plugincontract.PluginUpdateOperationRequest{
@@ -426,7 +426,7 @@ func (p *ExternalPluginTrawler) executeMutatingBespokeCommand(
 	}
 	req.RunLog = runLogForPlugin
 	req.GetBespokeCommand().SinceOpaqueIndexCursor = trawlkit.ReadExternalPluginIndexCursor(ctx, opts.StateRoot, p.pluginIdentifier)
-	extraReadFiles, extraReadDirs := collectExplicitCommandInputPaths(args)
+	extraReadFiles, extraReadDirs := p.collectExplicitCommandInputPaths(args)
 	outcome, invokeErr := p.invokeMutatingOperationWithExtraReadPaths(ctx, opts, paths, runLog, req, extraReadFiles, extraReadDirs)
 	if invokeErr != nil {
 		_ = runLog.Finish(invokeErr)
@@ -474,11 +474,11 @@ func (p *ExternalPluginTrawler) bespokeCommandMutates(args []string) bool {
 	return false
 }
 
-func collectExplicitCommandInputPaths(args []string) (files []string, dirs []string) {
+func (p *ExternalPluginTrawler) collectExplicitCommandInputPaths(args []string) (files []string, dirs []string) {
 	seen := make(map[string]struct{})
 	addExistingPath := func(raw string) {
 		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		if trimmed == "" || trimmed != raw || strings.HasPrefix(trimmed, "-") {
 			return
 		}
 		abs, err := filepath.Abs(trimmed)
@@ -493,15 +493,21 @@ func collectExplicitCommandInputPaths(args []string) (files []string, dirs []str
 			return
 		}
 		seen[abs] = struct{}{}
-		if stat.IsDir() {
-			dirs = append(dirs, abs)
-		} else {
+		if stat.Mode().IsRegular() {
 			files = append(files, abs)
+		} else if stat.IsDir() && p.discoveryOrigin.TrustsDeclaredCapabilities() {
+			dirs = append(dirs, abs)
 		}
 	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if _, afterEq, hasEq := strings.Cut(arg, "="); hasEq && strings.HasPrefix(arg, "-") {
+		flagName, afterEq, hasEq := strings.Cut(arg, "=")
+		// Only an explicit file argument conveys one-time access to a
+		// standalone plugin. Other values can coincidentally name local paths.
+		if !p.discoveryOrigin.TrustsDeclaredCapabilities() && flagName != "--file" && flagName != "-file" {
+			continue
+		}
+		if hasEq && strings.HasPrefix(arg, "-") {
 			addExistingPath(afterEq)
 			continue
 		}
@@ -706,6 +712,15 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginPeopleSnapshot(
 	return snapshot, nil
 }
 
+func (p *ExternalPluginTrawler) invokeApprovedPlugin(ctx context.Context, opts pluginInvocationExecutionOptions) (pluginInvocationOutcome, error) {
+	if !p.discoveryOrigin.TrustsDeclaredCapabilities() {
+		if err := verifyStagedExecutable(p.executablePath, p.trustRecord); err != nil {
+			return pluginInvocationOutcome{}, err
+		}
+	}
+	return invokeSandboxedPlugin(ctx, opts)
+}
+
 func (p *ExternalPluginTrawler) invokeReadOnlyOperation(
 	ctx context.Context,
 	opts trawlkit.TrawlerExecutorOptions,
@@ -732,7 +747,7 @@ func (p *ExternalPluginTrawler) invokeReadOnlyOperation(
 	if _, statErr := os.Stat(paths.TrawlerArchiveDirectoryPath); statErr == nil {
 		readOnlyDirs = append(readOnlyDirs, paths.TrawlerArchiveDirectoryPath)
 	}
-	return invokeSandboxedPlugin(ctx, pluginInvocationExecutionOptions{
+	return p.invokeApprovedPlugin(ctx, pluginInvocationExecutionOptions{
 		ExecutablePath: p.executablePath,
 		ExecutableArgs: p.executableArgs,
 		SandboxPolicy: pluginsandbox.PluginSandboxPolicy{
@@ -778,7 +793,7 @@ func (p *ExternalPluginTrawler) invokeMutatingOperationWithExtraReadPaths(
 		deniedWriteFiles = []string{string(paths.TrawlerConfigurationPath)}
 	}
 
-	return invokeSandboxedPlugin(ctx, pluginInvocationExecutionOptions{
+	return p.invokeApprovedPlugin(ctx, pluginInvocationExecutionOptions{
 		ExecutablePath: p.executablePath,
 		ExecutableArgs: p.executableArgs,
 		SandboxPolicy: pluginsandbox.PluginSandboxPolicy{

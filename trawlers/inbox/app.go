@@ -63,18 +63,7 @@ func (*App) RegisteredTrawlerDeclaration() trawlkit.RegisteredTrawlerDeclaration
 }
 
 func (*App) TrawlerCommands() []trawlkit.TrawlerCommand {
-	var commands []trawlkit.TrawlerCommand
-	for _, operation := range []federation.SharedTrawlerOperation{
-		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS,
-		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE,
-		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_SEARCH,
-		federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN,
-	} {
-		commands = append(commands, trawlkit.TrawlerCommand{
-			SharedTrawlerOperation:           operation,
-			TrawlerCommandDiscoveryPlacement: trawlkit.TrawlerCommandRoutedOnlyByRootSharedCommand,
-		})
-	}
+	commands := trawlkit.IndexedArchiveCommands()
 
 	var (
 		listUnfiled bool

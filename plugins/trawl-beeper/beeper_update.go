@@ -35,6 +35,15 @@ func (t *BeeperTrawler) bindUpdateFlags(fs *flag.FlagSet) {
 	fs.IntVar(&t.updateFlags.maxPagesPerChat, "max-pages-per-chat", 0, "Maximum message pages to fetch per conversation during this update")
 }
 
+func (t *BeeperTrawler) PrepareArchiveUpdate(req *trawlkit.TrawlerCommandExecutionRequest) error {
+	token, err := t.resolveBeeperAccessToken(req)
+	if err != nil {
+		return err
+	}
+	t.updateClient, err = t.newBeeperDesktopClient(req, token)
+	return err
+}
+
 // Update fetches accounts, conversations, participants, and paginated message
 // history from Beeper Desktop's local read-only API into beeper.db.
 func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*updatecontract.TrawlerArchiveUpdateReport, error) {
@@ -42,17 +51,8 @@ func (t *BeeperTrawler) Update(ctx context.Context, req *trawlkit.TrawlerCommand
 		return nil, render.OptionMustNotBeNegative("max-pages-per-chat")
 	}
 
+	client := t.updateClient
 	archiveStore, err := beeperstore.Use(ctx, req.OpenedTrawlerArchiveStore)
-	if err != nil {
-		return nil, err
-	}
-
-	token, err := t.resolveBeeperAccessToken(req)
-	if err != nil {
-		return nil, err
-	}
-
-	client, err := t.newBeeperDesktopClient(req, token)
 	if err != nil {
 		return nil, err
 	}

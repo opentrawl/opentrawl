@@ -554,7 +554,7 @@ func (server *remoteMCPOAuthServer) handleAuthorizeGet(response http.ResponseWri
 
 	// A new consent form sees current installations. A submitted form can
 	// grant only sources that were on that form.
-	offeredSources := discoveredSourceNames(request.Context(), server.stateRoot)
+	offeredSources := discoveredSourceNames(server.stateRoot)
 	slices.Sort(offeredSources)
 	now := server.now().UTC()
 	clientIP := requestRemoteIP(request)

@@ -2,9 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
-	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/pluginruntime"
 	plugincontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/plugin"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
@@ -42,23 +42,30 @@ type PluginRemoveCmd struct {
 
 func (c *PluginListCmd) Run(r *Runtime) error {
 	bundled := pluginruntime.LoadBundledMultiCallPlugins(bundledMultiCallPlugins)
-	external := pluginruntime.DiscoverExternalPlugins(r.ctx, r.stateRoot, reservedPluginIdentifiers())
+	external := pluginruntime.DiscoverExternalPlugins(r.stateRoot, builtInTrawlerSnapshot().reservedPluginIdentifiers(), nil)
 	rows := make([]render.ExternalPluginRowPresentation, 0, len(bundled)+len(external))
 	for _, plugin := range bundled {
 		rows = append(rows, externalPluginRowPresentation(plugin))
 	}
 	for _, plugin := range external {
+		if plugin.DiscoveryError == nil {
+			plugin.DiscoveryError = plugin.VerifyStagedExecutable()
+		}
 		rows = append(rows, externalPluginRowPresentation(plugin))
 	}
 	return r.output.WriteExternalPluginList(render.ExternalPluginListPresentation{Plugins: rows})
 }
 
 func (c *PluginInspectCmd) Run(r *Runtime) error {
-	inspected, err := pluginruntime.InspectExternalPluginExecutable(r.ctx, c.Path, nil, reservedPluginIdentifiers())
+	inspected, err := pluginruntime.InspectExternalPluginExecutable(r.ctx, c.Path, nil, builtInTrawlerSnapshot().reservedPluginIdentifiers())
 	if err != nil {
 		return render.ExternalPluginOperationFailed(err.Error())
 	}
-	return r.output.WriteExternalPluginInspection(inspected)
+	replacing, err := pluginruntime.StagedPluginExists(r.stateRoot, inspected.GetPluginManifest().GetRegisteredTrawlerManifest().GetRegisteredTrawler())
+	if err != nil {
+		return render.ExternalPluginOperationFailed(err.Error())
+	}
+	return r.output.WriteExternalPluginInspection(inspected, replacing)
 }
 
 func (c *PluginInstallCmd) Run(r *Runtime) error {
@@ -84,7 +91,7 @@ func (c *PluginInstallCmd) Run(r *Runtime) error {
 			ApprovedAuthOrigins:        c.AllowAuthOrigin,
 			ApprovedArchiveDirOverride: c.ArchiveDir,
 		},
-		reservedPluginIdentifiers(),
+		builtInTrawlerSnapshot().reservedPluginIdentifiers(),
 	)
 	if err != nil {
 		return render.ExternalPluginOperationFailed(err.Error())
@@ -122,20 +129,18 @@ func reservedHostNames() map[string]struct{} {
 	return names
 }
 
-func reservedPluginIdentifiers() map[string]struct{} {
-	identities := reservedHostNames()
-	for _, newTrawler := range trawlerFactories {
-		declaration := newTrawler().RegisteredTrawlerDeclaration()
-		if id := trawlkit.RegisteredTrawlerIdentityText(declaration.RegisteredTrawler); id != "" {
-			identities[id] = struct{}{}
+func (snapshot registeredTrawlerManifestSnapshot) reservedPluginIdentifiers() map[string]struct{} {
+	names := reservedHostNames()
+	for _, source := range snapshot.installedTrawlers {
+		manifest := source.RegisteredTrawlerManifest
+		names[installedTrawlerIdentityText(source)] = struct{}{}
+		names[strings.ToLower(trawlerCommandToken(source))] = struct{}{}
+		names[trawlerDisplayNameAlias(manifest.GetRegisteredTrawlerDisplayName())] = struct{}{}
+		for _, alias := range manifest.GetRegisteredTrawlerAliases() {
+			names[strings.ToLower(strings.TrimSpace(alias))] = struct{}{}
 		}
 	}
-	for _, registration := range bundledMultiCallPlugins {
-		if id := strings.TrimSpace(registration.PluginIdentifier); id != "" {
-			identities[id] = struct{}{}
-		}
-	}
-	return identities
+	return names
 }
 
 func externalPluginRowPresentation(plugin pluginruntime.DiscoveredExternalPlugin) render.ExternalPluginRowPresentation {
@@ -237,32 +242,32 @@ func findUnapprovedDeclaredCapabilities(
 	var unapproved []string
 	for _, host := range declared.GetDeclaredNetworkHosts() {
 		if _, ok := approvedHosts[host]; !ok {
-			unapproved = append(unapproved, "--allow-host "+host)
+			unapproved = append(unapproved, "--allow-host "+strconv.Quote(host))
 		}
 	}
 	for _, host := range declared.GetDeclaredSelfHostedNetworkHosts() {
 		if _, ok := approvedSelfHostedHosts[host]; !ok {
-			unapproved = append(unapproved, "--allow-self-hosted "+host+"=CIDR")
+			unapproved = append(unapproved, "--allow-self-hosted "+strconv.Quote(host+"=CIDR"))
 		}
 	}
 	for _, path := range declared.GetDeclaredReadPaths() {
 		if _, ok := approvedReadPaths[path]; !ok {
-			unapproved = append(unapproved, "--allow-read-path "+path)
+			unapproved = append(unapproved, "--allow-read-path "+strconv.Quote(path))
 		}
 	}
 	for _, key := range declared.GetDeclaredReadSecretKeys() {
 		if _, ok := approvedReadSecrets[key]; !ok {
-			unapproved = append(unapproved, "--allow-read-secret "+key)
+			unapproved = append(unapproved, "--allow-read-secret "+strconv.Quote(key))
 		}
 	}
 	for _, key := range declared.GetDeclaredWriteSecretKeys() {
 		if _, ok := approvedWriteSecrets[key]; !ok {
-			unapproved = append(unapproved, "--allow-write-secret "+key)
+			unapproved = append(unapproved, "--allow-write-secret "+strconv.Quote(key))
 		}
 	}
 	for _, origin := range declared.GetDeclaredAuthOrigins() {
 		if _, ok := approvedOrigins[origin]; !ok {
-			unapproved = append(unapproved, "--allow-auth-origin "+origin)
+			unapproved = append(unapproved, "--allow-auth-origin "+strconv.Quote(origin))
 		}
 	}
 	return unapproved

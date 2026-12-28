@@ -20,6 +20,8 @@ import (
 // device ingest batches are staged.
 type agentArchiveService struct {
 	stateRoot              string
+	builtIns               registeredTrawlerManifestSnapshot
+	reservedPluginNames    map[string]struct{}
 	coalescedUpdateMutex   sync.Mutex
 	coalescedUpdateCtx     context.Context
 	coalescedUpdateCancel  context.CancelFunc
@@ -31,7 +33,10 @@ type agentArchiveService struct {
 
 func newAgentArchiveService(stateRoot string) *agentArchiveService {
 	updateCtx, updateCancel := context.WithCancel(context.Background())
+	builtIns := builtInTrawlerSnapshot()
 	return &agentArchiveService{
+		builtIns:               builtIns,
+		reservedPluginNames:    builtIns.reservedPluginIdentifiers(),
 		stateRoot:              stateRoot,
 		coalescedUpdateCtx:     updateCtx,
 		coalescedUpdateCancel:  updateCancel,
@@ -177,9 +182,10 @@ func (service *agentArchiveService) runCoalescedTrawlerUpdate(trawlerIdentity st
 // request.
 func (service *agentArchiveService) newAgentRequestRuntime(ctx context.Context, scope agentSourceScope) *Runtime {
 	// Keep one view of the installed binaries and grants for this request.
-	snapshot := buildRegisteredTrawlerManifestSnapshotForContext(ctx, service.stateRoot)
+	snapshot := scope.registeredTrawlerManifestSnapshotAllowed(service.builtIns)
+	snapshot.addInstalledPlugins(service.stateRoot, service.reservedPluginNames, scope.allowsSource)
 	requestCtx := withAgentServingContext(ctx, agentServingContext{
-		scopedTrawlers:   scope.registeredTrawlerManifestSnapshotAllowed(snapshot),
+		scopedTrawlers:   snapshot,
 		agentSourceScope: scope,
 	})
 	if !scope.allSourcesAllowed {

@@ -553,6 +553,11 @@ func PublishExternalPluginIndexChangeBatches(
 				return err
 			}
 		}
+		for _, ref := range batch.GetDeletedRecordReferences() {
+			if !openrecord.ValidSourceRef(source, ref) {
+				return render.ExternalPluginOperationFailed("Deleted plugin references must begin with " + trawlerID + ": followed by a record ID")
+			}
+		}
 		for _, entry := range batch.GetShortReferenceOnlyEntries() {
 			if err := validatePluginIndexReference(source, entry.GetStableRecordReference(), entry.GetResolvedRecordReference()); err != nil {
 				return err
@@ -587,13 +592,7 @@ func PublishExternalPluginIndexChangeBatches(
 }
 
 func validatePluginIndexReference(source *RegisteredTrawlerIdentity, stable, resolved *CanonicalArchiveRecordReference) error {
-	if CanonicalArchiveRecordReferenceText(stable) == "" {
-		return render.ExternalPluginOperationFailed("Plugin index entry has no stable reference")
-	}
-	if CanonicalArchiveRecordReferenceText(resolved) == "" {
-		resolved = stable
-	}
-	if !openrecord.ValidSourceRef(source, resolved) {
+	if !openrecord.ValidSourceRef(source, stable) || (resolved != nil && !openrecord.ValidSourceRef(source, resolved)) {
 		return render.ExternalPluginOperationFailed("Plugin index references must begin with " + RegisteredTrawlerIdentityText(source) + ": followed by a record ID")
 	}
 	return nil

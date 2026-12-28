@@ -2,6 +2,8 @@ package pluginruntime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +19,17 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-type PluginExecutableSHA256 string
+type PluginExecutableSHA256 [sha256.Size]byte
+
+func (digest *PluginExecutableSHA256) UnmarshalText(text []byte) error {
+	if len(text) != hex.EncodedLen(len(digest)) {
+		return errors.New("SHA-256 must contain exactly 64 hexadecimal digits")
+	}
+	if _, err := hex.Decode(digest[:], text); err != nil {
+		return errors.New("SHA-256 must contain only hexadecimal digits")
+	}
+	return nil
+}
 
 // StageExternalPluginRequest defines the user-approved binary and capabilities
 // to stage under <stateRoot>/plugins/<plugin_id>/.
@@ -61,7 +73,7 @@ func InspectExternalPluginExecutable(
 	if err != nil {
 		return nil, fmt.Errorf("hash plugin executable: %w", err)
 	}
-	if expectedSHA256 != nil && !strings.EqualFold(string(*expectedSHA256), digestHex) {
+	if expectedSHA256 != nil && hex.EncodeToString(expectedSHA256[:]) != digestHex {
 		return nil, errors.New("plugin executable does not match the reviewed SHA-256")
 	}
 	manifestResp, err := probePluginManifest(ctx, sourcePath)
@@ -69,11 +81,8 @@ func InspectExternalPluginExecutable(
 		return nil, err
 	}
 	pluginID := trawlkit.RegisteredTrawlerIdentityText(manifestResp.GetRegisteredTrawlerManifest().GetRegisteredTrawler())
-	if err := secrets.ValidatePluginIdentifier(pluginID); err != nil {
-		return nil, fmt.Errorf("invalid plugin identifier: %w", err)
-	}
-	if _, collides := reservedBuiltInIDs[pluginID]; collides {
-		return nil, fmt.Errorf("plugin identifier %q is reserved by OpenTrawl", pluginID)
+	if err := validateStandalonePluginManifest(manifestResp, externalPluginCandidate{expectedPluginID: pluginID}, reservedBuiltInIDs); err != nil {
+		return nil, err
 	}
 
 	return &plugincontract.CachedPluginManifestRecord{ExecutableSha256Hex: digestHex, PluginManifest: manifestResp}, nil
@@ -106,6 +115,9 @@ func StageExternalPluginExecutable(
 	if err := os.MkdirAll(pluginDir, 0o700); err != nil {
 		return StagedExternalPluginOutcome{}, fmt.Errorf("create plugin directory: %w", err)
 	}
+	if err := saveInstalledPluginManifest(resolvedStateRoot, inspected); err != nil {
+		return StagedExternalPluginOutcome{}, fmt.Errorf("save installed plugin manifest: %w", err)
+	}
 	stagedPath := filepath.Join(pluginDir, stagedPluginBinaryFilename)
 	if err := stageInspectedPluginBinary(req.SourceExecutablePath, stagedPath, digestHex); err != nil {
 		return StagedExternalPluginOutcome{}, fmt.Errorf("stage plugin executable: %w", err)
@@ -119,7 +131,6 @@ func StageExternalPluginExecutable(
 		return StagedExternalPluginOutcome{}, fmt.Errorf("write plugin trust record: %w", err)
 	}
 
-	saveManifestCache(resolvedStateRoot, inspected)
 	return StagedExternalPluginOutcome{
 		PluginIdentifier: pluginID,
 		DisplayName:      manifestResp.GetRegisteredTrawlerManifest().GetRegisteredTrawlerDisplayName(),
@@ -129,6 +140,19 @@ func StageExternalPluginExecutable(
 		Manifest:         manifestResp,
 		TrustRecord:      trustRecord,
 	}, nil
+}
+
+// StagedPluginExists identifies an install that would replace an existing source.
+func StagedPluginExists(stateRoot string, source *trawlkit.RegisteredTrawlerIdentity) (bool, error) {
+	id := trawlkit.RegisteredTrawlerIdentityText(source)
+	if err := secrets.ValidatePluginIdentifier(id); err != nil {
+		return false, err
+	}
+	_, err := os.Stat(filepath.Join(stateRoot, "plugins", id, stagedPluginBinaryFilename))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // RemoveStagedExternalPlugin removes a staged user plugin executable and trust

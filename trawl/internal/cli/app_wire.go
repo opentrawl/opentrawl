@@ -110,7 +110,7 @@ func cancelContextWhenParentProcessExits(parentWatchContext context.Context, exp
 }
 
 func (r *Runtime) runAppStatus() error {
-	registeredTrawlerManifestSnapshot := buildRegisteredTrawlerManifestSnapshotForContext(r.ctx, r.stateRoot)
+	registeredTrawlerManifestSnapshot := installedTrawlerSnapshot(r.stateRoot)
 	return writeAppResponse(r.machineReadableProtocolOutputStream, r.appStatusResponse(r.ctx, registeredTrawlerManifestSnapshot))
 }
 

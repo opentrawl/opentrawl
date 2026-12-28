@@ -84,11 +84,13 @@ func (output TrawlCommandOutput) WriteExternalPluginList(list ExternalPluginList
 }
 
 // WriteExternalPluginInspection shows declarations, never an executable command.
-func (output TrawlCommandOutput) WriteExternalPluginInspection(inspected *plugincontract.CachedPluginManifestRecord) error {
+func (output TrawlCommandOutput) WriteExternalPluginInspection(inspected *plugincontract.CachedPluginManifestRecord, replacing bool) error {
 	manifest := inspected.GetPluginManifest().GetRegisteredTrawlerManifest()
 	access := inspected.GetPluginManifest().GetDeclaredCapabilities()
 	rows := [][]string{
 		{"plugin", manifest.GetRegisteredTrawler().GetRegisteredTrawlerIdentity()},
+		{"display name", strconv.Quote(manifest.GetRegisteredTrawlerDisplayName())},
+		{"replaces installed plugin", strconv.FormatBool(replacing)},
 		{"sha256", inspected.GetExecutableSha256Hex()},
 		{"exports index", strconv.FormatBool(access.GetSupportsArchiveIndexChangeExport())},
 	}
@@ -97,14 +99,17 @@ func (output TrawlCommandOutput) WriteExternalPluginInspection(inspected *plugin
 			rows = append(rows, []string{label, strconv.Quote(request)})
 		}
 	}
+	add("changes archive", access.GetMutatingBespokeCommandNames())
+	rows = append(rows, []string{"one-time read", "file passed with --file on update or archive changes"})
+	beforeGrants := len(rows)
 	add("read path", access.GetDeclaredReadPaths())
 	add("host", access.GetDeclaredNetworkHosts())
 	add("self-hosted", access.GetDeclaredSelfHostedNetworkHosts())
 	add("read secret", access.GetDeclaredReadSecretKeys())
 	add("write secret", access.GetDeclaredWriteSecretKeys())
 	add("auth origin", access.GetDeclaredAuthOrigins())
-	if len(rows) == 3 {
-		rows = append(rows, []string{"access", "archive only"})
+	if len(rows) == beforeGrants {
+		rows = append(rows, []string{"static requests", "none"})
 	}
 	return writeTable(output.standardOutput, []TableColumn{
 		{Header: "field", NeverTruncateCellValues: true},
@@ -135,7 +140,7 @@ func (output TrawlCommandOutput) WriteExternalPluginInstalled(installed External
 		return err
 	}
 	if len(installed.UnapprovedDeclaredCapabilities) > 0 {
-		notice := "Not approved (re-run install with flags to grant): " + strings.Join(installed.UnapprovedDeclaredCapabilities, ", ") + "."
+		notice := "Unapproved requests: " + strings.Join(installed.UnapprovedDeclaredCapabilities, ", ") + "."
 		if err := writeLine(writer, ""); err != nil {
 			return err
 		}

@@ -11,6 +11,7 @@ const registeredTrawlerCommandTimeout = trawlkit.DefaultReadTimeout
 
 // InstalledTrawler is one registered trawler as trawl uses it.
 type InstalledTrawler struct {
+	standalone                bool
 	RegisteredTrawlerManifest *federation.RegisteredTrawlerManifest
 	TrawlerDiscoveryError     error
 	Trawler                   trawlkit.Trawler
@@ -22,7 +23,7 @@ func discoverInstalledTrawlers(ctx context.Context) []InstalledTrawler {
 	if serving, isAgentRequest := agentServingContextFrom(ctx); isAgentRequest {
 		return serving.scopedTrawlers.installedTrawlers
 	}
-	return buildRegisteredTrawlerManifestSnapshotForContext(ctx, "").installedTrawlers
+	return buildRegisteredTrawlerManifestSnapshot().installedTrawlers
 }
 
 func installedTrawlerIdentityText(trawler InstalledTrawler) string {
