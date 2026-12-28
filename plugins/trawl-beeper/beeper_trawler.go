@@ -61,6 +61,7 @@ func NewBeeperTrawler() *BeeperTrawler {
 func (*BeeperTrawler) DeclaredPluginCapabilities() *plugincontract.PluginDeclaredCapabilities {
 	return &plugincontract.PluginDeclaredCapabilities{
 		DeclaredSelfHostedNetworkHosts:   []string{beeperDefaultSelfHostedHost},
+		RequiredUpdateSecretKeys:         []string{beeperAccessTokenSecretKey},
 		DeclaredReadSecretKeys:           []string{beeperAccessTokenSecretKey},
 		DeclaredWriteSecretKeys:          []string{beeperAccessTokenSecretKey},
 		SupportsArchiveIndexChangeExport: true,

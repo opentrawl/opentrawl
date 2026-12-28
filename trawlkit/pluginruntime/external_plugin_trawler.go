@@ -175,7 +175,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginStatus(ctx context.Context,
 		return nil, errors.New("external plugin returned no status response")
 	}
 	required := p.manifest.GetDeclaredCapabilities().GetRequiredUpdateSecretKeys()
-	if len(required) != 0 && response.GetTrawlerArchiveStatus() != nil {
+	if len(required) != 0 && response.GetTrawlerArchiveStatus() != nil && response.TrawlerArchiveStatus.GetArchiveLiveSyncCredentialStatus() == status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_UNSPECIFIED {
 		response.TrawlerArchiveStatus.ArchiveLiveSyncCredentialStatus = p.updateCredentialStatus(opts.StateRoot, required)
 	}
 	return response, nil

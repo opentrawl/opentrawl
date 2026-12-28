@@ -15,6 +15,11 @@ import (
 // update time, newest archived message time, and whether local queries work.
 func (t *BeeperTrawler) Status(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*status.TrawlerStatusResponse, error) {
 	archiveStatus := &status.TrawlerArchiveStatus{}
+	// A configured token file is checked only by the update sandbox, which
+	// has the approved file grant. It does not depend on a Keychain entry.
+	if t.cfg.TokenFile != "" {
+		archiveStatus.ArchiveLiveSyncCredentialStatus = status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_NOT_APPLICABLE
+	}
 	response := &status.TrawlerStatusResponse{TrawlerArchiveStatus: archiveStatus}
 	if req.OpenedTrawlerArchiveStore == nil {
 		return response, nil

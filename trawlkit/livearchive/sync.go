@@ -158,11 +158,15 @@ func (r *readerPlugin[ID, Page, Checkpoint]) Status(ctx context.Context, req *tr
 	}
 	if p.started.Valid {
 		var current uint64
-		if err = req.OpenedTrawlerArchiveStore.DB().QueryRowContext(ctx, "SELECT count(*) FROM reader_records").Scan(&current); err != nil {
+		var newest sql.NullInt64
+		if err = req.OpenedTrawlerArchiveStore.DB().QueryRowContext(ctx, "SELECT count(*),max(occurred) FROM reader_records").Scan(&current, &newest); err != nil {
 			return nil, err
 		}
 		archive.TrawlerArchiveCanAnswerCurrentCommands = current > 0 || p.completed.Valid
-		name = render.IncompleteReaderCoverage(name, current)
+		archive.ArchivedRecordCountDuringIncompleteSync = &current
+		if newest.Valid {
+			archive.NewestArchivedRecordTime = timestamppb.New(time.Unix(newest.Int64, 0))
+		}
 	}
 	if r.Coverage != "" {
 		name += " (" + r.Coverage + ")"

@@ -36,6 +36,7 @@ extension TrawlerStatus {
   /// Dated and undated records, or before the first weekly history the counts
   /// the app itself reports. Those also count conversations and folders.
   public var searchableArchivedRecordCount: UInt64 {
+    if let archivedRecordCountDuringIncompleteSync { return archivedRecordCountDuringIncompleteSync }
     if let archiveWeeklyHistory {
       let datedRecordCount = archiveWeeklyHistory.weeklyRecordCountsInChronologicalOrder
         .reduce(UInt64(0)) { $0 + $1.recordCount }
@@ -122,6 +123,11 @@ public struct AppOperabilityState: Sendable, Equatable {
           ? "Updates failing since \(formattedSince). Earlier items are still searchable."
           : "Updates failing since \(formattedSince)."
         return Self(archivedItemCount: count, statusLine: line, needsAttention: true)
+      }
+      if status?.archivedRecordCountDuringIncompleteSync != nil {
+        return Self(
+          archivedItemCount: count, statusLine: "\(count.formatted()) items · Sync incomplete",
+          needsAttention: true)
       }
       let line = count > 0 ? "\(count.formatted()) items" : "No items yet"
       return Self(archivedItemCount: count, statusLine: line, needsAttention: false)
@@ -249,6 +255,11 @@ public struct AppOperabilityState: Sendable, Equatable {
       )
     }
 
+    if status?.archivedRecordCountDuringIncompleteSync != nil {
+      return Self(
+        archivedItemCount: count, statusLine: "\(count.formatted()) items · Sync incomplete",
+        needsAttention: true, actionTitle: "Resume", action: .retryUpdate)
+    }
     let summary = count > 0 ? "\(count.formatted()) items" : "No items yet"
     return Self(archivedItemCount: count, statusLine: summary, needsAttention: false)
   }

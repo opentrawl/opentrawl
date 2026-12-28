@@ -61,6 +61,17 @@ func encryptedFilePluginSecretStore(stateRoot string) (*EncryptedFilePluginSecre
 // pluginSecretsByServiceAndAccount is the plaintext inside the sealed file.
 type pluginSecretsByServiceAndAccount map[string]map[string][]byte
 
+func (store *EncryptedFilePluginSecretStore) HasPluginSecret(serviceName, accountName string) (bool, error) {
+	store.lock.Lock()
+	defer store.lock.Unlock()
+	entries, err := store.readAllPluginSecrets(false)
+	if err != nil {
+		return false, err
+	}
+	_, present := entries[serviceName][accountName]
+	return present, nil
+}
+
 func (store *EncryptedFilePluginSecretStore) LoadPluginSecret(serviceName, accountName string) ([]byte, error) {
 	store.lock.Lock()
 	defer store.lock.Unlock()

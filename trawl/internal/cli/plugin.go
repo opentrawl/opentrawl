@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit/pluginruntime"
 	plugincontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/plugin"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
+	"github.com/opentrawl/opentrawl/trawlkit/secrets"
 	"github.com/opentrawl/opentrawl/trawlkit/unifiedindex"
 )
 
@@ -68,7 +70,8 @@ func (c *PluginInspectCmd) Run(r *Runtime) error {
 	if err != nil {
 		return render.ExternalPluginOperationFailed(err.Error())
 	}
-	access, err := r.pluginSourceAccess(inspected.GetPluginManifest().GetRegisteredTrawlerManifest().GetRegisteredTrawler(), c.ArchiveDir)
+	caps := inspected.GetPluginManifest().GetDeclaredCapabilities()
+	access, err := r.pluginSourceAccess(inspected.GetPluginManifest().GetRegisteredTrawlerManifest().GetRegisteredTrawler(), c.ArchiveDir, caps.GetDeclaredReadSecretKeys(), caps.GetDeclaredWriteSecretKeys())
 	if err != nil {
 		return render.ExternalPluginOperationFailed(err.Error())
 	}
@@ -76,7 +79,7 @@ func (c *PluginInspectCmd) Run(r *Runtime) error {
 }
 
 // Inspect and install check the same source, including access that survives removal.
-func (r *Runtime) pluginSourceAccess(source *trawlkit.RegisteredTrawlerIdentity, archiveDir string) (render.ExternalPluginSourceAccess, error) {
+func (r *Runtime) pluginSourceAccess(source *trawlkit.RegisteredTrawlerIdentity, archiveDir string, readKeys, writeKeys []string) (render.ExternalPluginSourceAccess, error) {
 	var access render.ExternalPluginSourceAccess
 	installed, err := pluginruntime.StagedPluginExists(r.stateRoot, source)
 	if err != nil {
@@ -94,7 +97,7 @@ func (r *Runtime) pluginSourceAccess(source *trawlkit.RegisteredTrawlerIdentity,
 	}
 	access.ArchiveDirectory = paths.TrawlerArchiveDirectoryPath
 	for _, path := range []string{base, archiveDir} {
-		if path == "" {
+		if path == "" || slices.Contains(access.ExistingSourceDirectories, path) {
 			continue
 		}
 		info, err := os.Stat(path)
@@ -135,7 +138,36 @@ func (r *Runtime) pluginSourceAccess(source *trawlkit.RegisteredTrawlerIdentity,
 			access.SourceAgents = append(access.SourceAgents, token.AgentName)
 		}
 	}
-	access.RequiresReuseApproval = installed || access.Indexed || len(access.ExistingSourceDirectories) != 0 ||
+	keys := slices.Concat(readKeys, writeKeys)
+	if len(keys) > 0 {
+		store, err := secrets.NewPlatformPluginSecretStore(r.stateRoot)
+		if err != nil {
+			return access, err
+		}
+		service, err := secrets.PluginKeychainServiceName(id)
+		if err != nil {
+			return access, err
+		}
+		slices.Sort(keys)
+		for _, key := range slices.Compact(keys) {
+			key = strings.TrimSpace(key)
+			if err = secrets.ValidatePluginSecretKey(key); err != nil {
+				return access, err
+			}
+			exists, err := store.HasPluginSecret(service, key)
+			if errors.Is(err, secrets.ErrPluginSecretStoreUnavailable) {
+				access.CredentialStoreUnavailable = true
+				break
+			}
+			if err != nil {
+				return access, fmt.Errorf("check retained credentials: %w", err)
+			}
+			if exists {
+				access.ExistingCredentials = append(access.ExistingCredentials, key)
+			}
+		}
+	}
+	access.RequiresReuseApproval = access.CredentialStoreUnavailable || len(access.ExistingCredentials) > 0 || installed || access.Indexed || len(access.ExistingSourceDirectories) != 0 ||
 		len(access.SourceAgents) != 0 || len(access.AllSourceAgents) != 0
 	return access, nil
 }
@@ -157,7 +189,7 @@ func (c *PluginInstallCmd) Run(r *Runtime) error {
 			if c.ReuseSource != "" && c.ReuseSource != id {
 				return fmt.Errorf("--reuse-source must match the inspected plugin ID %q", id)
 			}
-			access, err := r.pluginSourceAccess(source, c.ArchiveDir)
+			access, err := r.pluginSourceAccess(source, c.ArchiveDir, c.AllowReadSecret, c.AllowWriteSecret)
 			if err != nil {
 				return err
 			}

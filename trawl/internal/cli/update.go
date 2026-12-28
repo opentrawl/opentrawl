@@ -100,10 +100,9 @@ func (r *Runtime) updateTrawler(
 		r.logTrawlerDone(trawler, "update", started, err)
 		failure := federation.FailureForError(trawler.RegisteredTrawlerManifest, err)
 		if report.GetHasPendingArchivePages() {
-			render.IncludeCommittedPages(failure, report)
-		} else {
-			r.indexRecordsArchivedByFailedUpdate(ctx, trawler)
+			failure.CommittedPages = report
 		}
+		r.indexRecordsArchivedByFailedUpdate(ctx, trawler)
 		return nil, failure
 	}
 	r.logTrawlerDone(trawler, "update", started, nil)

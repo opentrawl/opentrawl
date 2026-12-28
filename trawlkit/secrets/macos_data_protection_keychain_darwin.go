@@ -40,6 +40,19 @@ func platformPluginSecretStore(stateRoot string) (PluginSecretStore, error) {
 	return macOSDataProtectionKeychainStore{}, nil
 }
 
+func (macOSDataProtectionKeychainStore) HasPluginSecret(serviceName, accountName string) (bool, error) {
+	service := C.CString(serviceName)
+	account := C.CString(accountName)
+	defer C.free(unsafe.Pointer(service))
+	defer C.free(unsafe.Pointer(account))
+	status := C.hasPluginSecretInDataProtectionKeychain(service, account)
+	if int32(status) == macOSKeychainStatusItemNotFound {
+		return false, nil
+	}
+	err := translateMacOSKeychainStatus("check", int32(status))
+	return err == nil, err
+}
+
 func (macOSDataProtectionKeychainStore) LoadPluginSecret(serviceName string, accountName string) ([]byte, error) {
 	serviceText := C.CString(serviceName)
 	accountText := C.CString(accountName)

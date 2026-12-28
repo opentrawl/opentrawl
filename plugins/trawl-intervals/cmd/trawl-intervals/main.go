@@ -44,7 +44,7 @@ func currentAthlete(ctx context.Context, client livearchive.Client) (livearchive
 			ID livearchive.AccountID `json:"id"`
 		} `json:"athlete"`
 	}
-	if err = json.NewDecoder(response.Body).Decode(&profile); err != nil {
+	if err = json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&profile); err != nil {
 		return "", render.ExternalPluginOperationFailed("Could not read the athlete profile from Intervals.icu")
 	}
 	return profile.Athlete.ID, nil
@@ -86,7 +86,8 @@ func readActivities(ctx context.Context, client livearchive.Client, scan livearc
 	}
 	defer func() { _ = res.Body.Close() }()
 	var rows []json.RawMessage
-	decoder := json.NewDecoder(res.Body)
+	// Bound each page even when a server ignores the requested record limit.
+	decoder := json.NewDecoder(io.LimitReader(res.Body, 16<<20))
 	if err = decoder.Decode(&rows); err != nil || rows == nil || len(rows) > activitiesPerPage {
 		return incomplete, render.ExternalPluginOperationFailed("Expected one page of Intervals.icu activities")
 	}

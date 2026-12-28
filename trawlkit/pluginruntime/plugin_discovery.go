@@ -292,6 +292,15 @@ func validateStandalonePluginManifest(manifest *plugincontract.PluginManifestRes
 			return fmt.Errorf("plugin %q must declare %s", id, trawlkit.SharedTrawlerOperationCommandName(required.SharedTrawlerOperation))
 		}
 	}
+	privacy := declaration.GetRegisteredTrawlerPrivacyBoundary()
+	if strings.TrimSpace(privacy.GetArchiveContentReadByTrawler()) == "" || strings.TrimSpace(privacy.GetArchiveContentThatLeavesMachine()) == "" || strings.TrimSpace(privacy.GetNetworkRequestsMadeByTrawler()) == "" {
+		return fmt.Errorf("plugin %q must explain what it reads, what leaves the machine and which network requests it makes", id)
+	}
+	for _, key := range manifest.GetDeclaredCapabilities().GetRequiredUpdateSecretKeys() {
+		if !slices.Contains(manifest.GetDeclaredCapabilities().GetDeclaredReadSecretKeys(), key) {
+			return fmt.Errorf("plugin %q must declare read access for required credentials", id)
+		}
+	}
 	return trawlkit.ValidateTrawlerPresentation(declaration)
 }
 

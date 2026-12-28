@@ -31,6 +31,7 @@ var ErrPluginSecretStoreUnavailable = errors.New("plugin secret store is unavail
 // PluginSecretStore is the narrow storage seam implemented by the macOS Data
 // Protection Keychain and the encrypted file store.
 type PluginSecretStore interface {
+	HasPluginSecret(serviceName, accountName string) (bool, error)
 	LoadPluginSecret(serviceName string, accountName string) ([]byte, error)
 	SavePluginSecret(serviceName string, accountName string, secretBytes []byte) error
 	DeletePluginSecret(serviceName string, accountName string) error
@@ -130,16 +131,9 @@ func (broker *PluginSecretBroker) HasRequiredSecrets(keys []string) (bool, error
 		if _, ok := broker.allowedReadKeys[key]; !ok {
 			return false, nil
 		}
-		credential, err := broker.store.LoadPluginSecret(broker.keychainService, key)
-		clear(credential)
-		if errors.Is(err, ErrPluginSecretNotFound) {
-			return false, nil
-		}
-		if err != nil {
+		present, err := broker.store.HasPluginSecret(broker.keychainService, key)
+		if err != nil || !present {
 			return false, err
-		}
-		if len(credential) == 0 {
-			return false, nil
 		}
 	}
 	return true, nil

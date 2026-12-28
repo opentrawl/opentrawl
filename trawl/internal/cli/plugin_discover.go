@@ -137,6 +137,8 @@ func (repository gitHubPluginRepository) readMetadata(ctx context.Context, path,
 	switch response.StatusCode {
 	case http.StatusOK:
 		return io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	case http.StatusUnauthorized:
+		return nil, errors.New("GitHub rejected the repository token. Check TRAWL_GITHUB_TOKEN")
 	case http.StatusForbidden, http.StatusTooManyRequests:
 		if response.Header.Get("X-RateLimit-Remaining") == "0" || response.StatusCode == http.StatusTooManyRequests {
 			return nil, errors.New("GitHub API rate limit reached. Retry later or supply a repository read token in TRAWL_GITHUB_TOKEN")

@@ -28,6 +28,8 @@ type RecordKind string
 type AccountID string
 type ArchiveSchema string
 type HTTPSHost string
+
+// RecordURL is an optional permanent HTTPS link without credentials, query or fragment.
 type RecordURL string
 
 // Reader describes one collection. Use different named Go types for a record

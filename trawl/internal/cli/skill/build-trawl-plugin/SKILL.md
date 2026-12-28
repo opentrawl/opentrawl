@@ -105,7 +105,9 @@ return scan.More(last), nil
   through Schema and Store. Keep originals separate from inference. Include
   the correct times, offset, labels and readable evidence in the protobuf
   index projection. The library assigns references. Bound the text shown
-  on open and include a safe link back to longer originals.
+  on open and include a safe link back to longer originals. RecordURL accepts a
+  permanent HTTPS URL without user info, query or fragment. Leave it empty
+  if the service has no such link.
 - Resume a partial scan from scan.Resume. Start a new refresh from
   scan.LastCompleted. Return More with a new position, or Complete with a
   nonempty checkpoint only after the final page. The library commits each
@@ -127,7 +129,8 @@ trawl plugin inspect "$binary"
 ```
 
 Show the owner the exact source URL and digest, requested hosts, folders,
-credentials, writable archive, retention and existing agents that can see it.
+credential names, retained credentials, writable archive, retention and
+existing agents that can see it. Never show credential values.
 Check for previous installations and retained data. Wait for approval before
 installing or importing. For an existing identity, request explicit approval
 for reuse and add --reuse-source with that exact ID only if approved. Recheck

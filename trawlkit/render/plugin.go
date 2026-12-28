@@ -84,13 +84,15 @@ func (output TrawlCommandOutput) WriteExternalPluginList(list ExternalPluginList
 }
 
 type ExternalPluginSourceAccess struct {
-	ArchiveDirectory          string
-	ReplacesInstalledPlugin   bool
-	ExistingSourceDirectories []string
-	Indexed                   bool
-	SourceAgents              []string
-	AllSourceAgents           []string
-	RequiresReuseApproval     bool
+	ArchiveDirectory           string
+	ReplacesInstalledPlugin    bool
+	ExistingSourceDirectories  []string
+	Indexed                    bool
+	SourceAgents               []string
+	AllSourceAgents            []string
+	RequiresReuseApproval      bool
+	ExistingCredentials        []string
+	CredentialStoreUnavailable bool
 }
 
 // WriteExternalPluginInspection shows declarations, never an executable command.
@@ -112,6 +114,10 @@ func (output TrawlCommandOutput) WriteExternalPluginInspection(inspected *plugin
 		}
 	}
 	add("existing source directory", source.ExistingSourceDirectories)
+	add("retained credential", source.ExistingCredentials)
+	if source.CredentialStoreUnavailable {
+		rows = append(rows, []string{"stored credentials", "cannot check with this build. Inspect with the signed app"})
+	}
 	add("agent with source grant", source.SourceAgents)
 	add("agent with all sources", source.AllSourceAgents)
 	if source.RequiresReuseApproval {
@@ -187,8 +193,4 @@ func fallbackText(value string, fallback string) string {
 		return trimmed
 	}
 	return fallback
-}
-
-func IncompleteReaderCoverage(kind string, current uint64) string {
-	return kind + " at last completion (" + strconv.FormatUint(current, 10) + " archived so far, sync incomplete)"
 }

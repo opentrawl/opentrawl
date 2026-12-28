@@ -165,6 +165,7 @@ public struct TrawlerStatus: Sendable, Equatable, Identifiable {
   public let trawlerArchiveCanAnswerCurrentCommands: Bool
   public let sourceAppSyncLiveness: SourceAppSyncLiveness
   public let archiveLiveSyncCredentialStatus: ArchiveLiveSyncCredentialStatus
+  public let archivedRecordCountDuringIncompleteSync: UInt64?
   public let archiveWeeklyHistory: ArchiveWeeklyHistory?
   public let firstConsecutiveArchiveUpdateFailureTime: Date?
 
@@ -196,6 +197,7 @@ public struct TrawlerStatus: Sendable, Equatable, Identifiable {
     trawlerArchiveCanAnswerCurrentCommands: Bool,
     sourceAppSyncLiveness: SourceAppSyncLiveness,
     archiveLiveSyncCredentialStatus: ArchiveLiveSyncCredentialStatus,
+    archivedRecordCountDuringIncompleteSync: UInt64? = nil,
     archiveWeeklyHistory: ArchiveWeeklyHistory? = nil,
     firstConsecutiveArchiveUpdateFailureTime: Date? = nil
   ) {
@@ -206,6 +208,7 @@ public struct TrawlerStatus: Sendable, Equatable, Identifiable {
     self.trawlerArchiveCanAnswerCurrentCommands = trawlerArchiveCanAnswerCurrentCommands
     self.sourceAppSyncLiveness = sourceAppSyncLiveness
     self.archiveLiveSyncCredentialStatus = archiveLiveSyncCredentialStatus
+    self.archivedRecordCountDuringIncompleteSync = archivedRecordCountDuringIncompleteSync
     self.archiveWeeklyHistory = archiveWeeklyHistory
     self.firstConsecutiveArchiveUpdateFailureTime = firstConsecutiveArchiveUpdateFailureTime
   }

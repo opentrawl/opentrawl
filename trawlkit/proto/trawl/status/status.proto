@@ -53,6 +53,8 @@ message TrawlerArchiveStatus {
   ArchiveWeeklyHistory archive_weekly_history = 7;
   repeated ArchiveCoverageLimitation archive_coverage_limitations = 8;
   google.protobuf.Timestamp first_consecutive_archive_update_failure_time = 9;
+  // Present only between pages, including when a sync was interrupted.
+  optional uint64 archived_record_count_during_incomplete_sync = 10;
 }
 
 message TrawlerStatusResponse {

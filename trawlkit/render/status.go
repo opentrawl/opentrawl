@@ -27,9 +27,12 @@ func (output TrawlCommandOutput) WriteStatus(operation *federation.FederatedTraw
 		if displayName == "" {
 			displayName = strings.TrimSpace(result.GetRegisteredTrawlerCommandName())
 		}
+		counts := archivedContentCounts(archiveStatus.GetArchiveContentCountsAfterLastSuccessfullyCompletedUpdate())
+		if current := archiveStatus.ArchivedRecordCountDuringIncompleteSync; current != nil {
+			counts = FormatInteger(int64(*current)) + " archived (sync incomplete)"
+		}
 		rows = append(rows, []string{
-			displayName,
-			archivedContentCounts(archiveStatus.GetArchiveContentCountsAfterLastSuccessfullyCompletedUpdate()),
+			displayName, counts,
 			statusLastUpdate(archiveStatus),
 			statusNewestArchivedRecord(archiveStatus),
 			statusWorks(archiveStatus),

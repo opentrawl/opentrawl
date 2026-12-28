@@ -335,11 +335,21 @@ public nonisolated struct Trawl_Federation_TrawlerOperationFailure: Sendable {
 
   public var failureMessage: String = String()
 
+  public var committedPages: Trawl_Update_TrawlerArchiveUpdateReport {
+    get {_committedPages ?? Trawl_Update_TrawlerArchiveUpdateReport()}
+    set {_committedPages = newValue}
+  }
+  /// Returns true if `committedPages` has been explicitly set.
+  public var hasCommittedPages: Bool {self._committedPages != nil}
+  /// Clears the value of `committedPages`. Subsequent reads from it will return its default value.
+  public mutating func clearCommittedPages() {self._committedPages = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _failedTrawler: Trawl_Identity_RegisteredTrawlerIdentity? = nil
+  fileprivate var _committedPages: Trawl_Update_TrawlerArchiveUpdateReport? = nil
 }
 
 public nonisolated struct Trawl_Federation_TrawlerSkippedFromOperation: Sendable {
@@ -995,7 +1005,7 @@ nonisolated extension Trawl_Federation_RegisteredTrawlerReleaseState: SwiftProto
 
 nonisolated extension Trawl_Federation_TrawlerOperationFailure: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TrawlerOperationFailure"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}failed_trawler\0\u{3}registered_trawler_display_name\0\u{3}failure_code\0\u{3}failure_message\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}failed_trawler\0\u{3}registered_trawler_display_name\0\u{3}failure_code\0\u{3}failure_message\0\u{3}committed_pages\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1007,6 +1017,7 @@ nonisolated extension Trawl_Federation_TrawlerOperationFailure: SwiftProtobuf.Me
       case 2: try { try decoder.decodeSingularStringField(value: &self.registeredTrawlerDisplayName) }()
       case 3: try { try decoder.decodeSingularEnumField(value: &self.failureCode) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.failureMessage) }()
+      case 5: try { try decoder.decodeSingularMessageField(value: &self._committedPages) }()
       default: break
       }
     }
@@ -1029,6 +1040,9 @@ nonisolated extension Trawl_Federation_TrawlerOperationFailure: SwiftProtobuf.Me
     if !self.failureMessage.isEmpty {
       try visitor.visitSingularStringField(value: self.failureMessage, fieldNumber: 4)
     }
+    try { if let v = self._committedPages {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1037,6 +1051,7 @@ nonisolated extension Trawl_Federation_TrawlerOperationFailure: SwiftProtobuf.Me
     if lhs.registeredTrawlerDisplayName != rhs.registeredTrawlerDisplayName {return false}
     if lhs.failureCode != rhs.failureCode {return false}
     if lhs.failureMessage != rhs.failureMessage {return false}
+    if lhs._committedPages != rhs._committedPages {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
