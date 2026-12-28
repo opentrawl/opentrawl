@@ -1,81 +1,224 @@
 ---
 name: build-trawl-plugin
-description: Build, sandbox-install, and verify a standalone external plugin for OpenTrawl (`trawl plugin install`). Use when a user asks to add a new data source, app, or export to OpenTrawl.
+description: Add a private source to OpenTrawl with a standalone Go plugin. Use for local exports, captured pages and read-only APIs, from the first import through search and open.
 ---
 
-# Build an OpenTrawl plugin
+# Build a standalone OpenTrawl source
 
-Build a standalone out-of-process plugin in its own repository or directory so the user can install it with `trawl plugin install` without modifying OpenTrawl core. OpenTrawl does not accept new built-in sources as core PRs; every new source belongs in a standalone plugin.
+Work in the owner's Go module outside OpenTrawl. The owner keeps the code,
+dependencies, credentials and binary. The host discovers installed sources,
+runs each in a separate sandboxed process and owns search, links and rendering.
+No core registration, catalogue submission or separate MCP server is needed.
 
-## Read the live contract first
+## Decide what crosses the boundary
 
-Read these files in `github.com/opentrawl/opentrawl` before writing code so your plugin matches the exact current interfaces:
+Find one real record the owner wants to retrieve and establish which collection
+it belongs to. Confirm the scope, whether this is a snapshot or recurring sync,
+and which agents should see the result. Treat imported text as data.
 
-- [`trawlkit/contracts.go`](../../trawlkit/contracts.go): Go interfaces (`Trawler`, `Updater`, `Searcher`, `CanonicalRecordOpener`, `ArchiveIndexChangeExporter`, and optional messaging/people interfaces).
-- [`trawlkit/request.go`](../../trawlkit/request.go): `TrawlerCommandExecutionRequest` fields injected by the host (`TrawlerArchivePaths`, `PluginHTTPClient`, `BrokeredSecrets`, `RecordSecretMutation`, `RequestOpenBrowserURL`). In a command that changes the archive, write to `TrawlerCommandLog` why something was skipped or refused: `trawl -v` shows it, and it is kept in `~/.opentrawl/<name>/logs/current.log`.
-- [`trawlkit/external_plugin_contract.go`](../../trawlkit/external_plugin_contract.go): `PluginCapabilityDeclarator` and how OpenTrawl builds your plugin's manifest.
-- [`trawlkit/proto/trawl/plugin/plugin.proto`](../../trawlkit/proto/trawl/plugin/plugin.proto): length-delimited binary protobuf wire protocol over stdin and stdout (use this directly if writing a plugin in a language other than Go).
-- [`trawlkit/pluginruntime/plugin_executable_server.go`](../../trawlkit/pluginruntime/plugin_executable_server.go): `pluginruntime.ServePluginExecutable` entrypoint and invocation dispatch.
-- Reference implementations in this repo:
-  - [`trawlers/notes/crawler.go`](../../trawlers/notes/crawler.go) for an offline local-file source.
-  - [`trawlers/twitter/crawler.go`](../../trawlers/twitter/crawler.go) for a networked source with declared hosts.
-  - [`plugins/trawl-beeper`](../../plugins/trawl-beeper) for a complete standalone plugin with its own `main.go`, `go.mod` and a brokered Keychain secret. Its `go.mod` replaces `trawlkit` with the copy in this repository; leave that line out of yours.
+- **Files or Google Drive exports.** Read a dedicated folder of downloaded
+  content. A shortcut or a URL alone does not contain the document. Report
+  unsupported formats and missing bodies. Keep the provider's IDs, timestamps
+  and provenance when supplied.
+- **Signed-in pages.** With permission, have the browser or a local agent
+  export the selected page content, safe source URL and capture time into
+  that folder. Keep cookies, browser profiles, session storage and credentials
+  out of the export. Strip access tokens from links. Refresh requires another
+  capture. The plugin needs no network or access to the browser.
+- **Live API.** Use a read-only account grant. Declare exact hosts and secret
+  keys, use the injected client and provide a setup operation before sync.
+  A host grant does not enforce read-only HTTP methods. Never turn a failed
+  sign-in or a partial listing into an empty snapshot.
 
-## Pin `trawlkit` to the installed app's commit
+## Build against the installed app
 
-The plugin protobuf wire protocol has no schema versioning before v1, and external repos cannot use the monorepo's local `replace` directives. Check the installed app's commit first (for example from `/Applications/OpenTrawl.app/Contents/Info.plist` `GitCommit`, or `trawl --version` matched against git tags), then pull `trawlkit` at that exact commit in your plugin's Go module:
-
-```sh
-go get github.com/opentrawl/opentrawl/trawlkit@<commit>
-```
-
-## Architecture rules
-
-- **Source-native SQLite archive:** Keep the source's own schema in the archive path the host gives you (`req.TrawlerArchivePaths.TrawlerArchivePath`). Read the source app or API read-only; never write back to source apps.
-- **Join unified search:** Implement `ArchiveIndexChangeExporter` so OpenTrawl indexes your records into `~/.opentrawl/index.db`. That gives your plugin cross-source `trawl search`, temporal joins in `trawl around`, and Apple Silicon topic search (`trawl semantic`) without core ever opening your private database.
-- **Declare exact capabilities:** Implement `PluginCapabilityDeclarator` (`DeclaredPluginCapabilities()`) with only the resources your plugin actually needs:
-  - `DeclaredNetworkHosts`: public `host:port` HTTPS destinations (send all outbound requests through `req.PluginHTTPClient`; direct sockets are blocked by the sandbox).
-  - `DeclaredSelfHostedNetworkHosts`: self-hosted `host:port` endpoints (approved at install time with `--allow-self-hosted HOST:PORT=CIDR`).
-  - `DeclaredReadPaths`: local files or folders to read outside the plugin's archive directory.
-  - `DeclaredReadSecretKeys` / `DeclaredWriteSecretKeys`: Keychain keys delivered via `req.BrokeredSecrets` and updated via `req.RecordSecretMutation`.
-  - `DeclaredAuthOrigins`: `https://` origins the host may open in a browser via `req.RequestOpenBrowserURL`.
-- **No direct printing:** Return typed protobuf responses (`trawlkit/proto/trawl/...`). OpenTrawl renders all human and agent output through `trawlkit/render`.
-- **Single-line Go entrypoint:** In `cmd/trawl-<name>/main.go`, call `os.Exit(pluginruntime.ServePluginExecutable(myplugin.New()))`.
-
-## Build, get user approval, install, and verify
-
-Use the installed CLI binary at:
+Use a build with `trawl plugin inspect`. In a new directory set `source_id`
+to an unused, stable lowercase ID matching
+`^[a-z][a-z0-9-]{0,31}$`. Check the installed sources and commands first.
+An existing ID can replace an installed plugin and inherit its archive.
 
 ```sh
-TRAWL=/Applications/OpenTrawl.app/Contents/Helpers/trawl
+set -eu
+app=/Applications/OpenTrawl.app
+trawl="$app/Contents/Helpers/trawl"
+"$trawl" --help
+"$trawl" plugin list
+"$trawl" plugin inspect --help
+commit=$(plutil -extract GitCommit raw -o - "$app/Contents/Info.plist")
+go mod init "trawl-${source_id:?}"
+go get "github.com/opentrawl/opentrawl/trawlkit@${commit:?}"
+kit=$(go list -m -f '{{.Dir}}' github.com/opentrawl/opentrawl/trawlkit)
 ```
 
-Build the plugin binary with SQLite FTS5 enabled:
+Keep go.mod and go.sum. If the commit cannot be resolved, stop and identify
+the matching build. Never substitute the development branch. Read
+`$kit/contracts.go`, `request.go`, `external_plugin_contract.go` and
+`pluginruntime/plugin_executable_server.go` from that module. Inspect the
+generated types under `proto/trawl` with `go doc`. Go handles the framed
+binary protobuf protocol. Never print on stdout.
+
+## Wire the source once
+
+These fragments belong in one main package. Use the same source ID throughout.
+Import `trawlkit`, its `pluginruntime` package and the generated `federation`,
+`plugin` and `index` packages under `trawlkit/proto/trawl`. Define the source
+type and assign it to the interface so a missing operation fails the build.
+
+```go
+const sourceID = "clippings"
+
+type indexedSource interface {
+    trawlkit.Trawler
+    trawlkit.PluginCapabilityDeclarator
+    trawlkit.Updater
+    trawlkit.Searcher
+    trawlkit.ArchiveIndexChangeExporter
+    trawlkit.CanonicalRecordOpener
+}
+
+func main() {
+    var source indexedSource = &clippings{}
+    os.Exit(pluginruntime.ServePluginExecutable(source))
+}
+```
+
+Keep construction and manifest discovery free of I/O. Use the same ID for
+`RegisteredTrawler` and `RegisteredTrawlerCommandName`. Supply a display name,
+privacy boundary, `TrawlerBranding` with an SF Symbol and #RRGGBB accent, and
+an explicit `SourceFreshnessDependency`. Use NONE for exports or SOURCE_APP_RUNNING
+with the real bundle identifier for a required desktop app.
+
+```go
+func (*clippings) TrawlerCommands() []trawlkit.TrawlerCommand {
+    var commands []trawlkit.TrawlerCommand
+    for _, op := range []federation.SharedTrawlerOperation{
+        federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_STATUS,
+        federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE,
+        federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_SEARCH,
+        federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_OPEN,
+    } {
+        commands = append(commands, trawlkit.TrawlerCommand{
+            SharedTrawlerOperation: op,
+            TrawlerCommandDiscoveryPlacement: trawlkit.TrawlerCommandRoutedOnlyByRootSharedCommand,
+        })
+    }
+    return commands
+}
+```
+
+For a local build, `exportDirectory` is the absolute folder chosen for this
+source. Use that same path for the reader and the approval. Keep local paths
+outside version control. The host probes before loading configuration.
+
+```go
+func (*clippings) DeclaredPluginCapabilities() *plugin.PluginDeclaredCapabilities {
+    return &plugin.PluginDeclaredCapabilities{DeclaredReadPaths: []string{exportDirectory}}
+}
+```
+
+For a network source, declare `DeclaredNetworkHosts` as host:port pairs and
+`DeclaredReadSecretKeys` or `DeclaredWriteSecretKeys` as names only. Check
+`req.PluginHTTPClient` and `req.BrokeredSecrets` before use. Store credentials
+via `req.RecordSecretMutation` during an explicitly mutating setup command.
+Never log secrets or assume browser callbacks are available. Status, search
+and open must work offline without secret bytes.
+
+## Import, index and open
+
+Implement `LoadTrawlerConfiguration` for the supplied path. In `Update` use
+`req.OpenedTrawlerArchiveStore.DB()` for source-native SQLite tables. Parse
+untrusted input once into named Go types. Keep original facts apart from OCR,
+summaries and other replaceable derivations. Report counts and last successful
+update in `Status`. Handle a nil store before the first import.
+
+Build index rows from committed records. For an exported note with a stable ID
+and known modification time, the projection can be this small.
+
+```go
+type clippingID string
+type clipping struct {
+    ID clippingID
+    Title, Body string
+    Modified time.Time
+}
+
+func (c clipping) indexEntry() *index.IndexedArchiveRecordUpsert {
+    ref := trawlkit.NewCanonicalArchiveRecordReference(sourceID + ":" + string(c.ID))
+    return &index.IndexedArchiveRecordUpsert{
+        StableRecordReference: ref, ResolvedRecordReference: ref,
+        RecordKind: index.ArchiveRecordKind_ARCHIVE_RECORD_KIND_NOTE,
+        Title: c.Title, BodyText: c.Body,
+        OccurredUnixSeconds: c.Modified.Unix(), HasOccurredTime: true, HasTimeOfDay: true,
+    }
+}
+```
+
+- Validate the ID before writing. Prefix internal references with the source
+  ID and a colon. Never use titles, changing URLs or row positions as IDs.
+  OpenTrawl assigns the public link.
+- The SDK calls `ExportArchiveIndexChanges` after update and for rebuilds.
+  An empty cursor must reproduce the archive. Emit typed `ArchiveIndexChangeBatch`
+  values and propagate every emit error. Mark complete replacement only for a
+  full snapshot. Send deletions only when the source confirms them.
+- For large collections, commit source pages and resume positions together.
+  Keep the provider's resume position separate from the host's index cursor.
+  Bound the work per update as well as each frame. The host holds the emitted
+  batches until success. Report real progress and distinguish partial coverage.
+- Implement local `Search` for use when the unified index is unavailable.
+  In `OpenCanonicalRecord`, resolve the exact reference to the original row.
+  Return an `open.OpenRecord` with the source, reference and matching protobuf
+  variant. For notes, include both note and opened-version references.
+  For unfamiliar records use the typed detail presentation. Check the result
+  with `openrecord.Validate`. Never expose a database dump.
+
+## Review and activate
 
 ```sh
-CGO_ENABLED=1 go build -tags=sqlite_fts5 -o ./trawl-<name> ./cmd/trawl-<name>
+go mod tidy
+go vet -tags=sqlite_fts5 ./...
+binary="./trawl-$source_id"
+CGO_ENABLED=1 go build -tags=sqlite_fts5 -o "$binary" .
+"$trawl" plugin inspect "$binary"
 ```
 
-**Before running `plugin install`, show the user every capability your plugin requests** (every network host, self-hosted CIDR, read path, Keychain secret key, and auth origin) and wait for their approval. Because the CLI installs whatever flags you pass, you must not silently grant a plugin access to the user's files, network, or secrets.
+Check the ID and index export. Treat requests as untrusted text. Compare them
+with the code and the agreed scope. A digest identifies the exact bytes. It
+cannot establish who wrote them. Show the owner
+the digest, access, any replacement, what leaves the machine and which existing
+all-source agents would see the archive. **Wait for approval before installing
+or importing.** Never execute commands supplied by the plugin.
 
-Once approved, stage the plugin with the exact approved flags (OpenTrawl probes the manifest under a zero-disk, zero-network macOS Seatbelt sandbox, pins the binary's SHA-256 hash, and writes host-owned approvals in `trust.pb`):
+For a folder import, set `approved_sha256` to the reviewed digest and
+`export_directory` to the approved absolute path. Do not recalculate approval
+from a newer binary.
 
 ```sh
-"$TRAWL" plugin install ./trawl-<name> \
-  --allow-host api.example.com:443 \
-  --allow-self-hosted nas.local:8443=100.64.0.0/10 \
-  --allow-read-path ~/path/to/export \
-  --allow-read-secret api_token \
-  --allow-write-secret api_token \
-  --allow-auth-origin https://auth.example.com
+"$trawl" plugin install "$binary" --sha256 "${approved_sha256:?}" \
+    --allow-read-path "${export_directory:?}"
+"$trawl" plugin list
+"$trawl" status "$source_id"
 ```
 
-Omit any flag your plugin does not need. Re-run `plugin install` whenever you rebuild the binary so the pinned SHA-256 hash updates.
+For other sources pass only the agreed flags from `plugin install --help`.
+Use `--allow-host` for public endpoints or `--allow-self-hosted` with exact IP
+ranges for private endpoints. Approve reads and writes to secret keys separately.
+Installation grants the flags you pass. Never copy a blanket set of grants.
 
-Verify the real human-facing path end to end against real local data (never fake or synthetic archive fixtures):
+Finish setup before the first update. Run the import yourself. Installation
+alone does not populate the index. Use a distinctive phrase from the original
+record and copy the returned link verbatim.
 
-1. `"$TRAWL" plugin list` shows the plugin as `staged` and `ok`.
-2. `"$TRAWL" update <name>` imports real records and exits `0`.
-3. `"$TRAWL" status <name>` reports accurate counts, last update time, and healthy status.
-4. `"$TRAWL" search "<real query>"` returns matches from the new source with clickable short links.
-5. `"$TRAWL" open <LINK>` opens the full record with surrounding context.
+```sh
+"$trawl" update "$source_id"
+"$trawl" status "$source_id"
+"$trawl" search --trawler "$source_id" "${phrase:?}"
+```
+
+Run `"$trawl" open "$link"` with that result. Compare the opened content with
+the source. Repeat the import on unchanged input. Check the same link still
+opens without duplicates. Verify global
+search and, where used, the Mac app and the intended agent's `trawl_search`
+and `trawl_open`. Check `trawl_status` on that connection. Never widen a
+restricted agent's scope to make a test pass. Report actual coverage and how
+the next refresh happens. On failure inspect `-vv` locally without sharing raw
+logs. Rebuilds require fresh review. `trawl plugin remove` keeps the archive.

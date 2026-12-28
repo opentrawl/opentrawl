@@ -17,10 +17,13 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+type PluginExecutableSHA256 string
+
 // StageExternalPluginRequest defines the user-approved binary and capabilities
 // to stage under <stateRoot>/plugins/<plugin_id>/.
 type StageExternalPluginRequest struct {
 	SourceExecutablePath       string
+	ExpectedSHA256             *PluginExecutableSHA256
 	ApprovedReadPaths          []string
 	ApprovedNetworkHosts       []string
 	ApprovedSelfHostedHosts    []*plugincontract.SelfHostedNetworkHostApproval
@@ -42,10 +45,41 @@ type StagedExternalPluginOutcome struct {
 	TrustRecord      *plugincontract.PluginTrustRecord
 }
 
-// StageExternalPluginExecutable probes sourceExecutablePath under a zero-disk,
-// zero-network Seatbelt sandbox, validates its identity and capability grants,
-// stages an atomic copy at <stateRoot>/plugins/<id>/staged.bin, and writes the
-// SHA-256-pinned host-owned trust.pb record.
+// InspectExternalPluginExecutable probes a sandboxed binary without installing
+// it or granting access to the user's sources.
+func InspectExternalPluginExecutable(
+	ctx context.Context,
+	executablePath string,
+	expectedSHA256 *PluginExecutableSHA256,
+	reservedBuiltInIDs map[string]struct{},
+) (*plugincontract.CachedPluginManifestRecord, error) {
+	sourcePath := canonicalizeExecutablePath(executablePath)
+	if sourcePath == "" || !isExecutableRegularFile(sourcePath) {
+		return nil, fmt.Errorf("plugin executable %q does not exist or is not executable", executablePath)
+	}
+	digestHex, err := computeFileSHA256Hex(sourcePath)
+	if err != nil {
+		return nil, fmt.Errorf("hash plugin executable: %w", err)
+	}
+	if expectedSHA256 != nil && !strings.EqualFold(string(*expectedSHA256), digestHex) {
+		return nil, errors.New("plugin executable does not match the reviewed SHA-256")
+	}
+	manifestResp, err := probePluginManifest(ctx, sourcePath)
+	if err != nil {
+		return nil, err
+	}
+	pluginID := trawlkit.RegisteredTrawlerIdentityText(manifestResp.GetRegisteredTrawlerManifest().GetRegisteredTrawler())
+	if err := secrets.ValidatePluginIdentifier(pluginID); err != nil {
+		return nil, fmt.Errorf("invalid plugin identifier: %w", err)
+	}
+	if _, collides := reservedBuiltInIDs[pluginID]; collides {
+		return nil, fmt.Errorf("plugin identifier %q collides with a built-in trawler", pluginID)
+	}
+
+	return &plugincontract.CachedPluginManifestRecord{ExecutableSha256Hex: digestHex, PluginManifest: manifestResp}, nil
+}
+
+// StageExternalPluginExecutable installs the inspected binary and its grants.
 func StageExternalPluginExecutable(
 	ctx context.Context,
 	stateRoot string,
@@ -56,26 +90,13 @@ func StageExternalPluginExecutable(
 	if err != nil {
 		return StagedExternalPluginOutcome{}, err
 	}
-	sourcePath := canonicalizeExecutablePath(req.SourceExecutablePath)
-	if sourcePath == "" || !isExecutableRegularFile(sourcePath) {
-		return StagedExternalPluginOutcome{}, fmt.Errorf("plugin executable %q does not exist or is not executable", req.SourceExecutablePath)
-	}
-	digestHex, err := computeFileSHA256Hex(sourcePath)
-	if err != nil {
-		return StagedExternalPluginOutcome{}, fmt.Errorf("hash plugin executable: %w", err)
-	}
-	manifestResp, err := loadOrProbePluginManifest(ctx, resolvedStateRoot, sourcePath, digestHex)
+	inspected, err := InspectExternalPluginExecutable(ctx, req.SourceExecutablePath, req.ExpectedSHA256, reservedBuiltInIDs)
 	if err != nil {
 		return StagedExternalPluginOutcome{}, err
 	}
+	manifestResp := inspected.GetPluginManifest()
 	pluginID := trawlkit.RegisteredTrawlerIdentityText(manifestResp.GetRegisteredTrawlerManifest().GetRegisteredTrawler())
-	if err := secrets.ValidatePluginIdentifier(pluginID); err != nil {
-		return StagedExternalPluginOutcome{}, fmt.Errorf("invalid plugin identifier: %w", err)
-	}
-	if _, collides := reservedBuiltInIDs[pluginID]; collides {
-		return StagedExternalPluginOutcome{}, fmt.Errorf("plugin identifier %q collides with a built-in trawler", pluginID)
-	}
-
+	digestHex := inspected.GetExecutableSha256Hex()
 	trustRecord, err := buildValidatedPluginTrustRecord(pluginID, digestHex, req)
 	if err != nil {
 		return StagedExternalPluginOutcome{}, err
@@ -86,16 +107,9 @@ func StageExternalPluginExecutable(
 		return StagedExternalPluginOutcome{}, fmt.Errorf("create plugin directory: %w", err)
 	}
 	stagedPath := filepath.Join(pluginDir, stagedPluginBinaryFilename)
-	if err := copyFileAtomically(sourcePath, stagedPath, 0o755); err != nil {
+	if err := stageInspectedPluginBinary(req.SourceExecutablePath, stagedPath, digestHex); err != nil {
 		return StagedExternalPluginOutcome{}, fmt.Errorf("stage plugin executable: %w", err)
 	}
-	// Re-hash staged copy so the trust record always pins the exact staged bytes.
-	stagedDigestHex, err := computeFileSHA256Hex(stagedPath)
-	if err != nil {
-		return StagedExternalPluginOutcome{}, fmt.Errorf("hash staged plugin executable: %w", err)
-	}
-	trustRecord.ApprovedBinarySha256Hex = stagedDigestHex
-
 	trustBytes, err := proto.Marshal(trustRecord)
 	if err != nil {
 		return StagedExternalPluginOutcome{}, fmt.Errorf("encode plugin trust record: %w", err)
@@ -105,16 +119,13 @@ func StageExternalPluginExecutable(
 		return StagedExternalPluginOutcome{}, fmt.Errorf("write plugin trust record: %w", err)
 	}
 
-	displayName := strings.TrimSpace(manifestResp.GetRegisteredTrawlerManifest().GetRegisteredTrawlerDisplayName())
-	if displayName == "" {
-		displayName = pluginID
-	}
+	saveManifestCache(resolvedStateRoot, inspected)
 	return StagedExternalPluginOutcome{
 		PluginIdentifier: pluginID,
-		DisplayName:      displayName,
+		DisplayName:      manifestResp.GetRegisteredTrawlerManifest().GetRegisteredTrawlerDisplayName(),
 		StagedBinaryPath: stagedPath,
 		TrustRecordPath:  trustPath,
-		ExecutableSHA256: stagedDigestHex,
+		ExecutableSHA256: digestHex,
 		Manifest:         manifestResp,
 		TrustRecord:      trustRecord,
 	}, nil
@@ -241,7 +252,7 @@ func buildValidatedPluginTrustRecord(
 	return record, nil
 }
 
-func copyFileAtomically(sourcePath string, destinationPath string, perm os.FileMode) error {
+func stageInspectedPluginBinary(sourcePath, destinationPath, expectedSHA256 string) error {
 	src, err := os.Open(sourcePath)
 	if err != nil {
 		return err
@@ -257,12 +268,19 @@ func copyFileAtomically(sourcePath string, destinationPath string, perm os.FileM
 		_ = tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(perm); err != nil {
+	if err := tmp.Chmod(0o755); err != nil {
 		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
 		return err
+	}
+	digest, err := computeFileSHA256Hex(tmpPath)
+	if err != nil {
+		return err
+	}
+	if digest != expectedSHA256 {
+		return errors.New("plugin executable changed during installation")
 	}
 	return os.Rename(tmpPath, destinationPath)
 }

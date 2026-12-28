@@ -132,13 +132,6 @@ func appendDiscoveredPluginsToSnapshot(
 		}
 		if discoveryErr == nil {
 			manifest = proto.Clone(manifest).(*federation.RegisteredTrawlerManifest)
-			id := trawlkit.RegisteredTrawlerIdentityText(manifest.GetRegisteredTrawler())
-			discoveryErr = validateTrawlerPresentation(
-				id,
-				manifest.GetRegisteredTrawlerDisplayName(),
-				manifest.GetTrawlerBranding(),
-				manifest.GetSourceFreshnessDependency(),
-			)
 		} else if manifest == nil && strings.TrimSpace(plugin.PluginIdentifier) != "" {
 			id := strings.TrimSpace(plugin.PluginIdentifier)
 			manifest = &federation.RegisteredTrawlerManifest{
@@ -172,18 +165,7 @@ func availableTrawlerCatalogEntry(manifest *federation.RegisteredTrawlerManifest
 func installedTrawlerRunningInsideTrawl(trawler trawlkit.Trawler) InstalledTrawler {
 	manifest, err := trawlkit.Manifest(trawler)
 	if err == nil {
-		registeredTrawlerIdentity := trawlkit.RegisteredTrawlerIdentityText(manifest.GetRegisteredTrawler())
-		if registeredTrawlerIdentity == "" {
-			err = errors.New("registered trawler identity is empty")
-		} else {
-			manifest.RegisteredTrawler.RegisteredTrawlerIdentity = registeredTrawlerIdentity
-			err = validateTrawlerPresentation(
-				registeredTrawlerIdentity,
-				manifest.GetRegisteredTrawlerDisplayName(),
-				manifest.GetTrawlerBranding(),
-				manifest.GetSourceFreshnessDependency(),
-			)
-		}
+		err = trawlkit.ValidateTrawlerPresentation(manifest)
 	}
 	return InstalledTrawler{RegisteredTrawlerManifest: manifest, TrawlerDiscoveryError: err, Trawler: trawler}
 }
@@ -197,47 +179,6 @@ func registeredTrawlers() []trawlkit.Trawler {
 		}
 	}
 	return trawlers
-}
-
-func validateTrawlerPresentation(
-	id, displayName string,
-	branding *federation.TrawlerBranding,
-	sourceFreshnessDependency federation.SourceFreshnessDependency,
-) error {
-	if id == "" {
-		return fmt.Errorf("registered trawler manifest identity is empty")
-	}
-	if displayName == "" {
-		return fmt.Errorf("registered trawler %q display name is empty", id)
-	}
-	if branding == nil || strings.TrimSpace(branding.SymbolName) == "" {
-		return fmt.Errorf("registered trawler %q symbol name is empty", id)
-	}
-	if !validHexColour(branding.AccentColor) {
-		return fmt.Errorf("registered trawler %q accent colour %q is not #RRGGBB", id, branding.AccentColor)
-	}
-	switch sourceFreshnessDependency {
-	case federation.SourceFreshnessDependency_SOURCE_FRESHNESS_DEPENDENCY_NONE:
-	case federation.SourceFreshnessDependency_SOURCE_FRESHNESS_DEPENDENCY_SOURCE_APP_RUNNING:
-		if strings.TrimSpace(branding.GetBundleIdentifier()) == "" {
-			return fmt.Errorf("registered trawler %q requires source app running but has no bundle identifier", id)
-		}
-	default:
-		return fmt.Errorf("registered trawler %q has unspecified source freshness dependency", id)
-	}
-	return nil
-}
-
-func validHexColour(value string) bool {
-	if len(value) != 7 || value[0] != '#' {
-		return false
-	}
-	for _, char := range value[1:] {
-		if (char < '0' || char > '9') && (char < 'A' || char > 'F') && (char < 'a' || char > 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 func ExecuteTrawlerWire(args []string) int {

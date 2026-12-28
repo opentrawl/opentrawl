@@ -11,6 +11,7 @@ import (
 )
 
 type PluginCmd struct {
+	Inspect PluginInspectCmd `cmd:"" help:"Show the executable hash and requested access without installing"`
 	List    PluginListCmd    `cmd:"" default:"withargs" help:"List bundled and external plugins"`
 	Install PluginInstallCmd `cmd:"" help:"Stage a standalone plugin executable and pin its hash and capabilities"`
 	Remove  PluginRemoveCmd  `cmd:"" help:"Remove a staged standalone plugin; keep its archive"`
@@ -18,7 +19,13 @@ type PluginCmd struct {
 
 type PluginListCmd struct{}
 
+type PluginInspectCmd struct {
+	Path string `arg:"" name:"path" help:"Path to standalone plugin executable"`
+}
+
 type PluginInstallCmd struct {
+	SHA256 *pluginruntime.PluginExecutableSHA256 `name:"sha256" placeholder:"DIGEST" help:"Require the exact SHA-256 shown by plugin inspect"`
+
 	Path             string   `arg:"" name:"path" help:"Path to standalone plugin executable"`
 	AllowHost        []string `name:"allow-host" placeholder:"HOST:PORT" help:"Approve an outbound public HTTPS host and port"`
 	AllowSelfHosted  []string `name:"allow-self-hosted" placeholder:"HOST:PORT=CIDR" help:"Approve an outbound self-hosted HTTPS host on explicit IP ranges"`
@@ -46,6 +53,14 @@ func (c *PluginListCmd) Run(r *Runtime) error {
 	return r.output.WriteExternalPluginList(render.ExternalPluginListPresentation{Plugins: rows})
 }
 
+func (c *PluginInspectCmd) Run(r *Runtime) error {
+	inspected, err := pluginruntime.InspectExternalPluginExecutable(r.ctx, c.Path, nil, reservedFirstPartyTrawlerIdentitySet())
+	if err != nil {
+		return render.ExternalPluginOperationFailed(err.Error())
+	}
+	return r.output.WriteExternalPluginInspection(inspected)
+}
+
 func (c *PluginInstallCmd) Run(r *Runtime) error {
 	selfHostedApprovals := make([]*plugincontract.SelfHostedNetworkHostApproval, 0, len(c.AllowSelfHosted))
 	for _, spec := range c.AllowSelfHosted {
@@ -60,6 +75,7 @@ func (c *PluginInstallCmd) Run(r *Runtime) error {
 		r.stateRoot,
 		pluginruntime.StageExternalPluginRequest{
 			SourceExecutablePath:       c.Path,
+			ExpectedSHA256:             c.SHA256,
 			ApprovedReadPaths:          c.AllowReadPath,
 			ApprovedNetworkHosts:       c.AllowHost,
 			ApprovedSelfHostedHosts:    selfHostedApprovals,

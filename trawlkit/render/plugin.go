@@ -1,7 +1,10 @@
 package render
 
 import (
+	"strconv"
 	"strings"
+
+	plugincontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/plugin"
 )
 
 // ExternalPluginRowPresentation carries one discovered standalone plugin for
@@ -78,6 +81,35 @@ func (output TrawlCommandOutput) WriteExternalPluginList(list ExternalPluginList
 		{Header: "sha256", MinimumWidth: 12, NeverTruncateCellValues: true},
 		{Header: "capabilities", Wrap: true},
 	}, rows, 4)
+}
+
+// WriteExternalPluginInspection shows declarations, never an executable command.
+func (output TrawlCommandOutput) WriteExternalPluginInspection(inspected *plugincontract.CachedPluginManifestRecord) error {
+	manifest := inspected.GetPluginManifest().GetRegisteredTrawlerManifest()
+	access := inspected.GetPluginManifest().GetDeclaredCapabilities()
+	rows := [][]string{
+		{"plugin", manifest.GetRegisteredTrawler().GetRegisteredTrawlerIdentity()},
+		{"sha256", inspected.GetExecutableSha256Hex()},
+		{"exports index", strconv.FormatBool(access.GetSupportsArchiveIndexChangeExport())},
+	}
+	add := func(label string, requests []string) {
+		for _, request := range requests {
+			rows = append(rows, []string{label, strconv.Quote(request)})
+		}
+	}
+	add("read path", access.GetDeclaredReadPaths())
+	add("host", access.GetDeclaredNetworkHosts())
+	add("self-hosted", access.GetDeclaredSelfHostedNetworkHosts())
+	add("read secret", access.GetDeclaredReadSecretKeys())
+	add("write secret", access.GetDeclaredWriteSecretKeys())
+	add("auth origin", access.GetDeclaredAuthOrigins())
+	if len(rows) == 3 {
+		rows = append(rows, []string{"access", "archive only"})
+	}
+	return writeTable(output.standardOutput, []TableColumn{
+		{Header: "field", NeverTruncateCellValues: true},
+		{Header: "value", NeverTruncateCellValues: true},
+	}, rows, 1)
 }
 
 // WriteExternalPluginInstalled renders the outcome of staging a plugin executable.

@@ -128,6 +128,15 @@ func loadBundledMultiCallPlugin(
 		}
 	}
 	pluginID := trawlkit.RegisteredTrawlerIdentityText(manifestResp.GetRegisteredTrawlerManifest().GetRegisteredTrawler())
+	if err := trawlkit.ValidateTrawlerPresentation(manifestResp.GetRegisteredTrawlerManifest()); err != nil {
+		return DiscoveredExternalPlugin{
+			PluginIdentifier: pluginID,
+			ExecutablePath:   canonicalExePath,
+			DiscoveryOrigin:  PluginDiscoveryOriginBundledMultiCall,
+			Manifest:         manifestResp,
+			DiscoveryError:   err,
+		}
+	}
 	if err := secrets.ValidatePluginIdentifier(pluginID); err != nil {
 		return DiscoveredExternalPlugin{
 			PluginIdentifier: pluginID,
@@ -353,10 +362,19 @@ func loadOrProbePluginManifest(
 		if unmarshalErr := proto.Unmarshal(encoded, cached); unmarshalErr == nil &&
 			cached.GetExecutableSha256Hex() == digestHex &&
 			cached.GetPluginManifest().GetRegisteredTrawlerManifest() != nil {
-			return cached.GetPluginManifest(), nil
+			return cached.GetPluginManifest(), trawlkit.ValidateTrawlerPresentation(cached.GetPluginManifest().GetRegisteredTrawlerManifest())
 		}
 	}
 
+	manifest, err := probePluginManifest(ctx, executablePath)
+	if err != nil {
+		return nil, err
+	}
+	saveManifestCache(stateRoot, &plugincontract.CachedPluginManifestRecord{ExecutableSha256Hex: digestHex, PluginManifest: manifest})
+	return manifest, nil
+}
+
+func probePluginManifest(ctx context.Context, executablePath string) (*plugincontract.PluginManifestResponse, error) {
 	outcome, err := invokeSandboxedPlugin(ctx, pluginInvocationExecutionOptions{
 		ExecutablePath: executablePath,
 		SandboxPolicy: pluginsandbox.PluginSandboxPolicy{
@@ -377,18 +395,15 @@ func loadOrProbePluginManifest(
 		return nil, fmt.Errorf("plugin %q returned empty manifest response", filepath.Base(executablePath))
 	}
 
-	saveManifestCache(cachePath, digestHex, manifestResp)
-	return manifestResp, nil
+	return manifestResp, trawlkit.ValidateTrawlerPresentation(manifestResp.GetRegisteredTrawlerManifest())
 }
 
-func saveManifestCache(cachePath string, digestHex string, manifest *plugincontract.PluginManifestResponse) {
+func saveManifestCache(stateRoot string, record *plugincontract.CachedPluginManifestRecord) {
+	cachePath := filepath.Join(stateRoot, "plugins", pluginManifestCacheDirectory, record.GetExecutableSha256Hex()+".pb")
 	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
 		return
 	}
-	encoded, err := proto.Marshal(&plugincontract.CachedPluginManifestRecord{
-		ExecutableSha256Hex: digestHex,
-		PluginManifest:      manifest,
-	})
+	encoded, err := proto.Marshal(record)
 	if err != nil {
 		return
 	}
