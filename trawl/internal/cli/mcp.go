@@ -302,7 +302,7 @@ func (service *agentArchiveService) handleMCPMessage(ctx context.Context, resolv
 				Extensions: &mcpInitializeExtensions{Skills: &mcpInitializeSkillsExtension{}},
 			},
 			ServerInfo:   mcpServerImplementationInfo{Name: mcpServerName, Version: Version},
-			Instructions: "OpenTrawl searches the user's own archives locally and read-only. Start with trawl_search, then trawl_open a result's link. This connection can read only the sources trawl_status lists. Read skill://opentrawl/SKILL.md for archive usage guidance and skill://personal-wiki/SKILL.md when building or refreshing a personal wiki.",
+			Instructions: "OpenTrawl searches the user's own archives locally and read-only. Start with trawl_search, then trawl_open a result's link. This connection can read only the sources trawl_status lists. Read skill://opentrawl/SKILL.md for archive usage guidance and skill://personal-wiki/SKILL.md when building or refreshing a personal wiki. For a new source read skill://build-trawl-plugin/SKILL.md.",
 		})
 		if err != nil {
 			return mcpErrorResponse(request.ID, mcpErrorCodeInvalidRequest, "result could not be encoded: "+err.Error())
@@ -365,7 +365,7 @@ func (c *McpCmd) Run(r *Runtime) error {
 }
 
 func (c *McpCmd) runStdio(r *Runtime) error {
-	service := newAgentArchiveService(r.ctx, r.stateRoot)
+	service := newAgentArchiveService(r.stateRoot)
 	bearerToken := strings.TrimSpace(os.Getenv(agentAccessTokenEnvironmentKey))
 	var resolveScope mcpScopeResolver
 	if bearerToken != "" {
@@ -380,7 +380,7 @@ func (c *McpCmd) runStdio(r *Runtime) error {
 			return token.agentSourceScope(), nil
 		}
 	} else {
-		allSourcesAllowed, allowedSourceIdentities, err := r.resolveAllowedSources(service.installedTrawlersDiscoveredAtServerStart, c.Sources)
+		allSourcesAllowed, allowedSourceIdentities, err := r.resolveAllowedSources(installedTrawlerSnapshot(r.stateRoot).installedTrawlers, c.Sources)
 		if err != nil {
 			return err
 		}
@@ -393,13 +393,13 @@ func (c *McpCmd) runStdio(r *Runtime) error {
 }
 
 func (c *McpCmd) runRelay(r *Runtime) error {
-	service := newAgentArchiveService(r.ctx, r.stateRoot)
-	sourceNames := discoveredSourceNames(service)
+	service := newAgentArchiveService(r.stateRoot)
+	sourceNames := discoveredSourceNames(r.stateRoot)
 	relayOrigin, err := resolveRelayDeviceOrigin(r.stateRoot, c.RelayDomain)
 	if err != nil {
 		return render.AgentAccessOperationFailed("Cannot resolve relay device identity: " + err.Error())
 	}
-	oauthServer := newRemoteMCPOAuthServer(r.stateRoot, relayOrigin, agentAccessTokenSurfaceRelay, sourceNames)
+	oauthServer := newRemoteMCPOAuthServer(r.stateRoot, relayOrigin, agentAccessTokenSurfaceRelay)
 	var pairingCode string
 	var pairingExpires time.Time
 	if c.Pair {
@@ -469,7 +469,7 @@ func (c *McpCmd) runHTTP(r *Runtime) error {
 	}
 	useTLS := tlsCertPath != ""
 
-	service := newAgentArchiveService(r.ctx, r.stateRoot)
+	service := newAgentArchiveService(r.stateRoot)
 	tailscaleHostName, tailscaleIPv4 := detectTailscaleIdentity(r.ctx)
 	listenAddress := strings.TrimSpace(c.Listen)
 	if c.Tailscale {
@@ -510,8 +510,8 @@ func (c *McpCmd) runHTTP(r *Runtime) error {
 	remoteArchiveBaseURL := scheme + "://" + net.JoinHostPort(advertisedHost, port)
 	mcpEndpointURL := remoteArchiveBaseURL + "/mcp"
 
-	sourceNames := discoveredSourceNames(service)
-	oauthServer := newRemoteMCPOAuthServer(r.stateRoot, remoteArchiveBaseURL, agentAccessTokenSurfaceLocal, sourceNames)
+	sourceNames := discoveredSourceNames(r.stateRoot)
+	oauthServer := newRemoteMCPOAuthServer(r.stateRoot, remoteArchiveBaseURL, agentAccessTokenSurfaceLocal)
 	var pairingCode string
 	var pairingExpires time.Time
 	if c.Pair {
@@ -586,9 +586,10 @@ func (c *McpCmd) runHTTP(r *Runtime) error {
 	return nil
 }
 
-func discoveredSourceNames(service *agentArchiveService) []string {
-	sourceNames := make([]string, 0, len(service.installedTrawlersDiscoveredAtServerStart))
-	for _, trawler := range service.installedTrawlersDiscoveredAtServerStart {
+func discoveredSourceNames(stateRoot string) []string {
+	installed := installedTrawlerSnapshot(stateRoot).installedTrawlers
+	sourceNames := make([]string, 0, len(installed))
+	for _, trawler := range installed {
 		if trawler.TrawlerDiscoveryError == nil {
 			sourceNames = append(sourceNames, installedTrawlerIdentityText(trawler))
 		}

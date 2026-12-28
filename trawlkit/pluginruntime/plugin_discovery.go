@@ -8,11 +8,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/pluginproxy"
 	"github.com/opentrawl/opentrawl/trawlkit/pluginsandbox"
+	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	plugincontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/plugin"
 	"github.com/opentrawl/opentrawl/trawlkit/secrets"
 	"google.golang.org/protobuf/proto"
@@ -60,7 +62,7 @@ func (origin PluginDiscoveryOrigin) TrustsDeclaredCapabilities() bool {
 // into the host trawl executable and run out-of-process inside Seatbelt.
 type BundledMultiCallPluginRegistration struct {
 	PluginIdentifier string
-	Factory          func() trawlkit.Trawler
+	Factory          func() IndexedPlugin
 }
 
 // DiscoveredExternalPlugin holds one loaded sandboxed plugin (either a bundled
@@ -128,6 +130,15 @@ func loadBundledMultiCallPlugin(
 		}
 	}
 	pluginID := trawlkit.RegisteredTrawlerIdentityText(manifestResp.GetRegisteredTrawlerManifest().GetRegisteredTrawler())
+	if err := trawlkit.ValidateTrawlerPresentation(manifestResp.GetRegisteredTrawlerManifest()); err != nil {
+		return DiscoveredExternalPlugin{
+			PluginIdentifier: pluginID,
+			ExecutablePath:   canonicalExePath,
+			DiscoveryOrigin:  PluginDiscoveryOriginBundledMultiCall,
+			Manifest:         manifestResp,
+			DiscoveryError:   err,
+		}
+	}
 	if err := secrets.ValidatePluginIdentifier(pluginID); err != nil {
 		return DiscoveredExternalPlugin{
 			PluginIdentifier: pluginID,
@@ -164,31 +175,17 @@ func loadBundledMultiCallPlugin(
 	}
 }
 
-// DiscoverExternalPlugins loads the plugins that `trawl plugin install` staged
-// under stateRoot, probes and caches manifests under a zero-privilege Seatbelt
-// sandbox, and rejects identifiers that collide with reservedBuiltInIDs.
-func DiscoverExternalPlugins(
-	ctx context.Context,
-	stateRoot string,
-	reservedBuiltInIDs map[string]struct{},
-) []DiscoveredExternalPlugin {
-	resolvedStateRoot, err := trawlkit.ResolveStateRoot(stateRoot)
+// DiscoverExternalPlugins reads only the installed declarations and grants.
+// Verify the executable when listing it or before running it. An index search
+// never needs to open the binary, run a probe or write a manifest.
+func DiscoverExternalPlugins(stateRoot string, reservedNames map[string]struct{}, allowed func(string) bool) []DiscoveredExternalPlugin {
+	root, err := trawlkit.ResolveStateRoot(stateRoot)
 	if err != nil {
 		return nil
 	}
-
-	candidates := collectExternalPluginCandidates(resolvedStateRoot)
-	if len(candidates) == 0 {
-		return nil
-	}
-
-	discovered := make([]DiscoveredExternalPlugin, 0, len(candidates))
-	for _, candidate := range candidates {
-		entry := loadExternalPluginCandidate(ctx, resolvedStateRoot, candidate, reservedBuiltInIDs)
-		if entry == nil {
-			continue
-		}
-		discovered = append(discovered, *entry)
+	var discovered []DiscoveredExternalPlugin
+	for _, candidate := range collectExternalPluginCandidates(root, allowed) {
+		discovered = append(discovered, loadExternalPluginCandidate(root, candidate, reservedNames))
 	}
 	return discovered
 }
@@ -199,7 +196,7 @@ type externalPluginCandidate struct {
 	trustRecordPath  string
 }
 
-func collectExternalPluginCandidates(stateRoot string) []externalPluginCandidate {
+func collectExternalPluginCandidates(stateRoot string, allowed func(string) bool) []externalPluginCandidate {
 	pluginsDir := filepath.Join(stateRoot, "plugins")
 	entries, err := os.ReadDir(pluginsDir)
 	if err != nil {
@@ -207,7 +204,7 @@ func collectExternalPluginCandidates(stateRoot string) []externalPluginCandidate
 	}
 	var candidates []externalPluginCandidate
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || (allowed != nil && !allowed(entry.Name())) {
 			continue
 		}
 		pluginDir := filepath.Join(pluginsDir, entry.Name())
@@ -243,67 +240,68 @@ func canonicalizeExecutablePath(path string) string {
 	return abs
 }
 
-func loadExternalPluginCandidate(
-	ctx context.Context,
-	stateRoot string,
-	candidate externalPluginCandidate,
-	reservedBuiltInIDs map[string]struct{},
-) *DiscoveredExternalPlugin {
-	digestHex, err := computeFileSHA256Hex(candidate.executablePath)
-	if err != nil {
-		return nil
-	}
-
-	trustRecord, err := loadAndVerifyPluginTrustRecord(candidate.trustRecordPath, candidate.expectedPluginID, digestHex)
-	if err != nil {
-		return &DiscoveredExternalPlugin{
-			PluginIdentifier: candidate.expectedPluginID,
-			ExecutablePath:   candidate.executablePath,
-			ExecutableSHA256: digestHex,
-			DiscoveryOrigin:  PluginDiscoveryOriginStagedExternal,
-			DiscoveryError:   err,
-		}
-	}
-
-	manifestResp, err := loadOrProbePluginManifest(ctx, stateRoot, candidate.executablePath, digestHex)
-	if err != nil {
-		return &DiscoveredExternalPlugin{
-			PluginIdentifier: candidate.expectedPluginID,
-			ExecutablePath:   candidate.executablePath,
-			ExecutableSHA256: digestHex,
-			DiscoveryOrigin:  PluginDiscoveryOriginStagedExternal,
-			DiscoveryError:   err,
-		}
-	}
-
-	pluginID := trawlkit.RegisteredTrawlerIdentityText(manifestResp.GetRegisteredTrawlerManifest().GetRegisteredTrawler())
-	if err := validateDiscoveredPluginIdentity(pluginID, candidate, reservedBuiltInIDs); err != nil {
-		return &DiscoveredExternalPlugin{
-			PluginIdentifier: pluginID,
-			ExecutablePath:   candidate.executablePath,
-			ExecutableSHA256: digestHex,
-			DiscoveryOrigin:  PluginDiscoveryOriginStagedExternal,
-			Manifest:         manifestResp,
-			DiscoveryError:   err,
-		}
-	}
-
-	adapter := NewExternalPluginTrawler(ExternalPluginTrawlerConfig{
-		PluginIdentifier: pluginID,
+func loadExternalPluginCandidate(root string, candidate externalPluginCandidate, reservedNames map[string]struct{}) DiscoveredExternalPlugin {
+	entry := DiscoveredExternalPlugin{
+		PluginIdentifier: candidate.expectedPluginID,
 		ExecutablePath:   candidate.executablePath,
 		DiscoveryOrigin:  PluginDiscoveryOriginStagedExternal,
-		Manifest:         manifestResp,
-		TrustRecord:      trustRecord,
+	}
+	trust, err := readPluginTrustRecord(candidate.trustRecordPath, candidate.expectedPluginID)
+	if err != nil {
+		entry.DiscoveryError = err
+		return entry
+	}
+	entry.ExecutableSHA256 = trust.GetApprovedBinarySha256Hex()
+	manifest, err := readInstalledPluginManifest(root, entry.ExecutableSHA256)
+	if err != nil {
+		entry.DiscoveryError = err
+		return entry
+	}
+	if err := validateStandalonePluginManifest(manifest, candidate, reservedNames); err != nil {
+		entry.DiscoveryError = err
+		return entry
+	}
+	entry.Manifest = manifest
+	entry.TrustRecord = trust
+	entry.Trawler = NewExternalPluginTrawler(ExternalPluginTrawlerConfig{
+		PluginIdentifier: entry.PluginIdentifier,
+		ExecutablePath:   entry.ExecutablePath,
+		DiscoveryOrigin:  entry.DiscoveryOrigin,
+		Manifest:         manifest,
+		TrustRecord:      trust,
 	})
-	return &DiscoveredExternalPlugin{
-		PluginIdentifier: pluginID,
-		ExecutablePath:   candidate.executablePath,
-		ExecutableSHA256: digestHex,
-		DiscoveryOrigin:  PluginDiscoveryOriginStagedExternal,
-		Manifest:         manifestResp,
-		TrustRecord:      trustRecord,
-		Trawler:          adapter,
+	return entry
+}
+
+func validateStandalonePluginManifest(manifest *plugincontract.PluginManifestResponse, candidate externalPluginCandidate, reservedNames map[string]struct{}) error {
+	declaration := manifest.GetRegisteredTrawlerManifest()
+	id := declaration.GetRegisteredTrawler().GetRegisteredTrawlerIdentity()
+	if err := validateDiscoveredPluginIdentity(id, candidate, reservedNames); err != nil {
+		return err
 	}
+	if declaration.GetRegisteredTrawlerCommandName() != id || len(declaration.GetRegisteredTrawlerAliases()) != 0 {
+		return fmt.Errorf("standalone plugin %q must use its identifier as its only command name", id)
+	}
+	if !manifest.GetDeclaredCapabilities().GetSupportsArchiveIndexChangeExport() {
+		return fmt.Errorf("plugin %q must export its archive index", id)
+	}
+	for _, required := range trawlkit.IndexedArchiveCommands() {
+		if !slices.ContainsFunc(declaration.GetRegisteredTrawlerCommandDeclarations(), func(command *federation.RegisteredTrawlerCommandDeclaration) bool {
+			return command.GetSharedTrawlerOperation() == required.SharedTrawlerOperation
+		}) {
+			return fmt.Errorf("plugin %q must declare %s", id, trawlkit.SharedTrawlerOperationCommandName(required.SharedTrawlerOperation))
+		}
+	}
+	privacy := declaration.GetRegisteredTrawlerPrivacyBoundary()
+	if strings.TrimSpace(privacy.GetArchiveContentReadByTrawler()) == "" || strings.TrimSpace(privacy.GetArchiveContentThatLeavesMachine()) == "" || strings.TrimSpace(privacy.GetNetworkRequestsMadeByTrawler()) == "" {
+		return fmt.Errorf("plugin %q must explain what it reads, what leaves the machine and which network requests it makes", id)
+	}
+	for _, key := range manifest.GetDeclaredCapabilities().GetRequiredUpdateSecretKeys() {
+		if !slices.Contains(manifest.GetDeclaredCapabilities().GetDeclaredReadSecretKeys(), key) {
+			return fmt.Errorf("plugin %q must declare read access for required credentials", id)
+		}
+	}
+	return trawlkit.ValidateTrawlerPresentation(declaration)
 }
 
 func validateDiscoveredPluginIdentity(
@@ -318,12 +316,46 @@ func validateDiscoveredPluginIdentity(
 		return fmt.Errorf("staged plugin directory %q does not match manifest identity %q", candidate.expectedPluginID, pluginID)
 	}
 	if _, collides := reservedBuiltInIDs[pluginID]; collides {
-		return fmt.Errorf("external plugin identity %q collides with a built-in trawler", pluginID)
+		return fmt.Errorf("external plugin identity %q collides with a built-in trawler or reserved host name", pluginID)
+	}
+	return nil
+}
+
+// VerifyStagedExecutable checks the same approval that supplied this request's grants.
+func (plugin DiscoveredExternalPlugin) VerifyStagedExecutable() error {
+	return verifyStagedExecutable(plugin.ExecutablePath, plugin.TrustRecord)
+}
+
+func verifyStagedExecutable(path string, approved *plugincontract.PluginTrustRecord) error {
+	if approved == nil {
+		return fmt.Errorf("missing plugin approval")
+	}
+	digest, err := computeFileSHA256Hex(path)
+	if err != nil {
+		return err
+	}
+	current, err := loadAndVerifyPluginTrustRecord(filepath.Join(filepath.Dir(path), pluginTrustRecordFilename), approved.GetPluginIdentifier(), digest)
+	if err != nil {
+		return err
+	}
+	if !proto.Equal(current, approved) {
+		return fmt.Errorf("plugin approval changed during the request")
 	}
 	return nil
 }
 
 func loadAndVerifyPluginTrustRecord(trustPath string, expectedPluginID string, actualSHA256Hex string) (*plugincontract.PluginTrustRecord, error) {
+	record, err := readPluginTrustRecord(trustPath, expectedPluginID)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(strings.TrimSpace(record.GetApprovedBinarySha256Hex()), actualSHA256Hex) {
+		return nil, fmt.Errorf("plugin %q binary hash does not match approved trust record", expectedPluginID)
+	}
+	return record, nil
+}
+
+func readPluginTrustRecord(trustPath, expectedPluginID string) (*plugincontract.PluginTrustRecord, error) {
 	encoded, err := os.ReadFile(trustPath)
 	if err != nil {
 		return nil, fmt.Errorf("read plugin trust record %q: %w", trustPath, err)
@@ -335,28 +367,30 @@ func loadAndVerifyPluginTrustRecord(trustPath string, expectedPluginID string, a
 	if strings.TrimSpace(record.GetPluginIdentifier()) != expectedPluginID {
 		return nil, fmt.Errorf("plugin trust record identity %q does not match %q", record.GetPluginIdentifier(), expectedPluginID)
 	}
-	if !strings.EqualFold(strings.TrimSpace(record.GetApprovedBinarySha256Hex()), actualSHA256Hex) {
-		return nil, fmt.Errorf("plugin %q binary hash does not match approved trust record", expectedPluginID)
+	var digest PluginExecutableSHA256
+	if err := digest.UnmarshalText([]byte(record.GetApprovedBinarySha256Hex())); err != nil {
+		return nil, err
 	}
 	return record, nil
 }
 
-func loadOrProbePluginManifest(
-	ctx context.Context,
-	stateRoot string,
-	executablePath string,
-	digestHex string,
-) (*plugincontract.PluginManifestResponse, error) {
-	cachePath := filepath.Join(stateRoot, "plugins", pluginManifestCacheDirectory, digestHex+".pb")
-	if encoded, err := os.ReadFile(cachePath); err == nil {
-		cached := &plugincontract.CachedPluginManifestRecord{}
-		if unmarshalErr := proto.Unmarshal(encoded, cached); unmarshalErr == nil &&
-			cached.GetExecutableSha256Hex() == digestHex &&
-			cached.GetPluginManifest().GetRegisteredTrawlerManifest() != nil {
-			return cached.GetPluginManifest(), nil
-		}
+func readInstalledPluginManifest(root, digest string) (*plugincontract.PluginManifestResponse, error) {
+	path := filepath.Join(root, "plugins", pluginManifestCacheDirectory, digest+".pb")
+	encoded, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read installed plugin manifest: %w", err)
 	}
+	cached := &plugincontract.CachedPluginManifestRecord{}
+	if err := proto.Unmarshal(encoded, cached); err != nil {
+		return nil, fmt.Errorf("decode installed plugin manifest: %w", err)
+	}
+	if cached.GetExecutableSha256Hex() != digest || cached.GetPluginManifest().GetRegisteredTrawlerManifest() == nil {
+		return nil, fmt.Errorf("installed plugin manifest does not match approval")
+	}
+	return cached.GetPluginManifest(), nil
+}
 
+func probePluginManifest(ctx context.Context, executablePath string) (*plugincontract.PluginManifestResponse, error) {
 	outcome, err := invokeSandboxedPlugin(ctx, pluginInvocationExecutionOptions{
 		ExecutablePath: executablePath,
 		SandboxPolicy: pluginsandbox.PluginSandboxPolicy{
@@ -377,26 +411,19 @@ func loadOrProbePluginManifest(
 		return nil, fmt.Errorf("plugin %q returned empty manifest response", filepath.Base(executablePath))
 	}
 
-	saveManifestCache(cachePath, digestHex, manifestResp)
 	return manifestResp, nil
 }
 
-func saveManifestCache(cachePath string, digestHex string, manifest *plugincontract.PluginManifestResponse) {
-	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
-		return
+func saveInstalledPluginManifest(stateRoot string, record *plugincontract.CachedPluginManifestRecord) error {
+	path := filepath.Join(stateRoot, "plugins", pluginManifestCacheDirectory, record.GetExecutableSha256Hex()+".pb")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
 	}
-	encoded, err := proto.Marshal(&plugincontract.CachedPluginManifestRecord{
-		ExecutableSha256Hex: digestHex,
-		PluginManifest:      manifest,
-	})
+	encoded, err := proto.Marshal(record)
 	if err != nil {
-		return
+		return err
 	}
-	tmpPath := cachePath + ".tmp"
-	if err := os.WriteFile(tmpPath, encoded, 0o600); err != nil {
-		return
-	}
-	_ = os.Rename(tmpPath, cachePath)
+	return writeBytesAtomically(path, encoded, 0o600)
 }
 
 func computeFileSHA256Hex(path string) (string, error) {

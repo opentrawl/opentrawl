@@ -269,6 +269,8 @@ func commandFailureFromTrawlerError(trawler InstalledTrawler, err error) render.
 	}
 	description := trawlkit.TrawlerOperationErrorDescription(err)
 	switch description.Code {
+	case "authentication":
+		return render.AccountNeedsReconnect(trawlerHumanName(trawler))
 	case "usage":
 		return render.CommandFailureFromTrawler(render.CommandFailureKindCommandIsWrong, description.Message)
 	case "not_found", "ambiguous":

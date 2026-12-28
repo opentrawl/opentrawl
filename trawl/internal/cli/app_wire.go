@@ -110,7 +110,7 @@ func cancelContextWhenParentProcessExits(parentWatchContext context.Context, exp
 }
 
 func (r *Runtime) runAppStatus() error {
-	registeredTrawlerManifestSnapshot := buildRegisteredTrawlerManifestSnapshotForContext(r.ctx, r.stateRoot)
+	registeredTrawlerManifestSnapshot := installedTrawlerSnapshot(r.stateRoot)
 	return writeAppResponse(r.machineReadableProtocolOutputStream, r.appStatusResponse(r.ctx, registeredTrawlerManifestSnapshot))
 }
 
@@ -122,34 +122,30 @@ func (r *Runtime) runAppUpdate(args []string) error {
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return fmt.Errorf("usage: trawl %s update [--trawler ID]", appWireCommand)
 	}
-	trawlers := discoverInstalledTrawlers(r.ctx)
-	if len(trawlerIdentities) > 0 {
-		selectedTrawlers := make([]InstalledTrawler, 0, len(trawlerIdentities))
-		seen := make(map[string]struct{}, len(trawlerIdentities))
-		for _, requested := range trawlerIdentities {
-			id := strings.TrimSpace(requested)
-			if id == "" {
-				return fmt.Errorf("trawler manifest identity is required")
-			}
-			if _, exists := seen[id]; exists {
-				continue
-			}
-			selected, ok := findInstalledTrawler(trawlers, id)
-			if !ok {
-				return fmt.Errorf("trawler %q was not found", id)
-			}
-			seen[id] = struct{}{}
-			selectedTrawlers = append(selectedTrawlers, selected)
-		}
-		trawlers = selectedTrawlers
-	}
-	trawlers, err := trawlersForSharedOperation(trawlers, federation.SharedTrawlerOperation_SHARED_TRAWLER_OPERATION_UPDATE, len(trawlerIdentities) > 0)
-	if err != nil {
-		return err
-	}
-	trawlers = canonicalUpdateTrawlers(trawlers)
+	// A menu-bar app can retain the previous list between hourly refreshes.
+	// Intersect that selection with the current catalogue. Never interpret an
+	// empty intersection as a request to update all the installed sources.
 	allInstalledTrawlers := discoverInstalledTrawlers(r.ctx)
 	events := appUpdateEventWriter{writer: r.machineReadableProtocolOutputStream}
+	trawlers := allInstalledTrawlers
+	if len(trawlerIdentities) > 0 {
+		requested := make(map[string]bool, len(trawlerIdentities))
+		for _, id := range trawlerIdentities {
+			if strings.TrimSpace(id) == "" {
+				return fmt.Errorf("trawler manifest identity is required")
+			}
+			requested[strings.TrimSpace(id)] = true
+		}
+		trawlers = make([]InstalledTrawler, 0, len(requested))
+		for _, candidate := range allInstalledTrawlers {
+			if requested[installedTrawlerIdentityText(candidate)] {
+				trawlers = append(trawlers, candidate)
+			}
+		}
+		if len(trawlers) == 0 {
+			return events.result(&federation.FederatedTrawlerArchiveUpdateOperation{Outcome: federation.OperationOutcome_OPERATION_OUTCOME_COMPLETE})
+		}
+	}
 	operation, err := r.runUpdateBatch(
 		trawlers,
 		nil,

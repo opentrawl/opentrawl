@@ -24,6 +24,7 @@ const (
 	CommandFailureKindLinkIsUnknown
 	// An archive or the operation itself failed.
 	CommandFailureKindArchiveOrOperationFailed
+	CommandFailureKindAuthentication
 )
 
 const (
@@ -68,7 +69,7 @@ func (failure CommandFailure) ProcessExitCode() int {
 	return processExitCodeForFailedCommand
 }
 
-// CommandFailureKind reports which of the four kinds of failure this is.
+// CommandFailureKind reports which kind of failure this is.
 func (failure CommandFailure) CommandFailureKind() CommandFailureKind {
 	return failure.commandFailureKind
 }
@@ -108,6 +109,7 @@ var trawlerErrorCodeForCommandFailureKind = map[CommandFailureKind]string{
 	CommandFailureKindNothingOrSeveralThingsMatched: "not_found",
 	CommandFailureKindLinkIsUnknown:                 "unknown_short_ref",
 	CommandFailureKindArchiveOrOperationFailed:      TrawlerErrorCodeForLibraryWordedOperationFailure,
+	CommandFailureKindAuthentication:                "authentication",
 }
 
 // AsCommandFailure finds the library-worded failure inside err.

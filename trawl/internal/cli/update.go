@@ -98,8 +98,12 @@ func (r *Runtime) updateTrawler(
 	report, err := r.runTrawlerUpdateContext(ctx, trawler, trawlerArguments)
 	if err != nil {
 		r.logTrawlerDone(trawler, "update", started, err)
+		failure := federation.FailureForError(trawler.RegisteredTrawlerManifest, err)
+		if report.GetHasPendingArchivePages() {
+			failure.CommittedPages = report
+		}
 		r.indexRecordsArchivedByFailedUpdate(ctx, trawler)
-		return nil, federation.FailureForError(trawler.RegisteredTrawlerManifest, err)
+		return nil, failure
 	}
 	r.logTrawlerDone(trawler, "update", started, nil)
 	return &federationcontract.TrawlerArchiveUpdateResult{
@@ -128,20 +132,20 @@ func (r *Runtime) runTrawlerUpdateContext(
 ) (*updatecontract.TrawlerArchiveUpdateReport, error) {
 	executor := r.trawlerExecutor()
 	report, err := executor.Update(ctx, trawler.Trawler, trawlerArguments)
-	for err == nil && report.GetHasPendingMobileImports() {
+	for err == nil && report.GetHasPendingArchivePages() {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return report, err
 		}
 		next, runErr := executor.Update(ctx, trawler.Trawler, trawlerArguments)
 		if runErr != nil {
-			return nil, runErr
+			return report, runErr
 		}
 		added := report.GetArchiveRecordCountAddedByThisUpdate() + next.GetArchiveRecordCountAddedByThisUpdate()
 		changed := report.GetArchiveRecordCountUpdatedByThisUpdate() + next.GetArchiveRecordCountUpdatedByThisUpdate()
 		removed := report.GetArchiveRecordCountRemovedByThisUpdate() + next.GetArchiveRecordCountRemovedByThisUpdate()
 		report = &updatecontract.TrawlerArchiveUpdateReport{
 			ArchiveRecordCountAddedByThisUpdate: &added, ArchiveRecordCountUpdatedByThisUpdate: &changed,
-			ArchiveRecordCountRemovedByThisUpdate: &removed, HasPendingMobileImports: next.GetHasPendingMobileImports(),
+			ArchiveRecordCountRemovedByThisUpdate: &removed, HasPendingArchivePages: next.GetHasPendingArchivePages(),
 		}
 	}
 	return report, err

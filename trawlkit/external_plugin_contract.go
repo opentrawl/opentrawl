@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/opentrawl/opentrawl/trawlkit/openrecord"
 	"github.com/opentrawl/opentrawl/trawlkit/output"
 	command "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/command"
 	conversation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/conversation"
@@ -544,6 +545,25 @@ func PublishExternalPluginIndexChangeBatches(
 	if len(batches) == 0 {
 		return nil
 	}
+	// The same reference must be accepted when someone opens a search result.
+	source := NewRegisteredTrawlerIdentity(trawlerID)
+	for _, batch := range batches {
+		for _, entry := range batch.GetUpserts() {
+			if err := validatePluginIndexReference(source, entry.GetStableRecordReference(), entry.GetResolvedRecordReference()); err != nil {
+				return err
+			}
+		}
+		for _, ref := range batch.GetDeletedRecordReferences() {
+			if !openrecord.ValidSourceRef(source, ref) {
+				return render.ExternalPluginOperationFailed("Deleted plugin references must begin with " + trawlerID + ": followed by a record ID")
+			}
+		}
+		for _, entry := range batch.GetShortReferenceOnlyEntries() {
+			if err := validatePluginIndexReference(source, entry.GetStableRecordReference(), entry.GetResolvedRecordReference()); err != nil {
+				return err
+			}
+		}
+	}
 	paths, err := externalPluginResolvedPaths(stateRoot, trawlerID, archivePath)
 	if err != nil {
 		return err
@@ -569,6 +589,13 @@ func PublishExternalPluginIndexChangeBatches(
 		return pubErr
 	}
 	return closeErr
+}
+
+func validatePluginIndexReference(source *RegisteredTrawlerIdentity, stable, resolved *CanonicalArchiveRecordReference) error {
+	if !openrecord.ValidSourceRef(source, stable) || (resolved != nil && !openrecord.ValidSourceRef(source, resolved)) {
+		return render.ExternalPluginOperationFailed("Plugin index references must begin with " + RegisteredTrawlerIdentityText(source) + ": followed by a record ID")
+	}
+	return nil
 }
 
 // ReadExternalPluginIndexCursor reads the current committed index cursor for an

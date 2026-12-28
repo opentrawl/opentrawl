@@ -506,11 +506,11 @@ func (scope agentSourceScope) installedTrawlersAllowed(installedTrawlers []Insta
 }
 
 // agentServingContext marks a read-only request served by trawl mcp. It carries
-// the trawlers found once at server start and the requesting agent's scope.
+// the current catalogue restricted to the requesting agent’s scope.
 // Agent requests never mutate archives or the unified index.
 type agentServingContext struct {
-	installedTrawlersDiscoveredAtServerStart []InstalledTrawler
-	agentSourceScope                         agentSourceScope
+	scopedTrawlers   registeredTrawlerManifestSnapshot
+	agentSourceScope agentSourceScope
 }
 
 type agentServingContextKey struct{}

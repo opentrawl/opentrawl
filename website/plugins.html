@@ -400,15 +400,15 @@ footer a:hover { color: var(--red); border-color: var(--red); }
 
   <div class="filter-bar">
     <div class="filters" role="tablist" aria-label="Filter apps and plugins">
-      <button class="filter-btn active" type="button" data-filter="all">All (19)</button>
-      <button class="filter-btn" type="button" data-filter="now">Available now (12)</button>
+      <button class="filter-btn active" type="button" data-filter="all">All (20)</button>
+      <button class="filter-btn" type="button" data-filter="now">Available now (13)</button>
       <button class="filter-btn" type="button" data-filter="soon">Coming soon (7)</button>
     </div>
     <a class="btn-secondary" href="#build">Build a plugin with your AI ↓</a>
   </div>
 
   <section class="catalog" id="catalog">
-    <!-- AVAILABLE NOW (13: 11 built-in + Beeper + Signal) -->
+    <!-- AVAILABLE NOW (13: 11 built-in + Beeper + Intervals.icu) -->
     <article class="plugin-card" data-cat="now">
       <div>
         <div class="pc-top">
@@ -546,12 +546,25 @@ footer a:hover { color: var(--red); border-color: var(--red); }
           <pre class="pc-cmd-wrap" id="beeperInstallCmd">CGO_ENABLED=1 go build -tags=sqlite_fts5 \
   -o ./trawl-beeper ./cmd/trawl-beeper
 
-trawl plugin install ./trawl-beeper \
+trawl plugin inspect ./trawl-beeper
+# Review the output and set approved_sha256 before installing.
+trawl plugin install ./trawl-beeper --sha256 "${approved_sha256:?}" \
   --allow-self-hosted 127.0.0.1:23373=127.0.0.1/32 \
   --allow-read-secret beeper_access_token \
   --allow-write-secret beeper_access_token</pre>
         </details>
       </div>
+    </article>
+
+    <article class="plugin-card" data-cat="now">
+      <div>
+        <div class="pc-top">
+          <div class="pc-id"><span class="pc-name">Intervals.icu</span></div>
+          <span class="badge now">Standalone</span>
+        </div>
+        <p class="pc-desc">Search activity history and find photos taken during a ride. Intervals.icu excludes Strava imports from its API.</p>
+      </div>
+      <div class="pc-perm"><strong><a href="https://github.com/opentrawl/opentrawl/tree/main/plugins/trawl-intervals">Build and connect</a></strong>Personal API key · intervals.icu:443</div>
     </article>
 
     <!-- COMING SOON (7) -->
@@ -639,7 +652,7 @@ trawl plugin install ./trawl-beeper \
     </div>
     <div class="sec-cell">
       <strong>Isolated per app</strong>
-      A plugin writes only to its own archive folder and can never read your messages, mail, or any other OpenTrawl archive.
+      Review the archive path and every read grant. A folder grant includes its contents.
     </div>
     <div class="sec-cell">
       <strong>Hash-pinned binaries</strong>
@@ -657,7 +670,7 @@ trawl plugin install ./trawl-beeper \
         <span>Plugin builder prompt</span>
         <button class="copy-btn" type="button" id="copyPluginPrompt">Copy prompt</button>
       </div>
-      <div class="prompt-body" id="pluginPromptText">Read https://raw.githubusercontent.com/opentrawl/opentrawl/main/skills/build-trawl-plugin/SKILL.md and build me a standalone OpenTrawl plugin for [APP OR EXPORT]. Show me every website, folder, and secret it needs and ask for my approval before installing it.</div>
+      <div class="prompt-body" id="pluginPromptText">Run trawl skill --plugins and build me a standalone Go reader that keeps [SERVICE] up to date. Show me every website, folder, and secret it needs and ask for my approval before installing it.</div>
     </div>
   </section>
 

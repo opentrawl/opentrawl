@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/opentrawl/opentrawl/plugins/trawl-beeper/internal/beeperapi"
 	"github.com/opentrawl/opentrawl/plugins/trawl-beeper/internal/beeperstore"
 	"github.com/opentrawl/opentrawl/trawlkit"
 	"github.com/opentrawl/opentrawl/trawlkit/config"
@@ -26,7 +27,8 @@ const (
 
 // BeeperTrawler implements the standalone external OpenTrawl plugin for Beeper Desktop.
 type BeeperTrawler struct {
-	cfg BeeperTrawlerConfiguration
+	cfg          BeeperTrawlerConfiguration
+	updateClient *beeperapi.BeeperDesktopClient
 
 	connectFlags beeperConnectFlagValues
 	updateFlags  beeperUpdateFlagValues
@@ -59,6 +61,7 @@ func NewBeeperTrawler() *BeeperTrawler {
 func (*BeeperTrawler) DeclaredPluginCapabilities() *plugincontract.PluginDeclaredCapabilities {
 	return &plugincontract.PluginDeclaredCapabilities{
 		DeclaredSelfHostedNetworkHosts:   []string{beeperDefaultSelfHostedHost},
+		RequiredUpdateSecretKeys:         []string{beeperAccessTokenSecretKey},
 		DeclaredReadSecretKeys:           []string{beeperAccessTokenSecretKey},
 		DeclaredWriteSecretKeys:          []string{beeperAccessTokenSecretKey},
 		SupportsArchiveIndexChangeExport: true,

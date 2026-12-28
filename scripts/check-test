@@ -18,7 +18,12 @@ done < <(
 )
 
 echo "test: scripts/check_clean.py"
-python3 scripts/check_clean_test.py
+(
+  # The tests initialise their own repos. In a linked worktree a push hook
+  # exports GIT_DIR, which otherwise redirects git init to this checkout.
+  unset $(git rev-parse --local-env-vars)
+  python3 scripts/check_clean_test.py
+)
 
 for module in "${modules[@]}"; do
   echo "test: $module"

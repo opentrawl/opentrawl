@@ -56,6 +56,8 @@ message PluginDeclaredCapabilities {
   bool supports_person_message_counting = 10;
   bool supports_people_snapshot_export = 13;
   repeated string mutating_bespoke_command_names = 14;
+  // Checked by the host for automatic refresh. Status never receives secrets.
+  repeated string required_update_secret_keys = 15;
 }
 
 // PluginManifestResponse is returned by a plugin when probed with

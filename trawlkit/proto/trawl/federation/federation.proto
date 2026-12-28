@@ -53,6 +53,7 @@ message TrawlerOperationFailure {
   string registered_trawler_display_name = 2;
   FailureCode failure_code = 3;
   string failure_message = 4;
+  trawl.update.TrawlerArchiveUpdateReport committed_pages = 5;
 }
 
 message TrawlerSkippedFromOperation {

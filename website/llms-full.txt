@@ -7,7 +7,7 @@
 - Mac app release: https://github.com/opentrawl/opentrawl/releases/latest/download/OpenTrawl.dmg
 - Bundled macOS CLI path: `/Applications/OpenTrawl.app/Contents/Helpers/trawl`
 - Concise index: https://opentrawl.sh/llms.txt
-- Plugin authoring skill (raw): https://raw.githubusercontent.com/opentrawl/opentrawl/main/skills/build-trawl-plugin/SKILL.md
+- Plugin authoring skill (raw): https://raw.githubusercontent.com/opentrawl/opentrawl/main/trawl/internal/cli/skill/build-trawl-plugin/SKILL.md
 
 ---
 
@@ -87,8 +87,10 @@ Global flags on every command:
 - `trawl semantic disable [--delete-index]`: Disable semantic search and optionally delete `semantic.db`
 
 ### External Plugins
+- `trawl plugin discover URL` lists public GitHub plugin directories pinned to a commit.
+- `trawl plugin inspect PATH` shows the digest, permissions, retained data and agent access before installation.
 - `trawl plugin list`: List installed external plugins with origin, status, SHA-256 prefix, and approved capabilities
-- `trawl plugin install PATH [--allow-host HOST:PORT] [--allow-self-hosted HOST:PORT=CIDR] [--allow-read-path PATH] [--allow-read-secret KEY] [--allow-write-secret KEY] [--allow-auth-origin ORIGIN] [--archive-dir DIR]`: Probe plugin manifest in a zero-access sandbox, pin its SHA-256 hash, and record approved capabilities in `trust.pb`
+- `trawl plugin install PATH --sha256 DIGEST [--reuse-source ID] [--allow-host HOST:PORT] [--allow-self-hosted HOST:PORT=CIDR] [--allow-read-path PATH] [--allow-read-secret KEY] [--allow-write-secret KEY] [--allow-auth-origin ORIGIN] [--archive-dir DIR]`: Probe plugin manifest in a zero-access sandbox, pin its SHA-256 hash, and record approved capabilities in `trust.pb`
 - `trawl plugin remove PLUGIN`: Remove a staged plugin binary while keeping its archive
 
 ---
@@ -97,7 +99,7 @@ Global flags on every command:
 
 OpenTrawl keeps tight architectural control and does not accept unsolicited new-source PRs in core. Any new app, API, or export should be built as a standalone external plugin:
 
-1. Read `skills/build-trawl-plugin/SKILL.md` (raw URL above).
-2. Implement the protobuf `Trawler` contract as a standalone binary.
+1. Read `trawl skill --plugins` or the authoring skill linked above.
+2. Build an external module under plugins/trawl-ID with trawlkit/livearchive or implement pluginruntime.StandalonePlugin for custom commands.
 3. Show the user every declared capability (network hosts, read paths, secrets) and ask before running `trawl plugin install`.
-4. Reference implementation in-repo: `plugins/trawl-beeper` (MIT standalone plugin for Beeper Desktop's local read-only API).
+4. First-party examples include `plugins/trawl-intervals` (live personal activity history excluding Strava imports) and `plugins/trawl-beeper` (MIT standalone plugin for Beeper Desktop's local read-only API).

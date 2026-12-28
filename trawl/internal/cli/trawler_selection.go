@@ -60,8 +60,13 @@ func splitTrawlerCSV(trawlerCSV string) []string {
 func findInstalledTrawler(installedTrawlers []InstalledTrawler, name string) (InstalledTrawler, bool) {
 	want := strings.ToLower(strings.TrimSpace(name))
 	for _, candidate := range installedTrawlers {
-		if installedTrawlerIdentityText(candidate) == want || candidate.RegisteredTrawlerManifest.GetRegisteredTrawlerCommandName() == want {
+		if installedTrawlerIdentityText(candidate) == want {
 			return candidate, true
+		}
+	}
+	for _, candidate := range installedTrawlers {
+		if candidate.standalone {
+			continue
 		}
 		if strings.ToLower(strings.TrimSpace(candidate.RegisteredTrawlerManifest.GetRegisteredTrawlerCommandName())) == want {
 			return candidate, true

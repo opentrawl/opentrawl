@@ -194,6 +194,9 @@ extension Trawl_Federation_FederatedTrawlerStatusOperation {
         archiveLiveSyncCredentialStatus:
           trawlerArchiveStatus.archiveLiveSyncCredentialStatus
           .decodedArchiveLiveSyncCredentialStatus(),
+        archivedRecordCountDuringIncompleteSync:
+          trawlerArchiveStatus.hasArchivedRecordCountDuringIncompleteSync
+          ? trawlerArchiveStatus.archivedRecordCountDuringIncompleteSync : nil,
         archiveWeeklyHistory:
           trawlerArchiveStatus.hasArchiveWeeklyHistory
           ? trawlerArchiveStatus.archiveWeeklyHistory.decodedArchiveWeeklyHistory() : nil,

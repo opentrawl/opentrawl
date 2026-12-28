@@ -45,6 +45,17 @@ static CFMutableDictionaryRef newPluginGenericPasswordQuery(const char *service,
   return query;
 }
 
+int32_t hasPluginSecretInDataProtectionKeychain(const char *service, const char *account) {
+  @autoreleasepool {
+    LAContext *context = newPluginKeychainNonInteractiveContext();
+    CFMutableDictionaryRef query = newPluginGenericPasswordQuery(service, account, context);
+    OSStatus status = SecItemCopyMatching(query, NULL);
+    CFRelease(query);
+    [context release];
+    return status;
+  }
+}
+
 int32_t savePluginSecretInDataProtectionKeychain(const char *service, const char *account, const uint8_t *secret_bytes, size_t secret_byte_count) {
   @autoreleasepool {
     LAContext *context = newPluginKeychainNonInteractiveContext();

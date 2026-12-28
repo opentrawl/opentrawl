@@ -8,6 +8,15 @@ TrawlKit is OpenTrawl's shared Go boundary and shared mechanics for
 trawlers. Each trawler owns its app access, authentication, archive schema,
 import logic and record meaning that applies only to that trawler.
 
+## Standalone sources
+
+Use [livearchive](livearchive) for paginated HTTPS GET sources. The
+[Intervals.icu reader](../plugins/trawl-intervals) supplies the account,
+source-native schema, read operation and typed search records. Each page
+commits with its cursor before the next page is requested. For a custom
+protocol or bespoke commands use [pluginruntime](pluginruntime) directly.
+The CLI and MCP both expose the [authoring skill](../trawl/internal/cli/skill/build-trawl-plugin/SKILL.md).
+
 ## Shared boundary
 
 [`contracts.go`](contracts.go) defines the Go interfaces that trawlers

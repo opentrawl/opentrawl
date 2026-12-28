@@ -8,6 +8,7 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit"
 	federationcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	open "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/open"
+	status "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/status"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
 )
 
@@ -32,6 +33,7 @@ func (r *Runtime) appStatusResponse(
 	if registeredTrawlerManifestSnapshot.registeredTrawlerCatalogConstructionError == nil {
 		response.RegisteredTrawlerCatalog =
 			registeredTrawlerManifestSnapshot.registeredTrawlerCatalogEntries
+		enableAutomaticPluginUpdates(response)
 		return response
 	}
 	response.OperationFailures = append(response.OperationFailures, &federationcontract.TrawlerOperationFailure{
@@ -42,6 +44,28 @@ func (r *Runtime) appStatusResponse(
 	})
 	response.Outcome = federation.OutcomeForCounts(len(response.TrawlerStatusResults), len(response.OperationFailures))
 	return response
+}
+
+// A standalone plugin stays visible for setup. Its first successful import
+// allows the Mac to refresh it, unless the source reports missing credentials.
+func enableAutomaticPluginUpdates(response *federationcontract.FederatedTrawlerStatusOperation) {
+	pending := make(map[string]*federationcontract.RegisteredTrawlerCatalogEntry)
+	for _, entry := range response.GetRegisteredTrawlerCatalog() {
+		if !entry.GetRegisteredTrawlerIsEnabled() {
+			pending[trawlkit.RegisteredTrawlerIdentityText(entry.GetRegisteredTrawlerManifest().GetRegisteredTrawler())] = entry
+		}
+	}
+	for _, result := range response.GetTrawlerStatusResults() {
+		entry := pending[trawlkit.RegisteredTrawlerIdentityText(result.GetRegisteredTrawler())]
+		if entry == nil {
+			continue
+		}
+		archive := result.GetTrawlerStatusResponse().GetTrawlerArchiveStatus()
+		credentials := archive.GetArchiveLiveSyncCredentialStatus()
+		entry.RegisteredTrawlerIsEnabled = archive.GetLastSuccessfullyCompletedArchiveUpdateTime() != nil &&
+			credentials != status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_NOT_CONNECTED &&
+			credentials != status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_REQUIRES_SIGNED_APP
+	}
 }
 
 func (r *Runtime) appSearchResponse(

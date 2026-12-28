@@ -1,5 +1,5 @@
 // Package secrets brokers isolated per-plugin credentials between the OpenTrawl
-// host Keychain and sandboxed standalone plugin executables.
+// host secret store and sandboxed standalone plugin executables.
 package secrets
 
 import (
@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/opentrawl/opentrawl/trawlkit"
 )
 
 const pluginKeychainServicePrefix = "org.opentrawl.plugin."
@@ -20,16 +22,28 @@ var (
 // plugin identifier and secret key.
 var ErrPluginSecretNotFound = errors.New("plugin secret not found")
 
+var ErrPluginSecretWriteNotApproved = errors.New("plugin secret write not approved")
+
 // ErrPluginSecretStoreUnavailable reports that the host secret store cannot be
 // accessed in the current signing or platform environment.
 var ErrPluginSecretStoreUnavailable = errors.New("plugin secret store is unavailable")
 
 // PluginSecretStore is the narrow storage seam implemented by the macOS Data
-// Protection Keychain and by isolated test stores.
+// Protection Keychain and the encrypted file store.
 type PluginSecretStore interface {
+	HasPluginSecret(serviceName, accountName string) (bool, error)
 	LoadPluginSecret(serviceName string, accountName string) ([]byte, error)
 	SavePluginSecret(serviceName string, accountName string, secretBytes []byte) error
 	DeletePluginSecret(serviceName string, accountName string) error
+}
+
+// NewPlatformPluginSecretStore uses the same root as the plugin invocation.
+func NewPlatformPluginSecretStore(root string) (PluginSecretStore, error) {
+	stateRoot, err := trawlkit.ResolveStateRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	return platformPluginSecretStore(stateRoot)
 }
 
 // PluginSecretBroker enforces per-plugin Keychain namespace isolation and
@@ -69,8 +83,7 @@ func PluginKeychainServiceName(pluginIdentifier string) (string, error) {
 	return pluginKeychainServicePrefix + pluginIdentifier, nil
 }
 
-// NewPluginSecretBroker constructs a secret broker for one plugin. When store
-// is nil, the platform's default secret store is used.
+// NewPluginSecretBroker constructs a secret broker for one plugin in one archive root.
 func NewPluginSecretBroker(
 	store PluginSecretStore,
 	pluginIdentifier string,
@@ -82,7 +95,7 @@ func NewPluginSecretBroker(
 		return nil, err
 	}
 	if store == nil {
-		store = NewPlatformPluginSecretStore()
+		return nil, ErrPluginSecretStoreUnavailable
 	}
 	readKeys := make(map[string]struct{}, len(approvedReadSecretKeys))
 	for _, rawKey := range approvedReadSecretKeys {
@@ -107,6 +120,23 @@ func NewPluginSecretBroker(
 		allowedReadKeys:  readKeys,
 		allowedWriteKeys: writeKeys,
 	}, nil
+}
+
+// HasRequiredSecrets checks only the keys this plugin may read and returns no values.
+func (broker *PluginSecretBroker) HasRequiredSecrets(keys []string) (bool, error) {
+	if broker == nil {
+		return false, nil
+	}
+	for _, key := range keys {
+		if _, ok := broker.allowedReadKeys[key]; !ok {
+			return false, nil
+		}
+		present, err := broker.store.HasPluginSecret(broker.keychainService, key)
+		if err != nil || !present {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // LoadApprovedSecrets reads all approved readable secrets that currently exist
@@ -135,14 +165,14 @@ func (broker *PluginSecretBroker) LoadApprovedSecrets() (map[string][]byte, erro
 // belongs to this plugin's approved writable secret set.
 func (broker *PluginSecretBroker) ApplySecretMutation(secretKey string, secretBytes []byte, deleteSecret bool) error {
 	if broker == nil {
-		return errors.New("plugin secret broker is nil")
+		return ErrPluginSecretWriteNotApproved
 	}
 	key := strings.TrimSpace(secretKey)
 	if err := ValidatePluginSecretKey(key); err != nil {
 		return err
 	}
 	if _, allowed := broker.allowedWriteKeys[key]; !allowed {
-		return fmt.Errorf("plugin %q is not approved to write secret key %q", broker.pluginIdentifier, key)
+		return ErrPluginSecretWriteNotApproved
 	}
 	if deleteSecret {
 		err := broker.store.DeletePluginSecret(broker.keychainService, key)

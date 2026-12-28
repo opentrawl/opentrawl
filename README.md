@@ -52,11 +52,15 @@ Because your archive stays on your disk in standard SQLite files, you can point 
 
 ### Plugins for everything else
 
-Want to index an app or export OpenTrawl does not ship with? Paste this into your coding agent:
+[Intervals.icu](plugins/trawl-intervals) reads your activity history from the live service. [Beeper](plugins/trawl-beeper) connects to a local desktop app. Both are optional standalone plugins.
 
-> Read `https://raw.githubusercontent.com/opentrawl/opentrawl/main/skills/build-trawl-plugin/SKILL.md` and build me a standalone OpenTrawl plugin for [APP OR EXPORT]. Show me every website, folder, and secret it needs and ask for my approval before installing it.
+Run `trawl plugin discover https://github.com/opentrawl/opentrawl` to see source links pinned to a commit. External authors can put multiple plugins in their own repository under `plugins/trawl-ID`. Give your agent a GitHub repository or a plugin directory URL and ask it to follow `trawl skill --plugins`.
 
-Plugins run in a strict macOS sandbox. You approve the exact folders, websites, and Keychain secrets each plugin may touch, and a plugin can never read another source's archive or browse your home folder.
+To add a new source, give your coding agent this prompt.
+
+> Run `trawl skill --plugins` and build me a standalone Go reader that keeps [SERVICE] up to date. Show me every website, folder, and secret it needs and ask for my approval before installing it.
+
+Review the code before building it. The sandbox applies when OpenTrawl runs the executable. Inspect its digest and requested access before installing it. A folder grant includes its contents, and a network grant can permit writes.
 
 ## Privacy and security
 
@@ -92,7 +96,7 @@ OpenTrawl runs locally on macOS today. Here is what we are building next so your
 
 ## Contributing
 
-OpenTrawl is open source (MIT). We keep tight architectural control and **do not accept unsolicited feature or new-source pull requests**. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR. To add a new source, hand [`skills/build-trawl-plugin/SKILL.md`](skills/build-trawl-plugin/SKILL.md) to your coding agent to build an external plugin, or open an issue.
+OpenTrawl is open source (MIT). We keep tight architectural control and **do not accept unsolicited feature or new-source pull requests**. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR. To add a new source, hand [the authoring skill](trawl/internal/cli/skill/build-trawl-plugin/SKILL.md) to your coding agent to build an external plugin, or open an issue.
 
 Read [AGENTS.md](AGENTS.md) before editing this repository. This repo is public: never commit personal archives, real messages, contacts, locations, account identifiers, archive-derived counts, or synthetic archive fixtures. Run `scripts/check-clean` before every commit.
 

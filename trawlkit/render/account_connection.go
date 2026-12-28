@@ -67,6 +67,10 @@ func TrawlerIsNotConnected(trawlerDisplayName string) CommandFailure {
 	return archiveOrOperationFailed(trawlerDisplayName + " is not connected.")
 }
 
+func AccountNeedsReconnect(name string) CommandFailure {
+	return CommandFailure{commandFailureKind: CommandFailureKindAuthentication, commandFailureSentence: "Reconnect " + name + " to update this archive."}
+}
+
 func TrawlerIsAlreadyConnected(trawlerDisplayName string) CommandFailure {
 	return archiveOrOperationFailed(trawlerDisplayName + " is already connected.")
 }

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -51,25 +50,31 @@ var trawlerFactories = []func() trawlkit.Trawler{
 // exact same Seatbelt sandbox, capability policy, secret broker, and loopback
 // HTTP allowlist proxy as standalone external plugins.
 var bundledMultiCallPlugins = []pluginruntime.BundledMultiCallPluginRegistration{
-	{PluginIdentifier: "health", Factory: func() trawlkit.Trawler { return health.New() }},
-	{PluginIdentifier: "money", Factory: func() trawlkit.Trawler { return money.New() }},
-	{PluginIdentifier: "notes", Factory: func() trawlkit.Trawler { return notes.New() }},
-	{PluginIdentifier: "reminders", Factory: func() trawlkit.Trawler { return reminders.New() }},
-	{PluginIdentifier: "telegram", Factory: func() trawlkit.Trawler { return telegram.New() }},
-	{PluginIdentifier: "twitter", Factory: func() trawlkit.Trawler { return twitter.New() }},
-	{PluginIdentifier: "whatsapp", Factory: func() trawlkit.Trawler { return whatsapp.New() }},
+	{PluginIdentifier: "health", Factory: func() pluginruntime.IndexedPlugin { return health.New() }},
+	{PluginIdentifier: "money", Factory: func() pluginruntime.IndexedPlugin { return money.New() }},
+	{PluginIdentifier: "notes", Factory: func() pluginruntime.IndexedPlugin { return notes.New() }},
+	{PluginIdentifier: "reminders", Factory: func() pluginruntime.IndexedPlugin { return reminders.New() }},
+	{PluginIdentifier: "telegram", Factory: func() pluginruntime.IndexedPlugin { return telegram.New() }},
+	{PluginIdentifier: "twitter", Factory: func() pluginruntime.IndexedPlugin { return twitter.New() }},
+	{PluginIdentifier: "whatsapp", Factory: func() pluginruntime.IndexedPlugin { return whatsapp.New() }},
 }
 
 func buildRegisteredTrawlerManifestSnapshot() registeredTrawlerManifestSnapshot {
-	return buildRegisteredTrawlerManifestSnapshotForContext(context.Background(), "")
+	return installedTrawlerSnapshot("")
 }
 
-func buildRegisteredTrawlerManifestSnapshotForContext(ctx context.Context, stateRoot string) registeredTrawlerManifestSnapshot {
+func installedTrawlerSnapshot(stateRoot string) registeredTrawlerManifestSnapshot {
+	snapshot := builtInTrawlerSnapshot()
+	snapshot.addInstalledPlugins(stateRoot, snapshot.reservedPluginIdentifiers(), nil)
+	return snapshot
+}
+
+func builtInTrawlerSnapshot() registeredTrawlerManifestSnapshot {
 	snapshot := registeredTrawlerManifestSnapshot{
 		installedTrawlers:               make([]InstalledTrawler, 0, len(trawlerFactories)),
 		registeredTrawlerCatalogEntries: make([]*federation.RegisteredTrawlerCatalogEntry, 0, len(trawlerFactories)),
 	}
-	seenRegisteredTrawlerIdentities := make(map[string]struct{}, len(trawlerFactories))
+	seenRegisteredTrawlerIdentities := reservedHostNames()
 	for factoryIndex, newTrawler := range trawlerFactories {
 		installedTrawler := installedTrawlerRunningInsideTrawl(newTrawler())
 		if installedTrawler.TrawlerDiscoveryError == nil {
@@ -92,71 +97,51 @@ func buildRegisteredTrawlerManifestSnapshotForContext(ctx context.Context, state
 		}
 		snapshot.registeredTrawlerCatalogEntries = append(snapshot.registeredTrawlerCatalogEntries, availableTrawlerCatalogEntry(installedTrawler.RegisteredTrawlerManifest))
 	}
-	appendBundledMultiCallPluginsToSnapshot(seenRegisteredTrawlerIdentities, &snapshot)
-	appendDiscoveredExternalPluginsToSnapshot(ctx, stateRoot, seenRegisteredTrawlerIdentities, &snapshot)
+	for _, plugin := range pluginruntime.LoadBundledMultiCallPlugins(bundledMultiCallPlugins) {
+		snapshot.appendPlugin(plugin)
+	}
 	return snapshot
 }
 
-func appendBundledMultiCallPluginsToSnapshot(
-	seenIdentities map[string]struct{},
-	snapshot *registeredTrawlerManifestSnapshot,
-) {
-	bundled := pluginruntime.LoadBundledMultiCallPlugins(bundledMultiCallPlugins)
-	for _, plugin := range bundled {
-		if id := strings.TrimSpace(plugin.PluginIdentifier); id != "" {
-			seenIdentities[id] = struct{}{}
-		}
-	}
-	appendDiscoveredPluginsToSnapshot(bundled, snapshot)
-}
-
-func appendDiscoveredExternalPluginsToSnapshot(
-	ctx context.Context,
-	stateRoot string,
-	builtInIdentities map[string]struct{},
-	snapshot *registeredTrawlerManifestSnapshot,
-) {
-	discovered := pluginruntime.DiscoverExternalPlugins(ctx, stateRoot, builtInIdentities)
-	appendDiscoveredPluginsToSnapshot(discovered, snapshot)
-}
-
-func appendDiscoveredPluginsToSnapshot(
-	discovered []pluginruntime.DiscoveredExternalPlugin,
-	snapshot *registeredTrawlerManifestSnapshot,
-) {
-	for _, plugin := range discovered {
-		manifest := plugin.Manifest.GetRegisteredTrawlerManifest()
-		discoveryErr := plugin.DiscoveryError
-		if discoveryErr == nil && manifest == nil {
-			discoveryErr = errors.New("external plugin manifest is nil")
-		}
-		if discoveryErr == nil {
-			manifest = proto.Clone(manifest).(*federation.RegisteredTrawlerManifest)
-			id := trawlkit.RegisteredTrawlerIdentityText(manifest.GetRegisteredTrawler())
-			discoveryErr = validateTrawlerPresentation(
-				id,
-				manifest.GetRegisteredTrawlerDisplayName(),
-				manifest.GetTrawlerBranding(),
-				manifest.GetSourceFreshnessDependency(),
-			)
-		} else if manifest == nil && strings.TrimSpace(plugin.PluginIdentifier) != "" {
-			id := strings.TrimSpace(plugin.PluginIdentifier)
-			manifest = &federation.RegisteredTrawlerManifest{
-				RegisteredTrawler:            trawlkit.NewRegisteredTrawlerIdentity(id),
-				RegisteredTrawlerCommandName: id,
-				RegisteredTrawlerDisplayName: id,
-			}
-		}
-		snapshot.installedTrawlers = append(snapshot.installedTrawlers, InstalledTrawler{
-			RegisteredTrawlerManifest: manifest,
-			TrawlerDiscoveryError:     discoveryErr,
-			Trawler:                   plugin.Trawler,
-		})
-		if discoveryErr != nil {
+func (snapshot *registeredTrawlerManifestSnapshot) addInstalledPlugins(stateRoot string, reserved map[string]struct{}, allowed func(string) bool) {
+	for _, plugin := range pluginruntime.DiscoverExternalPlugins(stateRoot, reserved, allowed) {
+		// Keep broken installations visible as failures. A reserved ID may
+		// only appear in plugin list, never as a second route to a source.
+		if _, collision := reserved[plugin.PluginIdentifier]; collision {
 			continue
 		}
-		snapshot.registeredTrawlerCatalogEntries = append(snapshot.registeredTrawlerCatalogEntries, availableTrawlerCatalogEntry(manifest))
+		snapshot.appendPlugin(plugin)
 	}
+}
+
+func (snapshot *registeredTrawlerManifestSnapshot) appendPlugin(plugin pluginruntime.DiscoveredExternalPlugin) {
+	manifest := plugin.Manifest.GetRegisteredTrawlerManifest()
+	discoveryErr := plugin.DiscoveryError
+	if discoveryErr == nil && manifest == nil {
+		discoveryErr = errors.New("external plugin manifest is nil")
+	}
+	if discoveryErr == nil {
+		manifest = proto.Clone(manifest).(*federation.RegisteredTrawlerManifest)
+	} else if manifest == nil && strings.TrimSpace(plugin.PluginIdentifier) != "" {
+		id := strings.TrimSpace(plugin.PluginIdentifier)
+		manifest = &federation.RegisteredTrawlerManifest{
+			RegisteredTrawler:            trawlkit.NewRegisteredTrawlerIdentity(id),
+			RegisteredTrawlerCommandName: id,
+			RegisteredTrawlerDisplayName: id,
+		}
+	}
+	snapshot.installedTrawlers = append(snapshot.installedTrawlers, InstalledTrawler{
+		RegisteredTrawlerManifest: manifest,
+		TrawlerDiscoveryError:     discoveryErr,
+		Trawler:                   plugin.Trawler,
+		standalone:                plugin.DiscoveryOrigin == pluginruntime.PluginDiscoveryOriginStagedExternal,
+	})
+	if discoveryErr != nil {
+		return
+	}
+	entry := availableTrawlerCatalogEntry(manifest)
+	entry.RegisteredTrawlerIsEnabled = plugin.DiscoveryOrigin == pluginruntime.PluginDiscoveryOriginBundledMultiCall
+	snapshot.registeredTrawlerCatalogEntries = append(snapshot.registeredTrawlerCatalogEntries, entry)
 }
 
 // availableTrawlerCatalogEntry fills in the release state because a Mac app
@@ -172,18 +157,7 @@ func availableTrawlerCatalogEntry(manifest *federation.RegisteredTrawlerManifest
 func installedTrawlerRunningInsideTrawl(trawler trawlkit.Trawler) InstalledTrawler {
 	manifest, err := trawlkit.Manifest(trawler)
 	if err == nil {
-		registeredTrawlerIdentity := trawlkit.RegisteredTrawlerIdentityText(manifest.GetRegisteredTrawler())
-		if registeredTrawlerIdentity == "" {
-			err = errors.New("registered trawler identity is empty")
-		} else {
-			manifest.RegisteredTrawler.RegisteredTrawlerIdentity = registeredTrawlerIdentity
-			err = validateTrawlerPresentation(
-				registeredTrawlerIdentity,
-				manifest.GetRegisteredTrawlerDisplayName(),
-				manifest.GetTrawlerBranding(),
-				manifest.GetSourceFreshnessDependency(),
-			)
-		}
+		err = trawlkit.ValidateTrawlerPresentation(manifest)
 	}
 	return InstalledTrawler{RegisteredTrawlerManifest: manifest, TrawlerDiscoveryError: err, Trawler: trawler}
 }
@@ -199,47 +173,6 @@ func registeredTrawlers() []trawlkit.Trawler {
 	return trawlers
 }
 
-func validateTrawlerPresentation(
-	id, displayName string,
-	branding *federation.TrawlerBranding,
-	sourceFreshnessDependency federation.SourceFreshnessDependency,
-) error {
-	if id == "" {
-		return fmt.Errorf("registered trawler manifest identity is empty")
-	}
-	if displayName == "" {
-		return fmt.Errorf("registered trawler %q display name is empty", id)
-	}
-	if branding == nil || strings.TrimSpace(branding.SymbolName) == "" {
-		return fmt.Errorf("registered trawler %q symbol name is empty", id)
-	}
-	if !validHexColour(branding.AccentColor) {
-		return fmt.Errorf("registered trawler %q accent colour %q is not #RRGGBB", id, branding.AccentColor)
-	}
-	switch sourceFreshnessDependency {
-	case federation.SourceFreshnessDependency_SOURCE_FRESHNESS_DEPENDENCY_NONE:
-	case federation.SourceFreshnessDependency_SOURCE_FRESHNESS_DEPENDENCY_SOURCE_APP_RUNNING:
-		if strings.TrimSpace(branding.GetBundleIdentifier()) == "" {
-			return fmt.Errorf("registered trawler %q requires source app running but has no bundle identifier", id)
-		}
-	default:
-		return fmt.Errorf("registered trawler %q has unspecified source freshness dependency", id)
-	}
-	return nil
-}
-
-func validHexColour(value string) bool {
-	if len(value) != 7 || value[0] != '#' {
-		return false
-	}
-	for _, char := range value[1:] {
-		if (char < '0' || char > '9') && (char < 'A' || char > 'F') && (char < 'a' || char > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
 func ExecuteTrawlerWire(args []string) int {
 	return trawlkit.ExecuteTrawlerWireChild(args[1:], registeredTrawlers())
 }
@@ -248,15 +181,15 @@ func ExecuteTrawlerWire(args []string) int {
 // protobuf worker process invoked via trawlkit.HiddenBundledPluginWorkerSubcommand.
 func ExecuteBundledPluginWorker(args []string) int {
 	if len(args) != 1 {
-		return pluginruntime.ServeBundledPluginWorkerError(
+		return pluginruntime.ReportPluginStartupFailure(
 			fmt.Errorf("bundled plugin worker requires one plugin identifier, got %d arguments", len(args)),
 		)
 	}
 	pluginID := strings.TrimSpace(args[0])
 	for _, registration := range bundledMultiCallPlugins {
 		if registration.PluginIdentifier == pluginID {
-			return pluginruntime.ServePluginExecutable(registration.Factory())
+			return registration.ServeBundledPluginWorker()
 		}
 	}
-	return pluginruntime.ServeBundledPluginWorkerError(fmt.Errorf("unknown bundled plugin %q", pluginID))
+	return pluginruntime.ReportPluginStartupFailure(fmt.Errorf("unknown bundled plugin %q", pluginID))
 }

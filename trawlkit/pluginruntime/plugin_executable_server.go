@@ -25,29 +25,43 @@ import (
 
 const defaultPluginHTTPClientTimeout = 90 * time.Second
 
-// ServePluginExecutable runs a standalone Go trawler executable speaking the
-// raw length-delimited binary protobuf plugin protocol over stdin and stdout.
-func ServePluginExecutable(trawler trawlkit.Trawler) int {
-	stdout, _ := output.ProcessOutputStreams()
-	return ServePluginStreams(context.Background(), trawler, os.Stdin, stdout)
+// IndexedPlugin is the Go contract for a source that participates in unified search.
+type IndexedPlugin interface {
+	trawlkit.Trawler
+	trawlkit.PluginCapabilityDeclarator
+	trawlkit.Updater
+	trawlkit.Searcher
+	trawlkit.ArchiveIndexChangeExporter
+	trawlkit.CanonicalRecordOpener
 }
 
-// ServeBundledPluginWorkerError writes a terminal plugin error frame to stdout
-// when multi-call worker dispatch receives invalid or unknown plugin arguments.
-func ServeBundledPluginWorkerError(err error) int {
+// StandalonePlugin checks configuration, grants and credentials before the
+// SDK creates an archive. Preparation must not contact the provider.
+type StandalonePlugin interface {
+	IndexedPlugin
+	PrepareArchiveUpdate(*trawlkit.TrawlerCommandExecutionRequest) error
+}
+
+// ServePluginExecutable runs one standalone plugin invocation.
+func ServePluginExecutable(source StandalonePlugin) int {
+	return servePlugin(source)
+}
+
+func (registration BundledMultiCallPluginRegistration) ServeBundledPluginWorker() int {
+	return servePlugin(registration.Factory())
+}
+
+// ReportPluginStartupFailure writes a terminal plugin error frame to stdout
+// when a worker cannot construct a valid source.
+func ReportPluginStartupFailure(err error) int {
 	stdout, _ := output.ProcessOutputStreams()
 	writer := &serializedPluginFrameWriter{w: stdout}
 	return writeTerminalPluginError(writer, err)
 }
 
-// ServePluginStreams runs one plugin invocation against explicit stdin/stdout
-// streams and returns the canonical OpenTrawl process exit code.
-func ServePluginStreams(
-	ctx context.Context,
-	trawler trawlkit.Trawler,
-	stdin io.Reader,
-	stdout io.Writer,
-) int {
+func servePlugin(trawler IndexedPlugin) int {
+	ctx := context.Background()
+	stdout, _ := output.ProcessOutputStreams()
 	writer := &serializedPluginFrameWriter{w: stdout}
 	stopParentWatch, watchErr := trawlkit.WatchExternalPluginParentLifetime()
 	if watchErr != nil {
@@ -56,7 +70,7 @@ func ServePluginStreams(
 	defer stopParentWatch()
 
 	var request plugincontract.PluginInvocationRequest
-	if err := prototransport.ReadDelimited(bufio.NewReader(stdin), &request); err != nil {
+	if err := prototransport.ReadDelimited(bufio.NewReader(os.Stdin), &request); err != nil {
 		return writeTerminalPluginError(writer, fmt.Errorf("read plugin invocation request: %w", err))
 	}
 
@@ -101,7 +115,7 @@ func writeTerminalPluginError(writer *serializedPluginFrameWriter, err error) in
 
 func dispatchPluginInvocationRequest(
 	ctx context.Context,
-	trawler trawlkit.Trawler,
+	trawler IndexedPlugin,
 	request *plugincontract.PluginInvocationRequest,
 	writer *serializedPluginFrameWriter,
 ) (*plugincontract.PluginInvocationResult, error) {
@@ -290,11 +304,16 @@ func runSDKStatus(
 
 func runSDKUpdate(
 	ctx context.Context,
-	trawler trawlkit.Trawler,
+	trawler IndexedPlugin,
 	execReq *trawlkit.TrawlerCommandExecutionRequest,
 	op *plugincontract.PluginUpdateOperationRequest,
 	writer *serializedPluginFrameWriter,
 ) (*plugincontract.PluginInvocationResult, error) {
+	if source, ok := trawler.(StandalonePlugin); ok {
+		if err := source.PrepareArchiveUpdate(execReq); err != nil {
+			return nil, err
+		}
+	}
 	opened, err := trawlkit.OpenExternalPluginArchiveStore(ctx, execReq.TrawlerArchivePaths.TrawlerArchivePath, trawlkit.ArchiveStoreAccessReadWrite)
 	if err != nil {
 		return nil, err
@@ -307,7 +326,7 @@ func runSDKUpdate(
 	if err != nil {
 		return nil, err
 	}
-	if err := streamArchiveIndexChangesIfSupported(ctx, trawler, execReq, op.GetSinceOpaqueIndexCursor(), writer); err != nil {
+	if err := streamArchiveIndexChanges(ctx, trawler, execReq, op.GetSinceOpaqueIndexCursor(), writer); err != nil {
 		return nil, err
 	}
 	return &plugincontract.PluginInvocationResult{
@@ -356,14 +375,10 @@ func runSDKSearch(
 
 func runSDKOpenRecord(
 	ctx context.Context,
-	trawler trawlkit.Trawler,
+	trawler IndexedPlugin,
 	execReq *trawlkit.TrawlerCommandExecutionRequest,
 	op *plugincontract.PluginOpenRecordOperationRequest,
 ) (*plugincontract.PluginInvocationResult, error) {
-	opener, ok := trawler.(trawlkit.CanonicalRecordOpener)
-	if !ok {
-		return nil, errors.New("plugin trawler does not implement CanonicalRecordOpener")
-	}
 	opened, err := trawlkit.OpenExternalPluginArchiveStore(ctx, execReq.TrawlerArchivePaths.TrawlerArchivePath, trawlkit.ArchiveStoreAccessReadOnlyRequired)
 	if err != nil {
 		return nil, err
@@ -392,7 +407,7 @@ func runSDKOpenRecord(
 		}
 	}
 	execReq.RequestedRecordAnchor = op.GetRequestedRecordAnchor()
-	record, err := opener.OpenCanonicalRecord(ctx, execReq, op.GetCanonicalRecordReference())
+	record, err := trawler.OpenCanonicalRecord(ctx, execReq, op.GetCanonicalRecordReference())
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +418,7 @@ func runSDKOpenRecord(
 
 func runSDKExportArchiveIndexChanges(
 	ctx context.Context,
-	trawler trawlkit.Trawler,
+	trawler IndexedPlugin,
 	execReq *trawlkit.TrawlerCommandExecutionRequest,
 	op *plugincontract.PluginExportArchiveIndexChangesOperationRequest,
 	writer *serializedPluginFrameWriter,
@@ -416,7 +431,7 @@ func runSDKExportArchiveIndexChanges(
 		defer func() { _ = opened.Close() }()
 		execReq.OpenedTrawlerArchiveStore = opened
 	}
-	if err := streamArchiveIndexChangesIfSupported(ctx, trawler, execReq, op.GetSinceOpaqueIndexCursor(), writer); err != nil {
+	if err := streamArchiveIndexChanges(ctx, trawler, execReq, op.GetSinceOpaqueIndexCursor(), writer); err != nil {
 		return nil, err
 	}
 	return &plugincontract.PluginInvocationResult{
@@ -428,7 +443,7 @@ func runSDKExportArchiveIndexChanges(
 
 func runSDKBespokeCommand(
 	ctx context.Context,
-	trawler trawlkit.Trawler,
+	trawler IndexedPlugin,
 	execReq *trawlkit.TrawlerCommandExecutionRequest,
 	op *plugincontract.PluginBespokeCommandOperationRequest,
 	writer *serializedPluginFrameWriter,
@@ -445,7 +460,7 @@ func runSDKBespokeCommand(
 		if opened != nil {
 			defer func() { _ = opened.Close() }()
 			execReq.OpenedTrawlerArchiveStore = opened
-			if err := streamArchiveIndexChangesIfSupported(ctx, trawler, execReq, op.GetSinceOpaqueIndexCursor(), writer); err != nil {
+			if err := streamArchiveIndexChanges(ctx, trawler, execReq, op.GetSinceOpaqueIndexCursor(), writer); err != nil {
 				return nil, err
 			}
 		}
@@ -563,18 +578,17 @@ func runSDKPeopleSnapshot(
 	}, nil
 }
 
-func streamArchiveIndexChangesIfSupported(
+func streamArchiveIndexChanges(
 	ctx context.Context,
-	trawler trawlkit.Trawler,
+	trawler IndexedPlugin,
 	execReq *trawlkit.TrawlerCommandExecutionRequest,
 	sinceCursor string,
 	writer *serializedPluginFrameWriter,
 ) error {
-	exporter, ok := trawler.(trawlkit.ArchiveIndexChangeExporter)
-	if !ok || execReq.OpenedTrawlerArchiveStore == nil {
+	if execReq.OpenedTrawlerArchiveStore == nil {
 		return nil
 	}
-	return exporter.ExportArchiveIndexChanges(ctx, execReq, sinceCursor, func(batch *indexcontract.ArchiveIndexChangeBatch) error {
+	return trawler.ExportArchiveIndexChanges(ctx, execReq, sinceCursor, func(batch *indexcontract.ArchiveIndexChangeBatch) error {
 		if batch == nil {
 			return nil
 		}

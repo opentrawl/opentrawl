@@ -19,30 +19,30 @@ import (
 // trawl mcp, and coalesces background archive updates after authenticated
 // device ingest batches are staged.
 type agentArchiveService struct {
-	stateRoot                                      string
-	registeredTrawlerManifestSnapshotAtServerStart registeredTrawlerManifestSnapshot
-	installedTrawlersDiscoveredAtServerStart       []InstalledTrawler
-	coalescedUpdateMutex                           sync.Mutex
-	coalescedUpdateCtx                             context.Context
-	coalescedUpdateCancel                          context.CancelFunc
-	coalescedUpdateStopped                         bool
-	coalescedUpdateTimers                          map[string]*time.Timer
-	coalescedUpdateRunning                         map[string]bool
-	coalescedUpdateRerun                           map[string]bool
+	stateRoot              string
+	builtIns               registeredTrawlerManifestSnapshot
+	reservedPluginNames    map[string]struct{}
+	coalescedUpdateMutex   sync.Mutex
+	coalescedUpdateCtx     context.Context
+	coalescedUpdateCancel  context.CancelFunc
+	coalescedUpdateStopped bool
+	coalescedUpdateTimers  map[string]*time.Timer
+	coalescedUpdateRunning map[string]bool
+	coalescedUpdateRerun   map[string]bool
 }
 
-func newAgentArchiveService(ctx context.Context, stateRoot string) *agentArchiveService {
-	snapshot := buildRegisteredTrawlerManifestSnapshotForContext(ctx, stateRoot)
+func newAgentArchiveService(stateRoot string) *agentArchiveService {
 	updateCtx, updateCancel := context.WithCancel(context.Background())
+	builtIns := builtInTrawlerSnapshot()
 	return &agentArchiveService{
-		stateRoot: stateRoot,
-		registeredTrawlerManifestSnapshotAtServerStart: snapshot,
-		installedTrawlersDiscoveredAtServerStart:       snapshot.installedTrawlers,
-		coalescedUpdateCtx:                             updateCtx,
-		coalescedUpdateCancel:                          updateCancel,
-		coalescedUpdateTimers:                          map[string]*time.Timer{},
-		coalescedUpdateRunning:                         map[string]bool{},
-		coalescedUpdateRerun:                           map[string]bool{},
+		builtIns:               builtIns,
+		reservedPluginNames:    builtIns.reservedPluginIdentifiers(),
+		stateRoot:              stateRoot,
+		coalescedUpdateCtx:     updateCtx,
+		coalescedUpdateCancel:  updateCancel,
+		coalescedUpdateTimers:  map[string]*time.Timer{},
+		coalescedUpdateRunning: map[string]bool{},
+		coalescedUpdateRerun:   map[string]bool{},
 	}
 }
 
@@ -181,9 +181,12 @@ func (service *agentArchiveService) runCoalescedTrawlerUpdate(trawlerIdentity st
 // newAgentRequestRuntime builds a scoped Runtime for one MCP or remote archive
 // request.
 func (service *agentArchiveService) newAgentRequestRuntime(ctx context.Context, scope agentSourceScope) *Runtime {
+	// Keep one view of the installed binaries and grants for this request.
+	snapshot := scope.registeredTrawlerManifestSnapshotAllowed(service.builtIns)
+	snapshot.addInstalledPlugins(service.stateRoot, service.reservedPluginNames, scope.allowsSource)
 	requestCtx := withAgentServingContext(ctx, agentServingContext{
-		installedTrawlersDiscoveredAtServerStart: service.installedTrawlersDiscoveredAtServerStart,
-		agentSourceScope:                         scope,
+		scopedTrawlers:   snapshot,
+		agentSourceScope: scope,
 	})
 	if !scope.allSourcesAllowed {
 		allowedSources := make([]string, 0, len(scope.allowedSourceIdentities))

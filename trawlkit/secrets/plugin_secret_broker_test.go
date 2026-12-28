@@ -14,6 +14,11 @@ func newInMemoryPluginSecretStore() *inMemoryPluginSecretStore {
 	return &inMemoryPluginSecretStore{entries: make(map[string][]byte)}
 }
 
+func (store *inMemoryPluginSecretStore) HasPluginSecret(serviceName, accountName string) (bool, error) {
+	_, present := store.entries[serviceName+"\x00"+accountName]
+	return present, nil
+}
+
 func (store *inMemoryPluginSecretStore) LoadPluginSecret(serviceName string, accountName string) ([]byte, error) {
 	value, ok := store.entries[serviceName+"\x00"+accountName]
 	if !ok {

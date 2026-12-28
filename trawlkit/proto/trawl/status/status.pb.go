@@ -358,8 +358,10 @@ type TrawlerArchiveStatus struct {
 	ArchiveWeeklyHistory                                     *ArchiveWeeklyHistory                                      `protobuf:"bytes,7,opt,name=archive_weekly_history,json=archiveWeeklyHistory,proto3" json:"archive_weekly_history,omitempty"`
 	ArchiveCoverageLimitations                               []ArchiveCoverageLimitation                                `protobuf:"varint,8,rep,packed,name=archive_coverage_limitations,json=archiveCoverageLimitations,proto3,enum=trawl.status.ArchiveCoverageLimitation" json:"archive_coverage_limitations,omitempty"`
 	FirstConsecutiveArchiveUpdateFailureTime                 *timestamppb.Timestamp                                     `protobuf:"bytes,9,opt,name=first_consecutive_archive_update_failure_time,json=firstConsecutiveArchiveUpdateFailureTime,proto3" json:"first_consecutive_archive_update_failure_time,omitempty"`
-	unknownFields                                            protoimpl.UnknownFields
-	sizeCache                                                protoimpl.SizeCache
+	// Present only between pages, including when a sync was interrupted.
+	ArchivedRecordCountDuringIncompleteSync *uint64 `protobuf:"varint,10,opt,name=archived_record_count_during_incomplete_sync,json=archivedRecordCountDuringIncompleteSync,proto3,oneof" json:"archived_record_count_during_incomplete_sync,omitempty"`
+	unknownFields                           protoimpl.UnknownFields
+	sizeCache                               protoimpl.SizeCache
 }
 
 func (x *TrawlerArchiveStatus) Reset() {
@@ -455,6 +457,13 @@ func (x *TrawlerArchiveStatus) GetFirstConsecutiveArchiveUpdateFailureTime() *ti
 	return nil
 }
 
+func (x *TrawlerArchiveStatus) GetArchivedRecordCountDuringIncompleteSync() uint64 {
+	if x != nil && x.ArchivedRecordCountDuringIncompleteSync != nil {
+		return *x.ArchivedRecordCountDuringIncompleteSync
+	}
+	return 0
+}
+
 type TrawlerStatusResponse struct {
 	state                protoimpl.MessageState `protogen:"open.v1"`
 	TrawlerArchiveStatus *TrawlerArchiveStatus  `protobuf:"bytes,1,opt,name=trawler_archive_status,json=trawlerArchiveStatus,proto3" json:"trawler_archive_status,omitempty"`
@@ -514,7 +523,7 @@ const file_trawl_status_status_proto_rawDesc = "" +
 	"\x14ArchiveWeeklyHistory\x12Y\n" +
 	"\x1boldest_archived_record_time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x18oldestArchivedRecordTime\x12\x83\x01\n" +
 	"+weekly_record_counts_in_chronological_order\x18\x02 \x03(\v2&.trawl.status.ArchiveWeeklyRecordCountR&weeklyRecordCountsInChronologicalOrder\x120\n" +
-	"\x14undated_record_count\x18\x03 \x01(\x04R\x12undatedRecordCount\"\xb7\b\n" +
+	"\x14undated_record_count\x18\x03 \x01(\x04R\x12undatedRecordCount\"\xcc\t\n" +
 	"\x14TrawlerArchiveStatus\x12\xc8\x01\n" +
 	"?archive_content_counts_after_last_successfully_completed_update\x18\x01 \x03(\v2E.trawl.status.ArchiveContentCountAfterLastSuccessfullyCompletedUpdateR8archiveContentCountsAfterLastSuccessfullyCompletedUpdate\x12\x7f\n" +
 	"/last_successfully_completed_archive_update_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR*lastSuccessfullyCompletedArchiveUpdateTime\x12[\n" +
@@ -524,7 +533,10 @@ const file_trawl_status_status_proto_rawDesc = "" +
 	"#archive_live_sync_credential_status\x18\x06 \x01(\x0e2-.trawl.status.ArchiveLiveSyncCredentialStatusR\x1farchiveLiveSyncCredentialStatus\x12X\n" +
 	"\x16archive_weekly_history\x18\a \x01(\v2\".trawl.status.ArchiveWeeklyHistoryR\x14archiveWeeklyHistory\x12i\n" +
 	"\x1carchive_coverage_limitations\x18\b \x03(\x0e2'.trawl.status.ArchiveCoverageLimitationR\x1aarchiveCoverageLimitations\x12{\n" +
-	"-first_consecutive_archive_update_failure_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR(firstConsecutiveArchiveUpdateFailureTime\"q\n" +
+	"-first_consecutive_archive_update_failure_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR(firstConsecutiveArchiveUpdateFailureTime\x12b\n" +
+	",archived_record_count_during_incomplete_sync\x18\n" +
+	" \x01(\x04H\x00R'archivedRecordCountDuringIncompleteSync\x88\x01\x01B/\n" +
+	"-_archived_record_count_during_incomplete_sync\"q\n" +
 	"\x15TrawlerStatusResponse\x12X\n" +
 	"\x16trawler_archive_status\x18\x01 \x01(\v2\".trawl.status.TrawlerArchiveStatusR\x14trawlerArchiveStatus*\xd4\x01\n" +
 	"\x15SourceAppSyncLiveness\x12(\n" +
@@ -591,6 +603,7 @@ func file_trawl_status_status_proto_init() {
 	if File_trawl_status_status_proto != nil {
 		return
 	}
+	file_trawl_status_status_proto_msgTypes[3].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

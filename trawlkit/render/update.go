@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	federation "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
+	"github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 )
 
 // WriteArchiveUpdate writes one row per app: whether its archive updated and
@@ -29,18 +30,16 @@ func (output TrawlCommandOutput) WriteArchiveUpdate(operation *federation.Federa
 		rows = append(rows, archiveUpdateHumanRow{
 			trawler: strings.TrimSpace(result.GetRegisteredTrawlerDisplayName()),
 			status:  "updated",
-			changes: archiveRecordChanges(result),
+			changes: archiveRecordChanges(result.GetTrawlerArchiveUpdateReport()),
 		})
 	}
 	for _, failure := range operation.GetOperationFailures() {
 		if failure == nil {
 			continue
 		}
-		reason := ""
-		if failure.GetFailureCode() == federation.FailureCode_FAILURE_CODE_LIBRARY_WORDED_OPERATION_FAILURE {
-			reason = failure.GetFailureMessage()
-		} else if failure.GetFailureCode() == federation.FailureCode_FAILURE_CODE_PERMISSION {
-			reason = "macOS does not let this program read " + strings.TrimSpace(failure.GetRegisteredTrawlerDisplayName()) + " data."
+		reason := archiveUpdateFailureReason(failure)
+		if committed := failure.GetCommittedPages(); committed != nil {
+			reason = strings.TrimSpace(reason + " Earlier pages had " + archiveRecordChanges(committed) + ". Run update again to resume.")
 		}
 		rows = append(rows, archiveUpdateHumanRow{
 			trawler: strings.TrimSpace(failure.GetRegisteredTrawlerDisplayName()),
@@ -73,8 +72,7 @@ func writeArchiveUpdateHumanRows(writer io.Writer, rows []archiveUpdateHumanRow)
 	}, tableRows, 2)
 }
 
-func archiveRecordChanges(result *federation.TrawlerArchiveUpdateResult) string {
-	report := result.GetTrawlerArchiveUpdateReport()
+func archiveRecordChanges(report *update.TrawlerArchiveUpdateReport) string {
 	if report == nil {
 		return ""
 	}
@@ -111,4 +109,25 @@ type archiveUpdateHumanRow struct {
 	trawler string
 	status  string
 	changes string
+}
+
+// Only library-authored messages may include details of the provider error.
+func archiveUpdateFailureReason(failure *federation.TrawlerOperationFailure) string {
+	switch failure.GetFailureCode() {
+	case federation.FailureCode_FAILURE_CODE_LIBRARY_WORDED_OPERATION_FAILURE:
+		return failure.GetFailureMessage()
+	case federation.FailureCode_FAILURE_CODE_PERMISSION:
+		return "macOS does not let this program read " + strings.TrimSpace(failure.GetRegisteredTrawlerDisplayName()) + " data."
+	case federation.FailureCode_FAILURE_CODE_TIMEOUT:
+		return "Update timed out."
+	case federation.FailureCode_FAILURE_CODE_CANCELLED:
+		return "Update cancelled."
+	case federation.FailureCode_FAILURE_CODE_AUTHENTICATION:
+		return AccountNeedsReconnect(failure.GetRegisteredTrawlerDisplayName()).Error()
+	default:
+		if failure.GetCommittedPages() != nil {
+			return TrawlerOperationDidNotComplete(failure).Error()
+		}
+		return ""
+	}
 }

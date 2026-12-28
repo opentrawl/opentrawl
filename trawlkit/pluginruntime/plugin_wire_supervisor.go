@@ -27,6 +27,7 @@ import (
 	plugincontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/plugin"
 	worker "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/worker"
 	"github.com/opentrawl/opentrawl/trawlkit/prototransport"
+	"github.com/opentrawl/opentrawl/trawlkit/render"
 	"github.com/opentrawl/opentrawl/trawlkit/secrets"
 )
 
@@ -299,14 +300,18 @@ func handlePluginStreamFrame(
 		if kind.SecretMutation == nil {
 			return nil, nil, nil
 		}
-		if opts.SecretBroker == nil {
-			return nil, nil, errors.New("plugin attempted secret mutation without an active secret broker")
-		}
-		return nil, nil, opts.SecretBroker.ApplySecretMutation(
+		err := opts.SecretBroker.ApplySecretMutation(
 			kind.SecretMutation.GetSecretKey(),
 			kind.SecretMutation.GetSecretBytes(),
 			kind.SecretMutation.GetDeleteSecret(),
 		)
+		if errors.Is(err, secrets.ErrPluginSecretWriteNotApproved) {
+			return nil, nil, render.ExternalPluginOperationFailed("This plugin lacks permission to change the credential. Review its requests with trawl plugin inspect before reinstalling with --allow-write-secret")
+		}
+		if errors.Is(err, secrets.ErrPluginSecretStoreUnavailable) {
+			return nil, nil, render.OpenTrawlBuildCannotUseKeychain()
+		}
+		return nil, nil, err
 	case *plugincontract.PluginStreamFrame_OpenBrowserUrl:
 		if kind.OpenBrowserUrl == nil {
 			return nil, nil, nil

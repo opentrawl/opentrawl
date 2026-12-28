@@ -39,7 +39,6 @@ type ExternalPluginTrawlerConfig struct {
 	DiscoveryOrigin  PluginDiscoveryOrigin
 	Manifest         *plugincontract.PluginManifestResponse
 	TrustRecord      *plugincontract.PluginTrustRecord
-	SecretStore      secrets.PluginSecretStore
 }
 
 // ExternalPluginTrawler adapts one sandboxed plugin worker (either a bundled
@@ -52,7 +51,6 @@ type ExternalPluginTrawler struct {
 	discoveryOrigin  PluginDiscoveryOrigin
 	manifest         *plugincontract.PluginManifestResponse
 	trustRecord      *plugincontract.PluginTrustRecord
-	secretStore      secrets.PluginSecretStore
 }
 
 type externalPluginIndexExportingTrawler struct {
@@ -79,7 +77,6 @@ func NewExternalPluginTrawler(cfg ExternalPluginTrawlerConfig) trawlkit.Trawler 
 		discoveryOrigin:  cfg.DiscoveryOrigin,
 		manifest:         proto.Clone(cfg.Manifest).(*plugincontract.PluginManifestResponse),
 		trustRecord:      cloneTrustRecord(cfg.TrustRecord),
-		secretStore:      cfg.SecretStore,
 	}
 	if base.manifest.GetDeclaredCapabilities().GetSupportsArchiveIndexChangeExport() {
 		return &externalPluginIndexExportingTrawler{ExternalPluginTrawler: base}
@@ -177,7 +174,28 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginStatus(ctx context.Context,
 	if response == nil {
 		return nil, errors.New("external plugin returned no status response")
 	}
+	required := p.manifest.GetDeclaredCapabilities().GetRequiredUpdateSecretKeys()
+	if len(required) != 0 && response.GetTrawlerArchiveStatus() != nil && response.TrawlerArchiveStatus.GetArchiveLiveSyncCredentialStatus() == status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_UNSPECIFIED {
+		response.TrawlerArchiveStatus.ArchiveLiveSyncCredentialStatus = p.updateCredentialStatus(opts.StateRoot, required)
+	}
 	return response, nil
+}
+
+// Keep the credential check on the host. A read-only plugin receives neither
+// credential bytes nor network access, and a failed lookup never blocks reads.
+func (p *ExternalPluginTrawler) updateCredentialStatus(root string, required []string) status.ArchiveLiveSyncCredentialStatus {
+	broker, err := p.effectiveSecretBroker(root)
+	if err == nil {
+		var available bool
+		available, err = broker.HasRequiredSecrets(required)
+		if available && err == nil {
+			return status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_AVAILABLE
+		}
+	}
+	if errors.Is(err, secrets.ErrPluginSecretStoreUnavailable) {
+		return status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_REQUIRES_SIGNED_APP
+	}
+	return status.ArchiveLiveSyncCredentialStatus_ARCHIVE_LIVE_SYNC_CREDENTIAL_STATUS_NOT_CONNECTED
 }
 
 func (p *ExternalPluginTrawler) ExecuteExternalPluginSearch(
@@ -305,7 +323,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginUpdate(
 		_ = runLog.Finish(err)
 		return nil, err
 	}
-	extraReadFiles, extraReadDirs := collectExplicitCommandInputPaths(args)
+	extraReadFiles, extraReadDirs := p.collectExplicitCommandInputPaths(args)
 	outcome, invokeErr := p.invokeMutatingOperationWithExtraReadPaths(ctx, opts, paths, runLog, &plugincontract.PluginInvocationRequest{
 		Operation: &plugincontract.PluginInvocationRequest_Update{
 			Update: &plugincontract.PluginUpdateOperationRequest{
@@ -426,7 +444,7 @@ func (p *ExternalPluginTrawler) executeMutatingBespokeCommand(
 	}
 	req.RunLog = runLogForPlugin
 	req.GetBespokeCommand().SinceOpaqueIndexCursor = trawlkit.ReadExternalPluginIndexCursor(ctx, opts.StateRoot, p.pluginIdentifier)
-	extraReadFiles, extraReadDirs := collectExplicitCommandInputPaths(args)
+	extraReadFiles, extraReadDirs := p.collectExplicitCommandInputPaths(args)
 	outcome, invokeErr := p.invokeMutatingOperationWithExtraReadPaths(ctx, opts, paths, runLog, req, extraReadFiles, extraReadDirs)
 	if invokeErr != nil {
 		_ = runLog.Finish(invokeErr)
@@ -474,11 +492,11 @@ func (p *ExternalPluginTrawler) bespokeCommandMutates(args []string) bool {
 	return false
 }
 
-func collectExplicitCommandInputPaths(args []string) (files []string, dirs []string) {
+func (p *ExternalPluginTrawler) collectExplicitCommandInputPaths(args []string) (files []string, dirs []string) {
 	seen := make(map[string]struct{})
 	addExistingPath := func(raw string) {
 		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		if trimmed == "" || trimmed != raw || strings.HasPrefix(trimmed, "-") {
 			return
 		}
 		abs, err := filepath.Abs(trimmed)
@@ -493,15 +511,21 @@ func collectExplicitCommandInputPaths(args []string) (files []string, dirs []str
 			return
 		}
 		seen[abs] = struct{}{}
-		if stat.IsDir() {
-			dirs = append(dirs, abs)
-		} else {
+		if stat.Mode().IsRegular() {
 			files = append(files, abs)
+		} else if stat.IsDir() && p.discoveryOrigin.TrustsDeclaredCapabilities() {
+			dirs = append(dirs, abs)
 		}
 	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if _, afterEq, hasEq := strings.Cut(arg, "="); hasEq && strings.HasPrefix(arg, "-") {
+		flagName, afterEq, hasEq := strings.Cut(arg, "=")
+		// Only an explicit file argument conveys one-time access to a
+		// standalone plugin. Other values can coincidentally name local paths.
+		if !p.discoveryOrigin.TrustsDeclaredCapabilities() && flagName != "--file" && flagName != "-file" {
+			continue
+		}
+		if hasEq && strings.HasPrefix(arg, "-") {
 			addExistingPath(afterEq)
 			continue
 		}
@@ -706,6 +730,15 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginPeopleSnapshot(
 	return snapshot, nil
 }
 
+func (p *ExternalPluginTrawler) invokeApprovedPlugin(ctx context.Context, opts pluginInvocationExecutionOptions) (pluginInvocationOutcome, error) {
+	if !p.discoveryOrigin.TrustsDeclaredCapabilities() {
+		if err := verifyStagedExecutable(p.executablePath, p.trustRecord); err != nil {
+			return pluginInvocationOutcome{}, err
+		}
+	}
+	return invokeSandboxedPlugin(ctx, opts)
+}
+
 func (p *ExternalPluginTrawler) invokeReadOnlyOperation(
 	ctx context.Context,
 	opts trawlkit.TrawlerExecutorOptions,
@@ -732,7 +765,7 @@ func (p *ExternalPluginTrawler) invokeReadOnlyOperation(
 	if _, statErr := os.Stat(paths.TrawlerArchiveDirectoryPath); statErr == nil {
 		readOnlyDirs = append(readOnlyDirs, paths.TrawlerArchiveDirectoryPath)
 	}
-	return invokeSandboxedPlugin(ctx, pluginInvocationExecutionOptions{
+	return p.invokeApprovedPlugin(ctx, pluginInvocationExecutionOptions{
 		ExecutablePath: p.executablePath,
 		ExecutableArgs: p.executableArgs,
 		SandboxPolicy: pluginsandbox.PluginSandboxPolicy{
@@ -763,7 +796,7 @@ func (p *ExternalPluginTrawler) invokeMutatingOperationWithExtraReadPaths(
 	readOnlyFiles, readOnlyDirs := p.effectiveMutatingReadPaths(string(paths.TrawlerConfigurationPath))
 	readOnlyFiles = append(readOnlyFiles, extraReadFiles...)
 	readOnlyDirs = append(readOnlyDirs, extraReadDirs...)
-	secretBroker, err := p.effectiveSecretBroker()
+	secretBroker, err := p.effectiveSecretBroker(opts.StateRoot)
 	if err != nil {
 		return pluginInvocationOutcome{}, err
 	}
@@ -778,7 +811,7 @@ func (p *ExternalPluginTrawler) invokeMutatingOperationWithExtraReadPaths(
 		deniedWriteFiles = []string{string(paths.TrawlerConfigurationPath)}
 	}
 
-	return invokeSandboxedPlugin(ctx, pluginInvocationExecutionOptions{
+	return p.invokeApprovedPlugin(ctx, pluginInvocationExecutionOptions{
 		ExecutablePath: p.executablePath,
 		ExecutableArgs: p.executableArgs,
 		SandboxPolicy: pluginsandbox.PluginSandboxPolicy{
@@ -840,7 +873,7 @@ func (p *ExternalPluginTrawler) effectiveMutatingReadPaths(configPath string) (f
 	return files, dirs
 }
 
-func (p *ExternalPluginTrawler) effectiveSecretBroker() (*secrets.PluginSecretBroker, error) {
+func (p *ExternalPluginTrawler) effectiveSecretBroker(stateRoot string) (*secrets.PluginSecretBroker, error) {
 	var readKeys, writeKeys []string
 	if p.discoveryOrigin.TrustsDeclaredCapabilities() {
 		readKeys = append(readKeys, p.manifest.GetDeclaredCapabilities().GetDeclaredReadSecretKeys()...)
@@ -853,7 +886,11 @@ func (p *ExternalPluginTrawler) effectiveSecretBroker() (*secrets.PluginSecretBr
 	if len(readKeys) == 0 && len(writeKeys) == 0 {
 		return nil, nil
 	}
-	return secrets.NewPluginSecretBroker(p.secretStore, p.pluginIdentifier, readKeys, writeKeys)
+	store, err := secrets.NewPlatformPluginSecretStore(stateRoot)
+	if err != nil {
+		return nil, err
+	}
+	return secrets.NewPluginSecretBroker(store, p.pluginIdentifier, readKeys, writeKeys)
 }
 
 func (p *ExternalPluginTrawler) effectiveAuthOrigins() []string {

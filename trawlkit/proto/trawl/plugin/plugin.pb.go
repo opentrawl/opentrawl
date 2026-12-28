@@ -120,8 +120,10 @@ type PluginDeclaredCapabilities struct {
 	SupportsPersonMessageCounting    bool     `protobuf:"varint,10,opt,name=supports_person_message_counting,json=supportsPersonMessageCounting,proto3" json:"supports_person_message_counting,omitempty"`
 	SupportsPeopleSnapshotExport     bool     `protobuf:"varint,13,opt,name=supports_people_snapshot_export,json=supportsPeopleSnapshotExport,proto3" json:"supports_people_snapshot_export,omitempty"`
 	MutatingBespokeCommandNames      []string `protobuf:"bytes,14,rep,name=mutating_bespoke_command_names,json=mutatingBespokeCommandNames,proto3" json:"mutating_bespoke_command_names,omitempty"`
-	unknownFields                    protoimpl.UnknownFields
-	sizeCache                        protoimpl.SizeCache
+	// Checked by the host for automatic refresh. Status never receives secrets.
+	RequiredUpdateSecretKeys []string `protobuf:"bytes,15,rep,name=required_update_secret_keys,json=requiredUpdateSecretKeys,proto3" json:"required_update_secret_keys,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *PluginDeclaredCapabilities) Reset() {
@@ -227,6 +229,13 @@ func (x *PluginDeclaredCapabilities) GetSupportsPeopleSnapshotExport() bool {
 func (x *PluginDeclaredCapabilities) GetMutatingBespokeCommandNames() []string {
 	if x != nil {
 		return x.MutatingBespokeCommandNames
+	}
+	return nil
+}
+
+func (x *PluginDeclaredCapabilities) GetRequiredUpdateSecretKeys() []string {
+	if x != nil {
+		return x.RequiredUpdateSecretKeys
 	}
 	return nil
 }
@@ -2033,7 +2042,7 @@ const file_trawl_plugin_plugin_proto_rawDesc = "" +
 	"\x19trawl/plugin/plugin.proto\x12\ftrawl.plugin\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1btrawl/command/command.proto\x1a%trawl/conversation/conversation.proto\x1a!trawl/federation/federation.proto\x1a\x1dtrawl/identity/identity.proto\x1a\x17trawl/index/index.proto\x1a\x15trawl/open/open.proto\x1a\x19trawl/person/person.proto\x1a\x19trawl/search/search.proto\x1a\x19trawl/status/status.proto\x1a\x19trawl/update/update.proto\x1a\x19trawl/worker/worker.proto\"s\n" +
 	"\x1dSelfHostedNetworkHostApproval\x12\"\n" +
 	"\rhost_and_port\x18\x01 \x01(\tR\vhostAndPort\x12.\n" +
-	"\x13allowed_ip_prefixes\x18\x02 \x03(\tR\x11allowedIpPrefixes\"\xf9\x05\n" +
+	"\x13allowed_ip_prefixes\x18\x02 \x03(\tR\x11allowedIpPrefixes\"\xb8\x06\n" +
 	"\x1aPluginDeclaredCapabilities\x124\n" +
 	"\x16declared_network_hosts\x18\x01 \x03(\tR\x14declaredNetworkHosts\x12J\n" +
 	"\"declared_self_hosted_network_hosts\x18\x02 \x03(\tR\x1edeclaredSelfHostedNetworkHosts\x129\n" +
@@ -2046,7 +2055,8 @@ const file_trawl_plugin_plugin_proto_rawDesc = "" +
 	" supports_person_message_counting\x18\n" +
 	" \x01(\bR\x1dsupportsPersonMessageCounting\x12E\n" +
 	"\x1fsupports_people_snapshot_export\x18\r \x01(\bR\x1csupportsPeopleSnapshotExport\x12C\n" +
-	"\x1emutating_bespoke_command_names\x18\x0e \x03(\tR\x1bmutatingBespokeCommandNamesJ\x04\b\t\x10\n" +
+	"\x1emutating_bespoke_command_names\x18\x0e \x03(\tR\x1bmutatingBespokeCommandNames\x12=\n" +
+	"\x1brequired_update_secret_keys\x18\x0f \x03(\tR\x18requiredUpdateSecretKeysJ\x04\b\t\x10\n" +
 	"J\x04\b\v\x10\fJ\x04\b\f\x10\r\"\xe4\x01\n" +
 	"\x16PluginManifestResponse\x12k\n" +
 	"\x1bregistered_trawler_manifest\x18\x01 \x01(\v2+.trawl.federation.RegisteredTrawlerManifestR\x19registeredTrawlerManifest\x12]\n" +

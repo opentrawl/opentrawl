@@ -188,3 +188,43 @@ func trimmedAliases(aliases []string) []string {
 	}
 	return out
 }
+
+// ValidateTrawlerPresentation checks the fields required by the CLI and Mac app.
+func ValidateTrawlerPresentation(manifest *federation.RegisteredTrawlerManifest) error {
+	id := RegisteredTrawlerIdentityText(manifest.GetRegisteredTrawler())
+	branding := manifest.GetTrawlerBranding()
+	if id == "" {
+		return fmt.Errorf("registered trawler manifest identity is empty")
+	}
+	if strings.TrimSpace(manifest.GetRegisteredTrawlerDisplayName()) == "" {
+		return fmt.Errorf("registered trawler %q display name is empty", id)
+	}
+	if branding == nil || strings.TrimSpace(branding.SymbolName) == "" {
+		return fmt.Errorf("registered trawler %q symbol name is empty", id)
+	}
+	if !validHexColour(branding.AccentColor) {
+		return fmt.Errorf("registered trawler %q accent colour %q is not #RRGGBB", id, branding.AccentColor)
+	}
+	switch manifest.GetSourceFreshnessDependency() {
+	case federation.SourceFreshnessDependency_SOURCE_FRESHNESS_DEPENDENCY_NONE:
+	case federation.SourceFreshnessDependency_SOURCE_FRESHNESS_DEPENDENCY_SOURCE_APP_RUNNING:
+		if strings.TrimSpace(branding.GetBundleIdentifier()) == "" {
+			return fmt.Errorf("registered trawler %q requires source app running but has no bundle identifier", id)
+		}
+	default:
+		return fmt.Errorf("registered trawler %q has unspecified source freshness dependency", id)
+	}
+	return nil
+}
+
+func validHexColour(value string) bool {
+	if len(value) != 7 || value[0] != '#' {
+		return false
+	}
+	for _, char := range value[1:] {
+		if (char < '0' || char > '9') && (char < 'A' || char > 'F') && (char < 'a' || char > 'f') {
+			return false
+		}
+	}
+	return true
+}

@@ -21,16 +21,24 @@ Build with SQLite FTS5 enabled:
 CGO_ENABLED=1 go build -tags=sqlite_fts5 -o ./trawl-beeper ./cmd/trawl-beeper
 ```
 
-Stage the plugin with explicit capability approvals (self-hosted loopback access to Beeper Desktop's local API and isolated Keychain secret storage for the Bearer token):
+Inspect the binary and review the archive, agent access and permissions.
 
 ```sh
-trawl plugin install ./trawl-beeper \
+trawl plugin inspect ./trawl-beeper
+```
+
+Set `approved_sha256` to the digest you reviewed. If inspection requires
+`--reuse-source beeper`, add it only after confirming that this build should
+use that source's existing data and agent access.
+
+```sh
+trawl plugin install ./trawl-beeper --sha256 "${approved_sha256:?}" \
   --allow-self-hosted 127.0.0.1:23373=127.0.0.1/32 \
   --allow-read-secret beeper_access_token \
   --allow-write-secret beeper_access_token
 ```
 
-Connect your Beeper Desktop read-only Bearer token (stored in OpenTrawl's isolated per-plugin Keychain namespace):
+Connect your Beeper Desktop read-only Bearer token. The default macOS archive uses Keychain. Other state roots use an encrypted file under that root, with the key in the user configuration directory.
 
 ```sh
 trawl beeper connect --file ~/.config/beeper-readonly/token
