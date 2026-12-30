@@ -189,19 +189,24 @@ public enum MobileLogUploads {
                     if task.state == .suspended { task.resume() }
                     return
                 }
-                let allowsDirect = allowsBackgroundDirectUpload(stream: stream, fileURL: head.fileURL)
-                if !requiresSystemTransfer, !inExtension, allowsDirect,
+                let directEligibility = backgroundDirectUploadEligibility(stream: stream, fileURL: head.fileURL)
+                if !requiresSystemTransfer, !inExtension, case .allowed = directEligibility,
                    startDirectUpload(stream, head: head, description: description, daemon: session, request: request) {
                     return
                 }
-                if isInBackground, !inExtension, stream.source == .health || allowsDirect {
-                    let reason = requiresSystemTransfer
-                        ? "scheduled-task"
-                        : (allowsDirect ? "no-bg-time" : "large-file")
-                    onDiagnostic?(
-                        stream.source.rawValue,
-                        "queued background transfer seq=\(head.sequenceNumber) historical=\(stream.historical) reason=\(reason)"
-                    )
+                if isInBackground, !inExtension {
+                    let reason: String? = switch directEligibility {
+                    case .allowed:
+                        requiresSystemTransfer ? "scheduled-task" : "no-bg-time"
+                    case .deferredToBackgroundSession(let diagnosticReason):
+                        requiresSystemTransfer ? (diagnosticReason == nil ? nil : "scheduled-task") : diagnosticReason
+                    }
+                    if let reason {
+                        onDiagnostic?(
+                            stream.source.rawValue,
+                            "queued background transfer seq=\(head.sequenceNumber) historical=\(stream.historical) reason=\(reason)"
+                        )
+                    }
                 }
                 uploadTask(session, request: request, file: head.fileURL, description: description, stream: stream).resume()
             } catch {
@@ -213,15 +218,27 @@ public enum MobileLogUploads {
         }
     }
 
-    private static func allowsBackgroundDirectUpload(stream: Stream, fileURL: URL) -> Bool {
+    private enum BackgroundDirectUploadEligibility {
+        case allowed
+        case deferredToBackgroundSession(diagnosticReason: String?)
+    }
+
+    private static func backgroundDirectUploadEligibility(
+        stream: Stream,
+        fileURL: URL
+    ) -> BackgroundDirectUploadEligibility {
         switch stream.source {
         case .location, .reminders:
-            return true
+            return .allowed
         case .health:
-            guard let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { return false }
+            guard let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else {
+                return .deferredToBackgroundSession(diagnosticReason: "unreadable-file")
+            }
             return size <= maximumBackgroundDirectHealthUploadBytes
+                ? .allowed
+                : .deferredToBackgroundSession(diagnosticReason: "large-file")
         case .inbox:
-            return false
+            return .deferredToBackgroundSession(diagnosticReason: nil)
         }
     }
 

@@ -318,24 +318,17 @@ public struct HealthKitExportCollector: Sendable {
         var liveBytesSinceFlush = 0
         var historicalRecordsSinceFlush = 0
         var historicalBytesSinceFlush = 0
-        var hasUnflushedLive = false
-        var hasUnflushedHistorical = false
 
         func flushStagedLane(_ historical: Bool, notifyDrain: Bool) async throws {
+            let markedReady = try await outbox.markReadyForUpload(historical: historical)
             if historical {
-                guard hasUnflushedHistorical else { return }
-                try await outbox.markReadyForUpload(historical: true)
                 historicalRecordsSinceFlush = 0
                 historicalBytesSinceFlush = 0
-                hasUnflushedHistorical = false
             } else {
-                guard hasUnflushedLive else { return }
-                try await outbox.markReadyForUpload(historical: false)
                 liveRecordsSinceFlush = 0
                 liveBytesSinceFlush = 0
-                hasUnflushedLive = false
             }
-            if notifyDrain { await onDrainCheckpoint?() }
+            if notifyDrain && markedReady { await onDrainCheckpoint?() }
         }
 
         func stageIntoOutbox(_ batch: Trawl_Health_HealthKitExportBatch, historical: Bool) async throws {
@@ -346,7 +339,6 @@ public struct HealthKitExportCollector: Sendable {
             if historical {
                 historicalRecordsSinceFlush += records
                 historicalBytesSinceFlush += bytes
-                hasUnflushedHistorical = true
                 if historicalRecordsSinceFlush >= MobileIngestLog.maximumHealthBatchRecordCount
                     || historicalBytesSinceFlush >= MobileIngestLog.maximumHealthBatchByteCount {
                     try await flushStagedLane(true, notifyDrain: true)
@@ -354,7 +346,6 @@ public struct HealthKitExportCollector: Sendable {
             } else {
                 liveRecordsSinceFlush += records
                 liveBytesSinceFlush += bytes
-                hasUnflushedLive = true
                 if liveRecordsSinceFlush >= MobileIngestLog.maximumHealthBatchRecordCount
                     || liveBytesSinceFlush >= MobileIngestLog.maximumHealthBatchByteCount {
                     try await flushStagedLane(false, notifyDrain: true)
@@ -516,7 +507,7 @@ public struct HealthKitExportCollector: Sendable {
                 }
             }
 
-            try await flushStagedLane(false, notifyDrain: false)
+            try await flushStagedLane(false, notifyDrain: true)
 
             var deferredTypes = Set<String>()
             while !result.waitingForDeviceUnlock,
@@ -545,8 +536,7 @@ public struct HealthKitExportCollector: Sendable {
             }
             try await flushStagedLane(true, notifyDrain: false)
         } catch {
-            if hasUnflushedLive { try? await outbox.markReadyForUpload(historical: false) }
-            if hasUnflushedHistorical { try? await outbox.markReadyForUpload(historical: true) }
+            _ = try? await outbox.markReadyForUpload()
             throw error
         }
         if !schedule.recentQueries.isEmpty { result.moreHistoryRemaining = true }

@@ -145,17 +145,23 @@ struct MobileIngestLog: Sendable {
         )
     }
 
-    func markStagedHealthExportBatchesReady(historical: Bool? = nil) throws {
-        guard source == .health else { return }
+    @discardableResult
+    func markStagedHealthExportBatchesReady(historical: Bool? = nil) throws -> Bool {
+        guard source == .health else { return false }
         let database = try open()
         let lanes = historical.map { [$0] } ?? [false, true]
+        var markedAny = false
         for lane in lanes {
             let flag = lane ? 1 : 0
-            try database.execute("""
+            if try database.executeUpdatingRowCount("""
                 UPDATE staged_health_export_batches SET flush_through = 1
-                WHERE id = (SELECT max(id) FROM staged_health_export_batches WHERE historical = \(flag))
-                """)
+                WHERE flush_through = 0
+                  AND id = (SELECT max(id) FROM staged_health_export_batches WHERE historical = \(flag))
+                """) > 0 {
+                markedAny = true
+            }
         }
+        return markedAny
     }
 
     func pendingUpload(historical: Bool, archive: URL) async throws -> PendingMobileUpload? {
@@ -744,6 +750,11 @@ private final class MobileLogDatabase {
                   sqlite3_bind_text(statement, 1, bytes, -1, nil) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else { throw databaseError }
         }
+    }
+
+    func executeUpdatingRowCount(_ sql: String) throws -> Int {
+        try execute(sql)
+        return Int(sqlite3_changes(connection))
     }
 
     func read<T>(_ sql: String, empty: T? = nil, decode: (OpaquePointer) -> T) throws -> T {

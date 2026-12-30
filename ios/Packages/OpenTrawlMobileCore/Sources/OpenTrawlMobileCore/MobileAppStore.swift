@@ -899,7 +899,7 @@ public final class MobileAppStore {
             return
         }
         if !isHealthSyncRunning {
-            try? await healthOutbox.markReadyForUpload()
+            _ = try? await healthOutbox.markReadyForUpload()
         }
         healthDeliverySummary = await healthOutbox.drain(using: transport)
     }
@@ -1004,10 +1004,6 @@ public final class MobileAppStore {
     // HealthKit completion refers to collection, independent of network delivery.
     private func processHealthChanges() async {
         let budget = HealthSyncTimeBudget(MobileLogUploads.isInBackground ? .seconds(20) : .seconds(30))
-        if isHealthSyncRunning {
-            queueFollowUpHealthSync(budget, reconcileFullDailyHistory: false)
-            return
-        }
         await runQueuedHealthSync(budget, reconcileFullDailyHistory: false)
     }
 
@@ -1015,6 +1011,10 @@ public final class MobileAppStore {
         _ budget: HealthSyncTimeBudget,
         reconcileFullDailyHistory: Bool
     ) async {
+        if isHealthSyncRunning {
+            queueFollowUpHealthSync(budget, reconcileFullDailyHistory: reconcileFullDailyHistory)
+            return
+        }
         let completions = healthObserverCompletions
         healthObserverCompletions.removeAll()
         await syncHealthToHome(

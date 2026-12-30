@@ -312,6 +312,10 @@ public final class LocationExportCollector: NSObject, @preconcurrency CLLocation
             self.rawValue = value
         }
 
+        var interruptsContinuousTracking: Bool {
+            !subtracting([.accuracyLimited]).isEmpty
+        }
+
         var summary: String {
             var parts: [String] = []
             if contains(.authorizationDenied) { parts.append("denied") }
@@ -342,7 +346,7 @@ public final class LocationExportCollector: NSObject, @preconcurrency CLLocation
         let changed = flags != previousLiveFlags
         let fixAgeSeconds = update.location.map { Date().timeIntervalSince($0.timestamp) }
         if changed {
-            if let previousLiveFlags, !previousLiveFlags.isEmpty, flags.isEmpty {
+            if let previousLiveFlags, previousLiveFlags.interruptsContinuousTracking, !flags.interruptsContinuousTracking {
                 segment = UUID()
             }
             previousLiveFlags = flags
@@ -369,7 +373,11 @@ public final class LocationExportCollector: NSObject, @preconcurrency CLLocation
                 )
             }
         }
-        await persist(points: points.map { [$0] } ?? [], segmentIdentifier: segment.uuidString, flush: changed && !flags.isEmpty)
+        await persist(
+            points: points.map { [$0] } ?? [],
+            segmentIdentifier: segment.uuidString,
+            flush: changed && flags.interruptsContinuousTracking
+        )
     }
 
     // Significant-change and visit events can arrive independently of the
@@ -379,7 +387,7 @@ public final class LocationExportCollector: NSObject, @preconcurrency CLLocation
         let points = locations.compactMap { locationPoint(from: $0, deviceName: deviceName) }
         let summary = locationDiagnosticSummary(locations.last)
         let appState = applicationStateLogLabel
-        let segmentIdentifier = previousLiveFlags?.isEmpty == true ? segment.uuidString : UUID().uuidString
+        let segmentIdentifier = previousLiveFlags?.interruptsContinuousTracking == false ? segment.uuidString : UUID().uuidString
         Task {
             await diagnosticLog.record(
                 category: "location",

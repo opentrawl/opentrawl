@@ -78,7 +78,8 @@ public actor DurableHealthIngestOutbox {
         try log.stageHealthExportBatch(rawBatch, historical: historical, readyForUpload: readyForUpload)
     }
 
-    public func markReadyForUpload(historical: Bool? = nil) throws {
+    @discardableResult
+    public func markReadyForUpload(historical: Bool? = nil) throws -> Bool {
         try log.markStagedHealthExportBatchesReady(historical: historical)
     }
 
