@@ -21,8 +21,6 @@ const (
 	locationCompareSourceLabelOpenTrawlPassive = "OpenTrawl Passive"
 	locationCompareSourceLabelDawarich         = "Dawarich"
 
-	locationCompareWakeupGapMinimumDurationSeconds      = 60.0
-	locationCompareWakeupGapMinimumDisplacementMeters   = 50.0
 	locationCompareBatteryDrainMinimumSegmentSeconds    = 600.0
 	locationCompareBatteryDrainMinimumDischargingCounts = 2
 	locationCompareBatteryLevelComparisonEpsilon        = 1e-6
@@ -31,15 +29,8 @@ const (
 type locationSourceComparisonOptions struct {
 	afterUTC            time.Time
 	beforeUTC           time.Time
-	maxAccuracyMeters   float64
+	accuracy            locationTrackAccuracyFilter
 	dawarichCSVFilePath string
-}
-
-type locationWakeupGapObservation struct {
-	displacementMeters    float64
-	durationSeconds       float64
-	previousRecordedAtUTC time.Time
-	nextRecordedAtUTC     time.Time
 }
 
 type locationBatteryDrainSummary struct {
@@ -51,30 +42,17 @@ type locationBatteryDrainSummary struct {
 }
 
 type locationSourceComparisonMetrics struct {
-	sourceLabel                    string
-	rawPointCount                  int
-	accuracyFilteredPointCount     int
-	deduplicatedPointCount         int
-	firstPointTimeUTC              time.Time
-	lastPointTimeUTC               time.Time
-	activeSpan                     time.Duration
+	locationTrackStatistics
 	activeHourCount                int
-	totalDistanceMeters            float64
-	medianIntervalSeconds          float64
-	p90IntervalSeconds             float64
-	medianStepDistanceMeters       float64
-	p90StepDistanceMeters          float64
 	medianHorizontalAccuracyMeters float64
 	hasMedianHorizontalAccuracy    bool
-	wakeupGapCount                 int
-	largestWakeupGap               locationWakeupGapObservation
 	batteryDrain                   locationBatteryDrainSummary
 }
 
 type locationSourceComparisonReport struct {
 	requestedAfterUTC          time.Time
 	requestedBeforeUTC         time.Time
-	maxAccuracyMeters          float64
+	accuracy                   locationTrackAccuracyFilter
 	dawarichCSVFilePath        string
 	hasOverlapWindow           bool
 	overlapWindowStartUTC      time.Time
@@ -94,7 +72,7 @@ func buildLocationSourceComparison(
 	db *sql.DB,
 	opts locationSourceComparisonOptions,
 ) (locationSourceComparisonReport, error) {
-	passivePoints, err := readLocationPointsForCaptureMode(ctx, db, locationCaptureModeKeyPassive, opts.afterUTC, opts.beforeUTC)
+	passivePoints, err := readLocationTrackWindow(ctx, db, locationCaptureModeKeyPassive, opts.afterUTC, opts.beforeUTC)
 	if err != nil {
 		return locationSourceComparisonReport{}, err
 	}
@@ -112,7 +90,7 @@ func buildLocationSourceComparison(
 			return locationSourceComparisonReport{}, err
 		}
 	} else {
-		dawarichPoints, err = readLocationPointsForCaptureMode(ctx, db, locationCaptureModeKeyDawarich, opts.afterUTC, opts.beforeUTC)
+		dawarichPoints, err = readLocationTrackWindow(ctx, db, locationCaptureModeKeyDawarich, opts.afterUTC, opts.beforeUTC)
 		if err != nil {
 			return locationSourceComparisonReport{}, err
 		}
@@ -121,7 +99,7 @@ func buildLocationSourceComparison(
 	report := locationSourceComparisonReport{
 		requestedAfterUTC:         opts.afterUTC,
 		requestedBeforeUTC:        opts.beforeUTC,
-		maxAccuracyMeters:         opts.maxAccuracyMeters,
+		accuracy:                  opts.accuracy,
 		dawarichCSVFilePath:       dawarichCSVPath,
 		passiveFullRawPointCount:  len(passivePoints),
 		dawarichFullRawPointCount: len(dawarichPoints),
@@ -156,38 +134,9 @@ func buildLocationSourceComparison(
 		}
 	}
 
-	report.passiveMetrics = computeLocationSourceComparisonMetrics(
-		locationCompareSourceLabelOpenTrawlPassive,
-		passiveEvaluated,
-		opts.maxAccuracyMeters,
-	)
-	report.dawarichMetrics = computeLocationSourceComparisonMetrics(
-		locationCompareSourceLabelDawarich,
-		dawarichEvaluated,
-		opts.maxAccuracyMeters,
-	)
+	report.passiveMetrics = computeLocationSourceComparisonMetrics(passiveEvaluated, opts.accuracy)
+	report.dawarichMetrics = computeLocationSourceComparisonMetrics(dawarichEvaluated, opts.accuracy)
 	return report, nil
-}
-
-func readLocationPointsForCaptureMode(
-	ctx context.Context,
-	db *sql.DB,
-	captureMode locationCaptureModeKey,
-	afterUTC time.Time,
-	beforeUTC time.Time,
-) ([]storedLocationPoint, error) {
-	where := []string{"capture_mode = ?"}
-	args := []any{string(captureMode)}
-	if !afterUTC.IsZero() {
-		where = append(where, "recorded_unix >= ?")
-		args = append(args, afterUTC.Unix())
-	}
-	if !beforeUTC.IsZero() {
-		where = append(where, "recorded_unix <= ?")
-		args = append(args, beforeUTC.Unix())
-	}
-	whereSQL := "WHERE " + strings.Join(where, " AND ") + " ORDER BY recorded_unix ASC, recorded_nanos ASC"
-	return readStoredLocationPoints(ctx, db, whereSQL, args...)
 }
 
 func readDawarichCSVComparisonPoints(
@@ -219,14 +168,14 @@ func readDawarichCSVComparisonPoints(
 	seenHashes := make(map[string]struct{})
 	var points []storedLocationPoint
 	err = streamDawarichCSVPoints(buffered, func(point *contract.LocationPoint) error {
-		stored, ok := storedLocationPointFromComparisonProto(point)
+		stored, ok := storedLocationPointFromProto(point)
 		if !ok {
 			return nil
 		}
-		if !afterUTC.IsZero() && stored.recordedUnix < afterUTC.Unix() {
+		if !afterUTC.IsZero() && stored.recordedTimeUTC().Before(afterUTC) {
 			return nil
 		}
-		if !beforeUTC.IsZero() && stored.recordedUnix > beforeUTC.Unix() {
+		if !beforeUTC.IsZero() && stored.recordedTimeUTC().After(beforeUTC) {
 			return nil
 		}
 		if _, duplicate := seenHashes[stored.contentHash]; duplicate {
@@ -252,53 +201,6 @@ func readDawarichCSVComparisonPoints(
 	return points, nil
 }
 
-func storedLocationPointFromComparisonProto(point *contract.LocationPoint) (storedLocationPoint, bool) {
-	if err := validateLocationPointFields(point); err != nil {
-		return storedLocationPoint{}, false
-	}
-	lat := point.GetLatitudeDegrees()
-	lon := point.GetLongitudeDegrees()
-	hAcc := point.GetHorizontalAccuracyMeters()
-	if hAcc < 0 {
-		return storedLocationPoint{}, false
-	}
-	if isNullIslandCoordinate(lat, lon) && hAcc <= 0 {
-		return storedLocationPoint{}, false
-	}
-	vAcc := point.GetVerticalAccuracyMeters()
-	if vAcc < 0 {
-		vAcc = 0
-	}
-
-	recordedUnix := point.GetRecordedAt().GetSeconds()
-	recordedNanos := point.GetRecordedAt().GetNanos()
-	modeKey := locationCaptureModeToKey(point.GetCaptureMode())
-	sourceName := strings.TrimSpace(point.GetSourceName())
-
-	var battery sql.NullFloat64
-	if point.GetHasBatteryLevel() && isFiniteFloat64(point.GetBatteryLevel()) && point.GetBatteryLevel() >= 0 && point.GetBatteryLevel() <= 100.0 {
-		battery = sql.NullFloat64{Float64: point.GetBatteryLevel(), Valid: true}
-	}
-
-	return storedLocationPoint{
-		contentHash:              locationPointContentHash(recordedUnix, lat, lon, modeKey, sourceName),
-		recordedUnix:             recordedUnix,
-		recordedNanos:            recordedNanos,
-		calendarDate:             calendarDateForUnixSeconds(recordedUnix),
-		latitudeDegrees:          lat,
-		longitudeDegrees:         lon,
-		horizontalAccuracyMeters: hAcc,
-		verticalAccuracyMeters:   vAcc,
-		captureMode:              modeKey,
-		sourceName:               sourceName,
-		motionActivity:           strings.TrimSpace(point.GetMotionActivity()),
-		batteryLevel:             battery,
-		locality:                 strings.TrimSpace(point.GetLocality()),
-		country:                  strings.TrimSpace(point.GetCountry()),
-		placeName:                strings.TrimSpace(point.GetPlaceName()),
-	}, true
-}
-
 func filterLocationPointsToTimeWindow(
 	points []storedLocationPoint,
 	startUTC time.Time,
@@ -315,92 +217,21 @@ func filterLocationPointsToTimeWindow(
 	return filtered
 }
 
-func computeLocationSourceComparisonMetrics(
-	sourceLabel string,
-	chronologicalRawPoints []storedLocationPoint,
-	maxAccuracyMeters float64,
-) locationSourceComparisonMetrics {
-	metrics := locationSourceComparisonMetrics{
-		sourceLabel:   sourceLabel,
-		rawPointCount: len(chronologicalRawPoints),
-		batteryDrain:  computePassiveBatteryDrainSummary(chronologicalRawPoints),
-	}
-	if len(chronologicalRawPoints) == 0 {
-		return metrics
-	}
-
-	accuracyFiltered := make([]storedLocationPoint, 0, len(chronologicalRawPoints))
-	for _, pt := range chronologicalRawPoints {
-		if maxAccuracyMeters > 0 && pt.horizontalAccuracyMeters > maxAccuracyMeters {
-			continue
-		}
-		accuracyFiltered = append(accuracyFiltered, pt)
-	}
-	metrics.accuracyFilteredPointCount = len(accuracyFiltered)
-	if len(accuracyFiltered) == 0 {
-		return metrics
-	}
-
+func computeLocationSourceComparisonMetrics(raw []storedLocationPoint, filter locationTrackAccuracyFilter) locationSourceComparisonMetrics {
+	metrics := locationSourceComparisonMetrics{batteryDrain: computePassiveBatteryDrainSummary(raw)}
+	segments, stats := deriveLocationTrack(raw, filter)
+	metrics.locationTrackStatistics = stats
 	activeHourBuckets := make(map[int64]struct{})
-	for _, pt := range accuracyFiltered {
-		activeHourBuckets[pt.recordedUnix/3600] = struct{}{}
-	}
-	metrics.activeHourCount = len(activeHourBuckets)
-
-	deduped, _ := deduplicateTrackPointsByTimestamp(accuracyFiltered)
-	metrics.deduplicatedPointCount = len(deduped)
-	metrics.firstPointTimeUTC = deduped[0].recordedTimeUTC()
-	metrics.lastPointTimeUTC = deduped[len(deduped)-1].recordedTimeUTC()
-	metrics.activeSpan = metrics.lastPointTimeUTC.Sub(metrics.firstPointTimeUTC)
-
-	intervals := make([]float64, 0, max(len(deduped)-1, 0))
-	steps := make([]float64, 0, max(len(deduped)-1, 0))
-	accuracies := make([]float64, 0, len(deduped))
-
-	for idx, pt := range deduped {
-		if pt.horizontalAccuracyMeters > 0 {
-			accuracies = append(accuracies, pt.horizontalAccuracyMeters)
-		}
-		if idx == 0 {
-			continue
-		}
-		prev := deduped[idx-1]
-		dtSeconds := pt.recordedTimeUTC().Sub(prev.recordedTimeUTC()).Seconds()
-		if dtSeconds >= 0 {
-			intervals = append(intervals, dtSeconds)
-		}
-		stepMeters := haversineDistanceMeters(
-			prev.latitudeDegrees,
-			prev.longitudeDegrees,
-			pt.latitudeDegrees,
-			pt.longitudeDegrees,
-		)
-		steps = append(steps, stepMeters)
-		metrics.totalDistanceMeters += stepMeters
-
-		if dtSeconds > locationCompareWakeupGapMinimumDurationSeconds &&
-			stepMeters > locationCompareWakeupGapMinimumDisplacementMeters {
-			metrics.wakeupGapCount++
-			if stepMeters > metrics.largestWakeupGap.displacementMeters ||
-				(stepMeters == metrics.largestWakeupGap.displacementMeters && dtSeconds > metrics.largestWakeupGap.durationSeconds) {
-				metrics.largestWakeupGap = locationWakeupGapObservation{
-					displacementMeters:    stepMeters,
-					durationSeconds:       dtSeconds,
-					previousRecordedAtUTC: prev.recordedTimeUTC(),
-					nextRecordedAtUTC:     pt.recordedTimeUTC(),
-				}
+	accuracies := make([]float64, 0, stats.exportedPointCount)
+	for _, segment := range segments {
+		for _, point := range segment {
+			activeHourBuckets[point.recordedUnix/3600] = struct{}{}
+			if point.horizontalAccuracyMeters.Valid {
+				accuracies = append(accuracies, point.horizontalAccuracyMeters.Float64)
 			}
 		}
 	}
-
-	if len(intervals) > 0 {
-		metrics.medianIntervalSeconds = percentileFloat64(intervals, 0.50)
-		metrics.p90IntervalSeconds = percentileFloat64(intervals, 0.90)
-	}
-	if len(steps) > 0 {
-		metrics.medianStepDistanceMeters = percentileFloat64(steps, 0.50)
-		metrics.p90StepDistanceMeters = percentileFloat64(steps, 0.90)
-	}
+	metrics.activeHourCount = len(activeHourBuckets)
 	if len(accuracies) > 0 {
 		metrics.medianHorizontalAccuracyMeters = percentileFloat64(accuracies, 0.50)
 		metrics.hasMedianHorizontalAccuracy = true
@@ -413,56 +244,21 @@ type normalizedBatteryReading struct {
 	percent       float64
 }
 
-// computePassiveBatteryDrainSummary estimates passive battery drain (% / hr)
-// strictly from non-overlapping monotonic discharging intervals
-// (battery_next < battery_prev, dt >= 600 s), resetting on any charging
-// increase. Both 0..1 normalized fractions and 0..100 Dawarich percentages are
-// normalized cleanly into 0..100%.
+// The shared importer normalises both Dawarich and phone battery levels to
+// fractions. These readings describe the whole device, including other apps.
 func computePassiveBatteryDrainSummary(chronologicalRawPoints []storedLocationPoint) locationBatteryDrainSummary {
-	type rawReading struct {
-		recordedAtUTC time.Time
-		value         float64
-	}
-	rawReadings := make([]rawReading, 0, len(chronologicalRawPoints))
-	hasGreaterThanOne := false
-	hasFractionalUnit := false
+	var readings []normalizedBatteryReading
 	for _, pt := range chronologicalRawPoints {
-		if !pt.batteryLevel.Valid {
-			continue
+		if pt.batteryLevel.Valid {
+			readings = append(readings, normalizedBatteryReading{
+				recordedAtUTC: pt.recordedTimeUTC(),
+				percent:       pt.batteryLevel.Float64 * 100,
+			})
 		}
-		v := pt.batteryLevel.Float64
-		if !isFiniteFloat64(v) || v < 0 || v > 100.0 {
-			continue
-		}
-		if v > 1.0 {
-			hasGreaterThanOne = true
-		} else if v > 0.0 && v < 1.0 {
-			hasFractionalUnit = true
-		}
-		rawReadings = append(rawReadings, rawReading{
-			recordedAtUTC: pt.recordedTimeUTC(),
-			value:         v,
-		})
 	}
-	if len(rawReadings) < 2 {
+	if len(readings) < 2 {
 		return locationBatteryDrainSummary{}
 	}
-
-	readings := make([]normalizedBatteryReading, 0, len(rawReadings))
-	for _, item := range rawReadings {
-		pct := item.value
-		switch {
-		case !hasGreaterThanOne:
-			pct = item.value * 100.0
-		case hasFractionalUnit && item.value <= 1.0:
-			pct = item.value * 100.0
-		}
-		readings = append(readings, normalizedBatteryReading{
-			recordedAtUTC: item.recordedAtUTC,
-			percent:       pct,
-		})
-	}
-
 	anchor := readings[0]
 	previous := readings[0]
 	var (

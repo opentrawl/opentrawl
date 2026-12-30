@@ -130,20 +130,50 @@ func locationDayTitle(day locationDailyRollup) string {
 	return "Location " + day.calendarDate
 }
 
+func (filter locationTrackAccuracyFilter) description() string {
+	if filter.maxMeters == 0 {
+		return "no accuracy limit"
+	}
+	limit := "up to " + locationDecimal(filter.maxMeters) + " m"
+	if filter.requireKnown {
+		return "known accuracy " + limit
+	}
+	return "accuracy " + limit + " or unknown"
+}
+
+func locationCountLabel(count int, singular string) string {
+	if count == 1 {
+		return "1 " + singular
+	}
+	return strconv.Itoa(count) + " " + singular + "s"
+}
+
+func formatTrackBreaks(coverage locationTrackCoverage) string {
+	breaks := locationCountLabel(coverage.gapCount, "track gap")
+	if coverage.gapCount > 0 {
+		breaks += " (" + formatLocationDuration(coverage.gapDuration) + " excluded)"
+	}
+	return breaks + ", " + locationCountLabel(coverage.longIntervalCount, "interval") + " over 60 s"
+}
+
 func locationDaySummaryFacts(day locationDailyRollup) []string {
 	var facts []string
-	if day.pointCount > 0 {
-		facts = append(facts, fmt.Sprintf("%d points", day.pointCount))
+	if day.rawPointCount > 0 {
+		facts = append(facts, locationCountLabel(day.rawPointCount, "point"))
 	}
-	if day.distanceMeters > 0 {
-		facts = append(facts, formatLocationDistance(day.distanceMeters))
+	if day.connectedStepCount > 0 {
+		facts = append(facts, formatLocationDistance(day.totalDistanceMeters)+" within segments")
+	}
+	if day.gapCount > 0 {
+		facts = append(facts, formatTrackBreaks(day.locationTrackCoverage))
+	} else if day.longIntervalCount > 0 {
+		facts = append(facts, locationCountLabel(day.longIntervalCount, "interval")+" over 60 s")
+	}
+	if day.unknownAccuracyCount > 0 {
+		facts = append(facts, fmt.Sprintf("%d without accuracy", day.unknownAccuracyCount))
 	}
 	if len(day.visits) > 0 {
-		label := "visits"
-		if len(day.visits) == 1 {
-			label = "visit"
-		}
-		facts = append(facts, fmt.Sprintf("%d %s", len(day.visits), label))
+		facts = append(facts, locationCountLabel(len(day.visits), "visit"))
 	}
 	if modes := formatCaptureModesList(day.captureModes); modes != "" {
 		facts = append(facts, modes)
@@ -165,6 +195,9 @@ func locationDaySearchableText(day locationDailyRollup) string {
 	parts := []string{
 		"location day track",
 		day.calendarDate,
+	}
+	if day.gapCount > 0 {
+		parts = append(parts, fmt.Sprintf("track gap count %d", day.gapCount))
 	}
 	parts = append(parts, day.places...)
 	parts = append(parts, day.localities...)
@@ -297,8 +330,8 @@ func buildLocationDaysPresentation(days []locationDailyRollup) *command.TrawlerC
 	rows := make([]*presentation.TrawlerSpecificCommandListPresentationRow, 0, len(days))
 	for _, day := range days {
 		distanceText := ""
-		if day.distanceMeters > 0 {
-			distanceText = formatLocationDistance(day.distanceMeters)
+		if day.connectedStepCount > 0 {
+			distanceText = formatLocationDistance(day.totalDistanceMeters)
 		}
 		placeText := day.primaryPlaceHeadline()
 		if placeText == "" && day.hasBounds {
@@ -312,8 +345,10 @@ func buildLocationDaysPresentation(days []locationDailyRollup) *command.TrawlerC
 		rows = append(rows, &presentation.TrawlerSpecificCommandListPresentationRow{
 			ColumnValuesInDisplayOrder: []*presentation.TrawlerSpecificCommandPresentationValue{
 				locationCalendarDateValue(day.calendarDate),
-				locationCountValue(day.pointCount),
+				locationCountValue(uint64(day.rawPointCount)),
 				locationTextValue(distanceText),
+				locationCountValue(uint64(day.gapCount)),
+				locationCountValue(uint64(day.longIntervalCount)),
 				locationTextValue(formatCaptureModesList(day.captureModes)),
 				locationTextValue(placeText),
 				locationRefValue(locationDayReference(day.calendarDate)),
@@ -322,9 +357,9 @@ func buildLocationDaysPresentation(days []locationDailyRollup) *command.TrawlerC
 	}
 	return locationListResponse(
 		"No location history is archived yet.",
-		[]string{"day", "points", "distance", "modes", "places", "link"},
+		[]string{"day", "points", "track", "breaks", ">60 s", "modes", "places", "link"},
 		rows,
-		[]string{"Run trawl location track --after YYYY-MM-DD --before YYYY-MM-DD to export a walking track."},
+		[]string{locationTrackBreakRule, "Run trawl location track --after YYYY-MM-DD --before YYYY-MM-DD to export a track."},
 	)
 }
 
@@ -404,6 +439,19 @@ func buildLocationImportReportPresentation(importKindLabel, sourcePath string, s
 	))
 }
 
+const locationTrackBreakRule = "Track distance excludes source segment breaks and gaps over 60 s with more than 50 m displacement. Intervals include breaks."
+
+func trackCoverageFields(coverage locationTrackCoverage) []*presentation.TrawlerSpecificCommandDetailPresentationField {
+	distance := "No connected fixes"
+	if coverage.connectedStepCount > 0 {
+		distance = formatLocationDistance(coverage.totalDistanceMeters)
+	}
+	return []*presentation.TrawlerSpecificCommandDetailPresentationField{
+		{FieldDisplayName: "Track distance", FieldValue: locationTextValue(distance)},
+		{FieldDisplayName: "Coverage", FieldValue: locationTextValue(formatTrackBreaks(coverage))},
+	}
+}
+
 func buildLocationTrackExportPresentation(res locationTrackExportResult) *command.TrawlerCommandResponse {
 	fields := []*presentation.TrawlerSpecificCommandDetailPresentationField{
 		{FieldDisplayName: "Format", FieldValue: locationTextValue(strings.ToUpper(string(res.format)))},
@@ -426,10 +474,16 @@ func buildLocationTrackExportPresentation(res locationTrackExportResult) *comman
 			FieldValue:       locationTextValue(filterText),
 		})
 	}
-	if res.maxAccuracy > 0 {
+	if res.format != locationTrackExportFormatRawTSV {
 		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
-			FieldDisplayName: "Max accuracy",
-			FieldValue:       locationTextValue(strconv.FormatFloat(res.maxAccuracy, 'f', 0, 64) + " m"),
+			FieldDisplayName: "Track filter",
+			FieldValue:       locationTextValue(res.accuracy.description()),
+		})
+	}
+	if res.stats.unknownAccuracyCount > 0 {
+		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
+			FieldDisplayName: "Raw points without accuracy",
+			FieldValue:       locationCountValue(uint64(res.stats.unknownAccuracyCount)),
 		})
 	}
 	if !res.stats.firstPointTimeUTC.IsZero() {
@@ -443,26 +497,23 @@ func buildLocationTrackExportPresentation(res locationTrackExportResult) *comman
 				FieldValue:       locationExactTimeValue(res.stats.lastPointTimeUTC.Unix()),
 			},
 			&presentation.TrawlerSpecificCommandDetailPresentationField{
-				FieldDisplayName: "Duration",
+				FieldDisplayName: "Time span",
 				FieldValue:       locationTextValue(formatLocationDuration(res.stats.duration)),
 			},
 		)
 	}
-	if res.stats.exportedPointCount >= 2 {
-		fields = append(fields,
-			&presentation.TrawlerSpecificCommandDetailPresentationField{
-				FieldDisplayName: "Distance",
-				FieldValue:       locationTextValue(formatLocationDistance(res.stats.totalDistanceMeters)),
-			},
-			&presentation.TrawlerSpecificCommandDetailPresentationField{
-				FieldDisplayName: "Median interval",
-				FieldValue:       locationTextValue(strconv.FormatFloat(res.stats.medianIntervalSeconds, 'f', 1, 64) + " s"),
-			},
-			&presentation.TrawlerSpecificCommandDetailPresentationField{
+	if res.format != locationTrackExportFormatRawTSV && res.stats.exportedPointCount >= 2 {
+		fields = append(fields, trackCoverageFields(res.stats.locationTrackCoverage)...)
+		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
+			FieldDisplayName: "Median interval",
+			FieldValue:       locationTextValue(strconv.FormatFloat(res.stats.medianIntervalSeconds, 'f', 1, 64) + " s"),
+		})
+		if res.stats.connectedStepCount > 0 {
+			fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
 				FieldDisplayName: "Median step",
 				FieldValue:       locationTextValue(strconv.FormatFloat(res.stats.medianStepDistanceMeters, 'f', 1, 64) + " m"),
-			},
-		)
+			})
+		}
 	}
 	if modes := formatCaptureModesList(res.stats.captureModes); modes != "" {
 		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
@@ -483,10 +534,15 @@ func buildLocationTrackExportPresentation(res locationTrackExportResult) *comman
 	}
 
 	title := "Location track"
+	if res.format == locationTrackExportFormatRawTSV {
+		title = "Archived location observations"
+	}
 	if res.outputFilePath != "" {
-		title = "Location track written"
-	} else if res.stats.exportedPointCount == 0 {
+		title += " written"
+	} else if res.stats.rawPointCount == 0 {
 		title = "No location points matched this window"
+	} else if res.stats.exportedPointCount == 0 {
+		title = "No points passed the accuracy filter"
 	}
 
 	bodyText := ""
@@ -496,22 +552,37 @@ func buildLocationTrackExportPresentation(res locationTrackExportResult) *comman
 	return wrapLocationDetailCommandResponse(locationDetailPresentation(title, fields, bodyText, nil))
 }
 
+func locationTrackCommand(label, after, before string, options ...string) *presentation.DeclarativeTrawlCommand {
+	command := &presentation.DeclarativeTrawlCommand{CommandLabel: label}
+	for _, argument := range append([]string{"location", "track", "--after", after, "--before", before}, options...) {
+		command.CommandArgumentsAfterTrawlInvocation = append(command.CommandArgumentsAfterTrawlInvocation,
+			&presentation.DeclarativeTrawlCommandArgument{
+				ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: argument},
+			},
+		)
+	}
+	return command
+}
+
 func buildOpenedLocationDayPresentation(day locationDailyRollup) *open.TrawlerSpecificOpenedRecordPresentation {
 	fields := []*presentation.TrawlerSpecificCommandDetailPresentationField{
 		{FieldDisplayName: "Day", FieldValue: locationCalendarDateValue(day.calendarDate)},
-		{FieldDisplayName: "Points", FieldValue: locationCountValue(day.pointCount)},
+		{FieldDisplayName: "Points", FieldValue: locationCountValue(uint64(day.rawPointCount))},
 	}
-	if day.filteredPointCount > 0 && day.filteredPointCount != day.pointCount {
+	if day.filteredPointCount != uint64(day.rawPointCount) {
 		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
 			FieldDisplayName: "Filtered track points",
 			FieldValue:       locationCountValue(day.filteredPointCount),
 		})
 	}
-	if day.distanceMeters > 0 {
+	if day.unknownAccuracyCount > 0 {
 		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
-			FieldDisplayName: "Distance",
-			FieldValue:       locationTextValue(formatLocationDistance(day.distanceMeters)),
+			FieldDisplayName: "Points without accuracy",
+			FieldValue:       locationCountValue(uint64(day.unknownAccuracyCount)),
 		})
+	}
+	if day.filteredPointCount >= 2 {
+		fields = append(fields, trackCoverageFields(day.locationTrackCoverage)...)
 	}
 	if day.firstPointUnix > 0 {
 		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
@@ -585,17 +656,10 @@ func buildOpenedLocationDayPresentation(day locationDailyRollup) *open.TrawlerSp
 		bodyLines = append(bodyLines, "Observed places: "+strings.Join(day.places, ", "))
 	}
 
-	nextCommands := []*presentation.DeclarativeTrawlCommand{{
-		CommandLabel: "Export track",
-		CommandArgumentsAfterTrawlInvocation: []*presentation.DeclarativeTrawlCommandArgument{
-			{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: "location"}},
-			{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: "track"}},
-			{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: "--after"}},
-			{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: day.calendarDate}},
-			{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: "--before"}},
-			{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: day.calendarDate}},
-		},
-	}}
+	nextCommands := []*presentation.DeclarativeTrawlCommand{
+		locationTrackCommand("Export track", day.calendarDate, day.calendarDate),
+		locationTrackCommand("Inspect observations", day.calendarDate, day.calendarDate, "--format", "raw-tsv"),
+	}
 
 	return &open.TrawlerSpecificOpenedRecordPresentation{
 		DetailPresentation: locationDetailPresentation(
@@ -641,10 +705,10 @@ func buildOpenedLocationVisitPresentation(visit storedLocationVisit) *open.Trawl
 		FieldDisplayName: "Coordinates",
 		FieldValue:       locationTextValue(formatLocationCoordinates(visit.latitudeDegrees, visit.longitudeDegrees)),
 	})
-	if visit.horizontalAccuracyMeters > 0 {
+	if visit.horizontalAccuracyMeters.Valid && visit.horizontalAccuracyMeters.Float64 >= 0 {
 		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
 			FieldDisplayName: "Accuracy",
-			FieldValue:       locationTextValue(strconv.FormatFloat(visit.horizontalAccuracyMeters, 'f', 0, 64) + " m"),
+			FieldValue:       locationTextValue(strconv.FormatFloat(visit.horizontalAccuracyMeters.Float64, 'f', 1, 64) + " m"),
 		})
 	}
 	if visit.sourceName != "" {
@@ -691,39 +755,39 @@ func formatComparisonMetricRow(metricName, passiveValue, dawarichValue string) *
 }
 
 func formatComparisonPointsText(metrics locationSourceComparisonMetrics) string {
-	return fmt.Sprintf("%d / %d", metrics.rawPointCount, metrics.accuracyFilteredPointCount)
+	return fmt.Sprintf("%d / %d", metrics.rawPointCount, metrics.rawPointCount-metrics.filteredOutAccuracyCount)
 }
 
 func formatComparisonActiveSpanText(metrics locationSourceComparisonMetrics) string {
-	if metrics.accuracyFilteredPointCount == 0 {
+	if metrics.exportedPointCount == 0 {
 		return "n/a"
 	}
-	return formatLocationDuration(metrics.activeSpan)
+	return formatLocationDuration(metrics.duration)
 }
 
 func formatComparisonActiveHoursText(metrics locationSourceComparisonMetrics) string {
-	if metrics.accuracyFilteredPointCount == 0 {
+	if metrics.exportedPointCount == 0 {
 		return "0"
 	}
 	return fmt.Sprintf("%d h", metrics.activeHourCount)
 }
 
-func formatComparisonDistanceKmText(metrics locationSourceComparisonMetrics) string {
-	if metrics.accuracyFilteredPointCount == 0 {
+func formatComparisonDistanceText(metrics locationSourceComparisonMetrics) string {
+	if metrics.connectedStepCount == 0 {
 		return "n/a"
 	}
-	return strconv.FormatFloat(metrics.totalDistanceMeters/1000.0, 'f', 2, 64) + " km"
+	return formatLocationDistance(metrics.totalDistanceMeters)
 }
 
 func formatComparisonSecondsMetric(metrics locationSourceComparisonMetrics, seconds float64) string {
-	if metrics.deduplicatedPointCount < 2 {
+	if metrics.exportedPointCount < 2 {
 		return "n/a"
 	}
 	return strconv.FormatFloat(seconds, 'f', 1, 64) + " s"
 }
 
 func formatComparisonMetersMetric(metrics locationSourceComparisonMetrics, meters float64) string {
-	if metrics.deduplicatedPointCount < 2 {
+	if metrics.connectedStepCount == 0 {
 		return "n/a"
 	}
 	return strconv.FormatFloat(meters, 'f', 1, 64) + " m"
@@ -736,23 +800,23 @@ func formatComparisonAccuracyText(metrics locationSourceComparisonMetrics) strin
 	return strconv.FormatFloat(metrics.medianHorizontalAccuracyMeters, 'f', 1, 64) + " m"
 }
 
-func formatComparisonWakeupGapCountText(metrics locationSourceComparisonMetrics) string {
-	if metrics.deduplicatedPointCount < 2 {
+func formatComparisonDisplacedGapCountText(metrics locationSourceComparisonMetrics) string {
+	if metrics.exportedPointCount < 2 {
 		return "n/a"
 	}
-	return strconv.Itoa(metrics.wakeupGapCount)
+	return strconv.Itoa(metrics.displacedGapCount)
 }
 
-func formatComparisonLargestWakeupGapText(metrics locationSourceComparisonMetrics) string {
-	if metrics.deduplicatedPointCount < 2 {
+func formatComparisonLargestDisplacedGapText(metrics locationSourceComparisonMetrics) string {
+	if metrics.exportedPointCount < 2 {
 		return "n/a"
 	}
-	if metrics.wakeupGapCount == 0 {
+	if metrics.displacedGapCount == 0 {
 		return "none"
 	}
 	return fmt.Sprintf("%.0f m in %.0f s",
-		metrics.largestWakeupGap.displacementMeters,
-		metrics.largestWakeupGap.durationSeconds,
+		metrics.largestDisplacedGap.displacementMeters,
+		metrics.largestDisplacedGap.duration.Seconds(),
 	)
 }
 
@@ -813,27 +877,30 @@ func buildLocationSourceComparisonPresentation(report locationSourceComparisonRe
 	dawarich := report.dawarichMetrics
 	metricRows := []*presentation.TrawlerSpecificCommandListPresentationRow{
 		formatComparisonMetricRow("Points (raw / filtered)", formatComparisonPointsText(passive), formatComparisonPointsText(dawarich)),
-		formatComparisonMetricRow("Active span", formatComparisonActiveSpanText(passive), formatComparisonActiveSpanText(dawarich)),
+		formatComparisonMetricRow("Raw without accuracy", strconv.Itoa(passive.unknownAccuracyCount), strconv.Itoa(dawarich.unknownAccuracyCount)),
+		formatComparisonMetricRow("Distinct seconds", strconv.Itoa(passive.exportedPointCount), strconv.Itoa(dawarich.exportedPointCount)),
+		formatComparisonMetricRow("Time span", formatComparisonActiveSpanText(passive), formatComparisonActiveSpanText(dawarich)),
 		formatComparisonMetricRow("Active hours (>=1 pt)", formatComparisonActiveHoursText(passive), formatComparisonActiveHoursText(dawarich)),
-		formatComparisonMetricRow("Travelled distance", formatComparisonDistanceKmText(passive), formatComparisonDistanceKmText(dawarich)),
+		formatComparisonMetricRow("Track distance", formatComparisonDistanceText(passive), formatComparisonDistanceText(dawarich)),
 		formatComparisonMetricRow("Median interval", formatComparisonSecondsMetric(passive, passive.medianIntervalSeconds), formatComparisonSecondsMetric(dawarich, dawarich.medianIntervalSeconds)),
 		formatComparisonMetricRow("p90 interval", formatComparisonSecondsMetric(passive, passive.p90IntervalSeconds), formatComparisonSecondsMetric(dawarich, dawarich.p90IntervalSeconds)),
 		formatComparisonMetricRow("Median step distance", formatComparisonMetersMetric(passive, passive.medianStepDistanceMeters), formatComparisonMetersMetric(dawarich, dawarich.medianStepDistanceMeters)),
 		formatComparisonMetricRow("p90 step distance", formatComparisonMetersMetric(passive, passive.p90StepDistanceMeters), formatComparisonMetersMetric(dawarich, dawarich.p90StepDistanceMeters)),
 		formatComparisonMetricRow("Median accuracy", formatComparisonAccuracyText(passive), formatComparisonAccuracyText(dawarich)),
-		formatComparisonMetricRow("Wakeup gaps (>60 s, >50 m)", formatComparisonWakeupGapCountText(passive), formatComparisonWakeupGapCountText(dawarich)),
-		formatComparisonMetricRow("Largest wakeup gap", formatComparisonLargestWakeupGapText(passive), formatComparisonLargestWakeupGapText(dawarich)),
-		formatComparisonMetricRow("Battery drain rate", formatComparisonBatteryDrainText(passive.batteryDrain), formatComparisonBatteryDrainText(dawarich.batteryDrain)),
+		formatComparisonMetricRow("Track breaks", strconv.Itoa(passive.gapCount), strconv.Itoa(dawarich.gapCount)),
+		formatComparisonMetricRow("Time across breaks", formatLocationDuration(passive.gapDuration), formatLocationDuration(dawarich.gapDuration)),
+		formatComparisonMetricRow("Excluded displacement", formatLocationDistance(passive.gapDisplacementMeters), formatLocationDistance(dawarich.gapDisplacementMeters)),
+		formatComparisonMetricRow("Intervals >60 s", strconv.Itoa(passive.longIntervalCount), strconv.Itoa(dawarich.longIntervalCount)),
+		formatComparisonMetricRow("Gaps >60 s and >50 m", formatComparisonDisplacedGapCountText(passive), formatComparisonDisplacedGapCountText(dawarich)),
+		formatComparisonMetricRow("Largest such gap", formatComparisonLargestDisplacedGapText(passive), formatComparisonLargestDisplacedGapText(dawarich)),
+		formatComparisonMetricRow("Device battery drain", formatComparisonBatteryDrainText(passive.batteryDrain), formatComparisonBatteryDrainText(dawarich.batteryDrain)),
 	}
 
-	accuracyNote := "accuracy filter disabled"
-	if report.maxAccuracyMeters > 0 {
-		accuracyNote = fmt.Sprintf("max accuracy %.0f m", report.maxAccuracyMeters)
-	}
+	accuracyNote := report.accuracy.description()
 
 	var heading string
 	var metricsSectionHeading string
-	var footnotes []string
+	footnotes := []string{locationTrackBreakRule}
 	switch {
 	case report.hasOverlapWindow:
 		heading = fmt.Sprintf("OpenTrawl Passive vs Dawarich (overlapping window, %s)", accuracyNote)
@@ -864,21 +931,23 @@ func buildLocationSourceComparisonPresentation(report locationSourceComparisonRe
 	} else {
 		footnotes = append(footnotes, "Dawarich points read from location.db (capture_mode=dawarich).")
 	}
-	footnotes = append(footnotes, "Battery drain uses monotonic discharging intervals (dt >= 600 s, battery_next < battery_prev), excluding charging increases; reports n/a below 2 segments.")
+	footnotes = append(footnotes, "Battery drain is device-wide. It uses at least two discharging intervals of 10 minutes or longer, excluding charging increases.")
 
 	var nextCommands []*presentation.DeclarativeTrawlCommand
 	if report.hasOverlapWindow {
-		nextCommands = append(nextCommands, &presentation.DeclarativeTrawlCommand{
-			CommandLabel: "Export overlapping track",
-			CommandArgumentsAfterTrawlInvocation: []*presentation.DeclarativeTrawlCommandArgument{
-				{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: "location"}},
-				{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: "track"}},
-				{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: "--after"}},
-				{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: report.overlapWindowStartUTC.Format(time.RFC3339)}},
-				{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: "--before"}},
-				{ArgumentValue: &presentation.DeclarativeTrawlCommandArgument_TextArgument{TextArgument: report.overlapWindowEndUTC.Format(time.RFC3339)}},
-			},
-		})
+		for _, mode := range []locationCaptureModeKey{locationCaptureModeKeyPassive, locationCaptureModeKeyDawarich} {
+			if mode == locationCaptureModeKeyDawarich && report.dawarichCSVFilePath != "" {
+				continue
+			}
+			options := []string{"--mode", string(mode)}
+			if report.accuracy != defaultLocationTrackAccuracy {
+				options = append(options, "--max-accuracy", locationDecimal(report.accuracy.maxMeters))
+			}
+			nextCommands = append(nextCommands, locationTrackCommand(
+				"Export "+locationCaptureModeDisplayName(mode),
+				report.overlapWindowStartUTC.Format(time.RFC3339Nano),
+				report.overlapWindowEndUTC.Format(time.RFC3339Nano), options...))
+		}
 	}
 
 	list := &presentation.TrawlerSpecificCommandListPresentation{

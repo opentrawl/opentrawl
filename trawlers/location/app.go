@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,12 +67,12 @@ func (a *App) TrawlerCommands() []trawlkit.TrawlerCommand {
 	commands := trawlkit.IndexedArchiveCommands()
 
 	var (
-		trackAfter       string
-		trackBefore      string
-		trackFormat      string
-		trackMaxAccuracy float64
-		trackMode        string
-		trackOutput      string
+		trackAfter    string
+		trackBefore   string
+		trackFormat   string
+		trackAccuracy locationTrackAccuracyFilter
+		trackMode     string
+		trackOutput   string
 
 		visitsAfter  string
 		visitsBefore string
@@ -83,7 +84,7 @@ func (a *App) TrawlerCommands() []trawlkit.TrawlerCommand {
 
 		compareAfter       string
 		compareBefore      string
-		compareMaxAccuracy float64
+		compareAccuracy    locationTrackAccuracyFilter
 		compareDawarichCSV string
 	)
 
@@ -158,19 +159,19 @@ func (a *App) TrawlerCommands() []trawlkit.TrawlerCommand {
 		},
 		trawlkit.TrawlerCommand{
 			TrawlerCommandName:               "track",
-			TrawlerCommandHelpDescription:    "Export an accuracy-filtered, chronologically ordered track for a time window",
+			TrawlerCommandHelpDescription:    "Export a segmented track or archived observations for a time window",
 			TrawlerCommandDiscoveryPlacement: trawlkit.TrawlerCommandShownInBareTrawlOverviewAndTrawlerNamespaceHelp,
 			TrawlerCommandArchiveAccess:      trawlkit.TrawlerCommandArchiveAccessRequired,
 			RegisterTrawlerCommandFlags: func(fs *flag.FlagSet) {
 				fs.StringVar(&trackAfter, "after", "", "Start time (ISO-8601 timestamp or YYYY-MM-DD)")
 				fs.StringVar(&trackBefore, "before", "", "End time (ISO-8601 timestamp or YYYY-MM-DD)")
-				fs.StringVar(&trackFormat, "format", string(locationTrackExportFormatGPX), "Export format: gpx, geojson, or tsv")
-				fs.Float64Var(&trackMaxAccuracy, "max-accuracy", defaultTrackMaxAccuracyMeters, "Maximum horizontal accuracy in meters (0 disables filter)")
+				fs.StringVar(&trackFormat, "format", string(locationTrackExportFormatGPX), "Export format: gpx, geojson, tsv, or raw-tsv (all observations)")
+				trackAccuracy.register(fs)
 				fs.StringVar(&trackMode, "mode", "", "Filter by capture mode: passive, filming_walk, dawarich, or gpx")
 				fs.StringVar(&trackOutput, "output", "", "Write exported track to PATH instead of displaying inline")
 			},
 			ExecuteTrawlerCommand: func(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
-				return runLocationTrackCommand(ctx, req, trackAfter, trackBefore, trackFormat, trackMaxAccuracy, trackMode, trackOutput)
+				return runLocationTrackCommand(ctx, req, trackAfter, trackBefore, trackFormat, trackAccuracy, trackMode, trackOutput)
 			},
 		},
 		trawlkit.TrawlerCommand{
@@ -209,11 +210,11 @@ func (a *App) TrawlerCommands() []trawlkit.TrawlerCommand {
 			RegisterTrawlerCommandFlags: func(fs *flag.FlagSet) {
 				fs.StringVar(&compareAfter, "after", "", "Start time (RFC3339 or YYYY-MM-DD)")
 				fs.StringVar(&compareBefore, "before", "", "End time (RFC3339 or YYYY-MM-DD)")
-				fs.Float64Var(&compareMaxAccuracy, "max-accuracy", defaultTrackMaxAccuracyMeters, "Maximum horizontal accuracy in meters (0 disables filter)")
+				compareAccuracy.register(fs)
 				fs.StringVar(&compareDawarichCSV, "dawarich-csv", "", "Optional path to a fresh Dawarich CSV export to compare without importing")
 			},
 			ExecuteTrawlerCommand: func(ctx context.Context, req *trawlkit.TrawlerCommandExecutionRequest) (*command.TrawlerCommandResponse, error) {
-				return runLocationCompareCommand(ctx, req, compareAfter, compareBefore, compareMaxAccuracy, compareDawarichCSV)
+				return runLocationCompareCommand(ctx, req, compareAfter, compareBefore, compareAccuracy, compareDawarichCSV)
 			},
 		},
 	)
@@ -234,13 +235,25 @@ func validateOptionalLocationCalendarDateFlag(optionName, raw string) (string, e
 	return trimmed, nil
 }
 
+func (accuracy *locationTrackAccuracyFilter) register(fs *flag.FlagSet) {
+	*accuracy = defaultLocationTrackAccuracy
+	fs.Func("max-accuracy", "Require horizontal accuracy within METERS (default accepts unknown or up to 65 m, 0 removes the limit)", func(raw string) error {
+		meters, err := strconv.ParseFloat(raw, 64)
+		if err != nil || !isFiniteFloat64(meters) || meters < 0 {
+			return errors.New("--max-accuracy must be zero or positive")
+		}
+		*accuracy = locationTrackAccuracyFilter{maxMeters: meters, requireKnown: meters > 0}
+		return nil
+	})
+}
+
 func runLocationTrackCommand(
 	ctx context.Context,
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	afterRaw string,
 	beforeRaw string,
 	formatRaw string,
-	maxAccuracyMeters float64,
+	accuracy locationTrackAccuracyFilter,
 	modeRaw string,
 	outputPath string,
 ) (*command.TrawlerCommandResponse, error) {
@@ -265,12 +278,12 @@ func runLocationTrackCommand(
 	if !afterUTC.IsZero() && !beforeUTC.IsZero() && beforeUTC.Before(afterUTC) {
 		return nil, errors.New("--before must not be earlier than --after")
 	}
-	if !isFiniteFloat64(maxAccuracyMeters) || maxAccuracyMeters < 0 {
-		return nil, errors.New("--max-accuracy must be zero or positive")
-	}
 	format, err := parseLocationTrackExportFormat(formatRaw)
 	if err != nil {
 		return nil, err
+	}
+	if format == locationTrackExportFormatRawTSV && accuracy.requireKnown {
+		return nil, errors.New("raw-tsv contains all observations. Use tsv to apply --max-accuracy")
 	}
 	modeFilter, err := parseLocationCaptureModeFilter(modeRaw)
 	if err != nil {
@@ -285,7 +298,7 @@ func runLocationTrackCommand(
 		afterUTC:          afterUTC,
 		beforeUTC:         beforeUTC,
 		format:            format,
-		maxAccuracyMeters: maxAccuracyMeters,
+		accuracy:          accuracy,
 		captureModeFilter: modeFilter,
 		outputFilePath:    outputPath,
 	})
@@ -373,7 +386,7 @@ func runLocationCompareCommand(
 	req *trawlkit.TrawlerCommandExecutionRequest,
 	afterRaw string,
 	beforeRaw string,
-	maxAccuracyMeters float64,
+	accuracy locationTrackAccuracyFilter,
 	dawarichCSVFilePath string,
 ) (*command.TrawlerCommandResponse, error) {
 	var afterUTC, beforeUTC time.Time
@@ -394,9 +407,6 @@ func runLocationCompareCommand(
 	if !afterUTC.IsZero() && !beforeUTC.IsZero() && beforeUTC.Before(afterUTC) {
 		return nil, errors.New("--before must not be earlier than --after")
 	}
-	if !isFiniteFloat64(maxAccuracyMeters) || maxAccuracyMeters < 0 {
-		return nil, errors.New("--max-accuracy must be zero or positive")
-	}
 	db := req.OpenedTrawlerArchiveStore.DB()
 	if err := ensureLocationArchiveSchema(ctx, db); err != nil {
 		return nil, err
@@ -404,7 +414,7 @@ func runLocationCompareCommand(
 	report, err := buildLocationSourceComparison(ctx, db, locationSourceComparisonOptions{
 		afterUTC:            afterUTC,
 		beforeUTC:           beforeUTC,
-		maxAccuracyMeters:   maxAccuracyMeters,
+		accuracy:            accuracy,
 		dawarichCSVFilePath: dawarichCSVFilePath,
 	})
 	if err != nil {

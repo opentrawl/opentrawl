@@ -326,8 +326,8 @@ struct HealthPushView: View {
             LabeledContent("Permission", value: store.locationAuthorizationText)
             LabeledContent("Points and visits received", value: summary.uploadedItemCount.formatted())
             archiveProgress(.location, uploaded: summary.uploadedBatchCount)
-            if summary.pendingBatchCount > 0 {
-                LabeledContent("Queued on iPhone", value: "\(summary.pendingBatchCount) (\(summary.pendingItemCount) points)")
+            if summary.pendingItemCount > 0 {
+                LabeledContent("Queued on iPhone", value: "\(summary.pendingItemCount) points and visits")
             }
             if let error = summary.lastUploadFailureMessage, !error.isEmpty {
                 Text(error)
@@ -336,16 +336,16 @@ struct HealthPushView: View {
             }
             if store.isLocationTrackingEnabled {
                 Button {
-                    Task { await store.flushLocationBufferNow() }
+                    Task { await store.flushPendingLocationBatches() }
                 } label: {
-                    Label("Upload Location Buffer Now", systemImage: "location.fill")
+                    Label("Upload Queued Locations", systemImage: "location.fill")
                 }
                 .disabled(!store.isConnectedToHome)
             }
         } header: {
             Text("Location History")
         } footer: {
-            Text("Uses a 5 m movement filter. iOS controls when updates pause and resume.")
+            Text("iOS can pause tracking while stationary and resume it when you move.")
         }
         .monospacedDigit()
     }

@@ -1,301 +1,199 @@
-import Foundation
-import SwiftProtobuf
-import TrawlClient
-
 #if canImport(CoreLocation) && os(iOS)
 import CoreLocation
+import Foundation
+import TrawlClient
 import UIKit
 
-public enum LocationAuthorizationSummary: String, Sendable, Equatable {
+public enum LocationAuthorizationSummary: Sendable, Equatable {
     case notDetermined
     case deniedOrRestricted
     case whenInUseOnly
     case always
 }
 
-/// Non-intrusive, walking-track-grade CoreLocation collector replacing Dawarich.
-///
-/// Key properties:
-/// - Requests `Always` authorization and sets `showsBackgroundLocationIndicator = false`
-///   so iOS does NOT display the constant blue Dynamic Island pill.
-/// - Single automatic mode: `activityType = .fitness`,
-///   `desiredAccuracy = kCLLocationAccuracyBest`, `distanceFilter = 5` metres
-///   (roughly 4x denser than Dawarich's ~21 m median) with
-///   `pausesLocationUpdatesAutomatically = true` (zero stationary battery drain),
-///   paired with `startMonitoringVisits()` and `startMonitoringSignificantLocationChanges()`
-///   so departure wakes the app automatically even after auto-pause or termination.
 @MainActor
-public final class LocationExportCollector: NSObject, CLLocationManagerDelegate {
+public final class LocationExportCollector: NSObject, @preconcurrency CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private let outbox: DurableStreamIngestOutbox
     private let deviceName: String
-    private let onBatchEnqueued: @MainActor () -> Void
-
-    private var bufferedPoints: [Trawl_Location_LocationPoint] = []
-    private var bufferedVisits: [Trawl_Location_LocationVisit] = []
-    private var lastFlushDate = Date()
+    private let diagnosticLog: MobileSyncDiagnosticLog
+    private let onUploadDue: @MainActor () -> Void
+    private var session: CLServiceSession?
+    private var updates: Task<Void, Never>?
     private var isEnabled = false
-    private var isPausedBySystem = false
+    private var segment = UUID()
+    private var observationsSinceUpload = 0
+    private var lastUploadAttempt: ContinuousClock.Instant?
+    private var previousState: CaptureState?
 
     public var onAuthorizationChanged: (@MainActor (LocationAuthorizationSummary) -> Void)?
 
     public init(
         outbox: DurableStreamIngestOutbox,
         deviceName: String,
-        onBatchEnqueued: @escaping @MainActor () -> Void
+        diagnosticLog: MobileSyncDiagnosticLog,
+        onUploadDue: @escaping @MainActor () -> Void
     ) {
         self.outbox = outbox
         self.deviceName = deviceName
-        self.onBatchEnqueued = onBatchEnqueued
+        self.diagnosticLog = diagnosticLog
+        self.onUploadDue = onUploadDue
         super.init()
         manager.delegate = self
     }
 
     public var authorizationSummary: LocationAuthorizationSummary {
         switch manager.authorizationStatus {
-        case .notDetermined:
-            return .notDetermined
-        case .denied, .restricted:
-            return .deniedOrRestricted
-        case .authorizedWhenInUse:
-            return .whenInUseOnly
-        case .authorizedAlways:
-            return .always
-        @unknown default:
-            return .notDetermined
-        }
-    }
-
-    public func requestAlwaysAuthorization() {
-        switch manager.authorizationStatus {
-        case .notDetermined:
-            manager.requestWhenInUseAuthorization()
-        case .authorizedWhenInUse:
-            manager.requestAlwaysAuthorization()
-        case .authorizedAlways, .denied, .restricted:
-            break
-        @unknown default:
-            break
+        case .notDetermined: .notDetermined
+        case .authorizedWhenInUse: .whenInUseOnly
+        case .authorizedAlways: .always
+        default: .deniedOrRestricted
         }
     }
 
     public func configure(enabled: Bool) {
-        let stateChanged = (isEnabled != enabled)
         isEnabled = enabled
+        if enabled && authorizationSummary == .notDetermined {
+            manager.requestWhenInUseAuthorization()
+        }
+        updateSession()
+    }
 
-        guard enabled else {
-            manager.stopUpdatingLocation()
+    public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        onAuthorizationChanged?(authorizationSummary)
+        if isEnabled { updateSession() }
+    }
+
+    private func updateSession() {
+        guard isEnabled, authorizationSummary == .always || authorizationSummary == .whenInUseOnly else {
+            updates?.cancel()
+            updates = nil
+            session?.invalidate()
+            session = nil
             manager.stopMonitoringVisits()
             manager.stopMonitoringSignificantLocationChanges()
-            flushBufferIfNeeded(force: true)
+            previousState = nil
+            segment = UUID()
+            if observationsSinceUpload > 0 { requestUpload() }
             return
         }
 
-        if manager.authorizationStatus == .notDetermined {
-            manager.requestWhenInUseAuthorization()
-        } else if manager.authorizationStatus == .authorizedWhenInUse {
-            manager.requestAlwaysAuthorization()
-        }
-
-        UIDevice.current.isBatteryMonitoringEnabled = true
-        manager.activityType = .fitness
-        manager.desiredAccuracy = kCLLocationAccuracyBest
-        // Only enable background updates once Always authorization is granted;
-        // under WhenInUse, iOS ignores showsBackgroundLocationIndicator = false
-        // and flashes the constant blue Dynamic Island pill.
-        let hasAlwaysAuth = manager.authorizationStatus == .authorizedAlways
-        manager.allowsBackgroundLocationUpdates = hasAlwaysAuth
-        manager.showsBackgroundLocationIndicator = false
-        manager.distanceFilter = 5
-        manager.pausesLocationUpdatesAutomatically = true
-
-        if hasAlwaysAuth || manager.authorizationStatus == .authorizedWhenInUse {
-            isPausedBySystem = false
-            manager.startUpdatingLocation()
-        }
-        if hasAlwaysAuth {
-            manager.startMonitoringVisits()
-            manager.startMonitoringSignificantLocationChanges()
+        // Retake the previously enabled session at launch, including a Core
+        // Location relaunch. Never restart GPS from a network callback.
+        if authorizationSummary == .always {
+            if session == nil {
+                session = CLServiceSession(authorization: .always)
+                manager.startMonitoringVisits()
+                manager.startMonitoringSignificantLocationChanges()
+            }
         } else {
+            session?.invalidate()
+            session = nil
             manager.stopMonitoringVisits()
             manager.stopMonitoringSignificantLocationChanges()
+            manager.requestAlwaysAuthorization()
         }
-
-        if stateChanged {
-            flushBufferIfNeeded(force: true)
-        }
-    }
-
-    public func flushBufferIfNeeded(force: Bool = false) {
-        let total = bufferedPoints.count + bufferedVisits.count
-        guard total > 0 else { return }
-        let elapsed = Date().timeIntervalSince(lastFlushDate)
-        guard force || total >= 20 || elapsed >= 60 else { return }
-        Task { [weak self] in
-            await self?.flushBufferNow()
-        }
-    }
-
-    public func flushBufferNow() async {
-        let total = bufferedPoints.count + bufferedVisits.count
-        guard total > 0 else { return }
-
-        let pointsToFlush = bufferedPoints
-        let visitsToFlush = bufferedVisits
-        bufferedPoints.removeAll(keepingCapacity: true)
-        bufferedVisits.removeAll(keepingCapacity: true)
-        lastFlushDate = Date()
-
-        let now = Date()
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-        let batchID = "loc-\(formatter.string(from: now))-\(UUID().uuidString.prefix(8).lowercased())"
-
-        var batch = Trawl_Location_LocationExportBatch()
-        batch.clientBatchIdentifier = batchID
-        batch.deviceName = deviceName
-        batch.exportedAt = Google_Protobuf_Timestamp(date: now)
-        batch.points = pointsToFlush
-        batch.visits = visitsToFlush
-
-        do {
-            if !batch.visits.isEmpty {
-                let writer = try await outbox.writerID()
-                for index in batch.visits.indices {
-                    batch.visits[index].visitIdentifier += "-\(writer)"
+        guard updates == nil else { return }
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        updates = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.updates = nil } }
+            do {
+                for try await update in CLLocationUpdate.liveUpdates() {
+                    guard !Task.isCancelled, let self else { return }
+                    await self.accept(update)
                 }
-            }
-            _ = try await outbox.enqueue(batch, batchIdentifier: batchID, itemCount: pointsToFlush.count + visitsToFlush.count)
-            onBatchEnqueued()
-        } catch {
-            // Restore buffered points/visits if disk write fails so no
-            // walking-track data is silently lost.
-            bufferedPoints.insert(contentsOf: pointsToFlush, at: 0)
-            bufferedVisits.insert(contentsOf: visitsToFlush, at: 0)
-        }
-    }
-
-    // MARK: - CLLocationManagerDelegate
-
-    nonisolated public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        Task { @MainActor in
-            let summary = self.authorizationSummary
-            self.onAuthorizationChanged?(summary)
-            if self.isEnabled {
-                if summary == .whenInUseOnly {
-                    self.manager.requestAlwaysAuthorization()
-                }
-                if summary == .always || summary == .whenInUseOnly {
-                    self.configure(enabled: self.isEnabled)
+            } catch {
+                if !Task.isCancelled {
+                    await self?.diagnosticLog.record(category: "location", message: "Live updates stopped: \((error as NSError).code)")
                 }
             }
         }
     }
 
-    nonisolated public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        let snapshots = locations.compactMap { loc -> (Date, Double, Double, Double, Double, Double, Double, Double)? in
-            guard CLLocationCoordinate2DIsValid(loc.coordinate) else { return nil }
-            guard loc.horizontalAccuracy >= 0, loc.horizontalAccuracy <= 200 else { return nil }
-            return (
-                loc.timestamp,
-                loc.coordinate.latitude,
-                loc.coordinate.longitude,
-                loc.horizontalAccuracy,
-                loc.altitude,
-                loc.verticalAccuracy,
-                loc.speed,
-                loc.course
-            )
-        }
-        guard !snapshots.isEmpty else { return }
-        Task { @MainActor in
-            guard self.isEnabled else { return }
-            // When Significant Location Changes wakes the app after iOS auto-paused
-            // stationary updates, restart continuous 5m tracking immediately.
-            if self.isPausedBySystem {
-                self.isPausedBySystem = false
-                self.manager.startUpdatingLocation()
+    private enum CaptureState: String {
+        case tracking, stationary, unavailable, insufficientlyInUse, denied, accuracyLimited
+
+        init(_ update: CLLocationUpdate) {
+            if update.authorizationDenied || update.authorizationDeniedGlobally || update.authorizationRestricted {
+                self = .denied
+            } else if update.insufficientlyInUse {
+                self = .insufficientlyInUse
+            } else if update.stationary {
+                self = .stationary
+            } else if update.accuracyLimited {
+                self = .accuracyLimited
+            } else if update.locationUnavailable {
+                self = .unavailable
+            } else {
+                self = .tracking
             }
-            let mode: Trawl_Location_LocationCaptureMode = .passive
-            let battery = UIDevice.current.batteryLevel
-            let hasBattery = battery >= 0
-            for (timestamp, lat, lon, hAcc, alt, vAcc, speed, course) in snapshots {
-                var point = Trawl_Location_LocationPoint()
-                point.recordedAt = Google_Protobuf_Timestamp(date: timestamp)
-                point.latitudeDegrees = lat
-                point.longitudeDegrees = lon
-                point.horizontalAccuracyMeters = hAcc
-                if vAcc >= 0 {
-                    point.altitudeMeters = alt
-                    point.hasAltitude_p = true
-                    point.verticalAccuracyMeters = vAcc
-                }
-                if speed >= 0 {
-                    point.speedMetersPerSecond = speed
-                    point.hasSpeed_p = true
-                }
-                if course >= 0 {
-                    point.courseDegrees = course
-                    point.hasCourse_p = true
-                }
-                point.captureMode = mode
-                point.sourceName = self.deviceName
-                if hasBattery {
-                    point.batteryLevel = Double(battery)
-                    point.hasBatteryLevel_p = true
-                }
-                self.bufferedPoints.append(point)
-            }
-            self.flushBufferIfNeeded(force: false)
         }
     }
 
-    nonisolated public func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
-        guard CLLocationCoordinate2DIsValid(visit.coordinate) else { return }
-        let lat = visit.coordinate.latitude
-        let lon = visit.coordinate.longitude
-        let hAcc = max(visit.horizontalAccuracy, 0)
-        let arrivalDate = visit.arrivalDate
-        let departureDate = visit.departureDate
-        Task { @MainActor in
-            guard self.isEnabled else { return }
-            var protoVisit = Trawl_Location_LocationVisit()
-            // Core Location can revise the coordinate when reporting departure.
-            if arrivalDate != .distantPast {
-                protoVisit.arrivalAt = Google_Protobuf_Timestamp(date: arrivalDate)
-                protoVisit.visitIdentifier = "visit-\(protoVisit.arrivalAt.seconds)-\(protoVisit.arrivalAt.nanos)"
+    private func accept(_ update: CLLocationUpdate) async {
+        let state = CaptureState(update)
+        let changed = state != previousState
+        if changed {
+            if previousState != nil && previousState != .tracking { segment = UUID() }
+            previousState = state
+            Task { await diagnosticLog.record(category: "location", message: "Live updates: \(state.rawValue)") }
+        }
+        let points = update.location.flatMap { locationPoint(from: $0, deviceName: deviceName) }
+        await persist(points: points.map { [$0] } ?? [], flush: changed && state != .tracking)
+    }
+
+    // Significant-change and visit events can arrive independently of the
+    // live sequence. Preserve the observations even while the sequence pauses.
+    public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard isEnabled else { return }
+        let points = locations.compactMap { locationPoint(from: $0, deviceName: deviceName) }
+        Task { await persist(points: points, flush: true) }
+    }
+
+    public func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
+        guard isEnabled, let observation = locationVisit(from: visit, deviceName: deviceName) else { return }
+        Task { await persist(visits: [observation], flush: true) }
+    }
+
+    public func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        let code = (error as NSError).code
+        Task { await diagnosticLog.record(category: "location", message: "Location manager error: \(code)") }
+    }
+
+    private func persist(
+        points: [Trawl_Location_LocationPoint] = [],
+        visits: [Trawl_Location_LocationVisit] = [],
+        flush: Bool
+    ) async {
+        if !points.isEmpty || !visits.isEmpty {
+            var observations = Trawl_Location_LocationExportBatch()
+            observations.deviceName = deviceName
+            observations.points = points
+            for index in observations.points.indices {
+                observations.points[index].trackSegmentIdentifier = segment.uuidString
             }
-            if departureDate != .distantFuture {
-                protoVisit.departureAt = Google_Protobuf_Timestamp(date: departureDate)
-                if !protoVisit.hasArrivalAt {
-                    protoVisit.visitIdentifier = "departure-\(protoVisit.departureAt.seconds)-\(protoVisit.departureAt.nanos)"
-                }
+            observations.visits = visits
+            do {
+                try await outbox.saveLocationObservations(observations)
+                observationsSinceUpload += points.count + visits.count
+            } catch {
+                await diagnosticLog.record(category: "location", message: "Local write failed: \((error as NSError).code)")
+                requestUpload()
+                return
             }
-            protoVisit.latitudeDegrees = lat
-            protoVisit.longitudeDegrees = lon
-            protoVisit.horizontalAccuracyMeters = hAcc
-            protoVisit.sourceName = self.deviceName
-            self.bufferedVisits.append(protoVisit)
-            // Departure from a visit also wakes passive 5m tracking immediately.
-            if departureDate != .distantFuture {
-                self.isPausedBySystem = false
-                self.manager.startUpdatingLocation()
-            }
-            self.flushBufferIfNeeded(force: true)
+        }
+        // The thresholds only govern radio use. Every callback is already
+        // committed and can also drain on reconnection or app lifecycle events.
+        let elapsed = lastUploadAttempt.map { $0.duration(to: .now) >= .seconds(60) } ?? true
+        if observationsSinceUpload > 0 && (flush || observationsSinceUpload >= 20 || elapsed) {
+            requestUpload()
         }
     }
 
-    nonisolated public func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {
-        Task { @MainActor in
-            self.isPausedBySystem = true
-            self.flushBufferIfNeeded(force: true)
-        }
-    }
-
-    nonisolated public func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        // Ignore transient kCLErrorLocationUnknown; CoreLocation retries automatically.
+    private func requestUpload() {
+        lastUploadAttempt = .now
+        observationsSinceUpload = 0
+        onUploadDue()
     }
 }
 #endif

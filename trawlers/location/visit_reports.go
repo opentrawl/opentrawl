@@ -25,8 +25,9 @@ func sameCoreLocationVisit(open, completed storedLocationVisit) bool {
 	// A revised arrival can move by one second, including submillisecond
 	// rounding. Require overlapping reported accuracy circles as well.
 	delta := open.visit.GetArrivalAt().AsTime().Sub(completed.visit.GetArrivalAt().AsTime()).Abs()
-	return delta <= time.Second+time.Millisecond && open.horizontalAccuracyMeters > 0 && completed.horizontalAccuracyMeters > 0 &&
-		haversineDistanceMeters(open.latitudeDegrees, open.longitudeDegrees, completed.latitudeDegrees, completed.longitudeDegrees) <= open.horizontalAccuracyMeters+completed.horizontalAccuracyMeters
+	return delta <= time.Second+time.Millisecond && open.horizontalAccuracyMeters.Valid && completed.horizontalAccuracyMeters.Valid &&
+		open.horizontalAccuracyMeters.Float64 >= 0 && completed.horizontalAccuracyMeters.Float64 >= 0 &&
+		haversineDistanceMeters(open.latitudeDegrees, open.longitudeDegrees, completed.latitudeDegrees, completed.longitudeDegrees) <= open.horizontalAccuracyMeters.Float64+completed.horizontalAccuracyMeters.Float64
 }
 
 // Resolve complementary observations after the entire import, independent of

@@ -20,6 +20,7 @@
     <key>BGTaskSchedulerPermittedIdentifiers</key>
     <array>
         <string>org.opentrawl.ios.sync</string>
+        <string>org.opentrawl.ios.upload</string>
         <string>org.opentrawl.ios.work.*</string>
     </array>
     <key>UIBackgroundModes</key>

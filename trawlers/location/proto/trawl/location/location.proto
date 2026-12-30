@@ -23,14 +23,17 @@ enum LocationCaptureMode {
 
 // LocationPoint is one observed geographic fix from iPhone CoreLocation, a
 // filming walk recording, a Dawarich export, or a GPX route.
+// Missing accuracy means the source supplied no estimate. A negative
+// accuracy marks the corresponding measurement invalid in Core Location.
+// Keep both distinct from an explicitly reported zero.
 message LocationPoint {
   google.protobuf.Timestamp recorded_at = 1;
   double latitude_degrees = 2;
   double longitude_degrees = 3;
   double altitude_meters = 4;
   bool has_altitude = 5;
-  double horizontal_accuracy_meters = 6;
-  double vertical_accuracy_meters = 7;
+  optional double horizontal_accuracy_meters = 6;
+  optional double vertical_accuracy_meters = 7;
   double speed_meters_per_second = 8;
   bool has_speed = 9;
   double course_degrees = 10;
@@ -43,6 +46,14 @@ message LocationPoint {
   string locality = 17;
   string country = 18;
   string place_name = 19;
+  optional double speed_accuracy_meters_per_second = 20;
+  optional double course_accuracy_degrees = 21;
+  optional double ellipsoidal_altitude_meters = 22;
+  optional int64 floor_level = 23;
+  optional bool is_simulated_by_software = 24;
+  optional bool is_produced_by_accessory = 25;
+  string track_segment_identifier = 26;
+  google.protobuf.Timestamp callback_received_at = 27;
 }
 
 // LocationVisit is one observed stay at a place reported by iOS CLVisit or a
@@ -53,11 +64,12 @@ message LocationVisit {
   google.protobuf.Timestamp departure_at = 3;
   double latitude_degrees = 4;
   double longitude_degrees = 5;
-  double horizontal_accuracy_meters = 6;
+  optional double horizontal_accuracy_meters = 6;
   string place_name = 7;
   string locality = 8;
   string country = 9;
   string source_name = 10;
+  google.protobuf.Timestamp callback_received_at = 11;
 }
 
 // LocationExportBatch is one immutable export batch staged over HTTP ingest or

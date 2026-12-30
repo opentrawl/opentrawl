@@ -87,29 +87,40 @@ func (LocationCaptureMode) EnumDescriptor() ([]byte, []int) {
 
 // LocationPoint is one observed geographic fix from iPhone CoreLocation, a
 // filming walk recording, a Dawarich export, or a GPX route.
+// Missing accuracy means the source supplied no estimate. A negative
+// accuracy marks the corresponding measurement invalid in Core Location.
+// Keep both distinct from an explicitly reported zero.
 type LocationPoint struct {
-	state                    protoimpl.MessageState `protogen:"open.v1"`
-	RecordedAt               *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=recorded_at,json=recordedAt,proto3" json:"recorded_at,omitempty"`
-	LatitudeDegrees          float64                `protobuf:"fixed64,2,opt,name=latitude_degrees,json=latitudeDegrees,proto3" json:"latitude_degrees,omitempty"`
-	LongitudeDegrees         float64                `protobuf:"fixed64,3,opt,name=longitude_degrees,json=longitudeDegrees,proto3" json:"longitude_degrees,omitempty"`
-	AltitudeMeters           float64                `protobuf:"fixed64,4,opt,name=altitude_meters,json=altitudeMeters,proto3" json:"altitude_meters,omitempty"`
-	HasAltitude              bool                   `protobuf:"varint,5,opt,name=has_altitude,json=hasAltitude,proto3" json:"has_altitude,omitempty"`
-	HorizontalAccuracyMeters float64                `protobuf:"fixed64,6,opt,name=horizontal_accuracy_meters,json=horizontalAccuracyMeters,proto3" json:"horizontal_accuracy_meters,omitempty"`
-	VerticalAccuracyMeters   float64                `protobuf:"fixed64,7,opt,name=vertical_accuracy_meters,json=verticalAccuracyMeters,proto3" json:"vertical_accuracy_meters,omitempty"`
-	SpeedMetersPerSecond     float64                `protobuf:"fixed64,8,opt,name=speed_meters_per_second,json=speedMetersPerSecond,proto3" json:"speed_meters_per_second,omitempty"`
-	HasSpeed                 bool                   `protobuf:"varint,9,opt,name=has_speed,json=hasSpeed,proto3" json:"has_speed,omitempty"`
-	CourseDegrees            float64                `protobuf:"fixed64,10,opt,name=course_degrees,json=courseDegrees,proto3" json:"course_degrees,omitempty"`
-	HasCourse                bool                   `protobuf:"varint,11,opt,name=has_course,json=hasCourse,proto3" json:"has_course,omitempty"`
-	CaptureMode              LocationCaptureMode    `protobuf:"varint,12,opt,name=capture_mode,json=captureMode,proto3,enum=trawl.location.LocationCaptureMode" json:"capture_mode,omitempty"`
-	SourceName               string                 `protobuf:"bytes,13,opt,name=source_name,json=sourceName,proto3" json:"source_name,omitempty"`
-	MotionActivity           string                 `protobuf:"bytes,14,opt,name=motion_activity,json=motionActivity,proto3" json:"motion_activity,omitempty"`
-	BatteryLevel             float64                `protobuf:"fixed64,15,opt,name=battery_level,json=batteryLevel,proto3" json:"battery_level,omitempty"`
-	HasBatteryLevel          bool                   `protobuf:"varint,16,opt,name=has_battery_level,json=hasBatteryLevel,proto3" json:"has_battery_level,omitempty"`
-	Locality                 string                 `protobuf:"bytes,17,opt,name=locality,proto3" json:"locality,omitempty"`
-	Country                  string                 `protobuf:"bytes,18,opt,name=country,proto3" json:"country,omitempty"`
-	PlaceName                string                 `protobuf:"bytes,19,opt,name=place_name,json=placeName,proto3" json:"place_name,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	state                        protoimpl.MessageState `protogen:"open.v1"`
+	RecordedAt                   *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=recorded_at,json=recordedAt,proto3" json:"recorded_at,omitempty"`
+	LatitudeDegrees              float64                `protobuf:"fixed64,2,opt,name=latitude_degrees,json=latitudeDegrees,proto3" json:"latitude_degrees,omitempty"`
+	LongitudeDegrees             float64                `protobuf:"fixed64,3,opt,name=longitude_degrees,json=longitudeDegrees,proto3" json:"longitude_degrees,omitempty"`
+	AltitudeMeters               float64                `protobuf:"fixed64,4,opt,name=altitude_meters,json=altitudeMeters,proto3" json:"altitude_meters,omitempty"`
+	HasAltitude                  bool                   `protobuf:"varint,5,opt,name=has_altitude,json=hasAltitude,proto3" json:"has_altitude,omitempty"`
+	HorizontalAccuracyMeters     *float64               `protobuf:"fixed64,6,opt,name=horizontal_accuracy_meters,json=horizontalAccuracyMeters,proto3,oneof" json:"horizontal_accuracy_meters,omitempty"`
+	VerticalAccuracyMeters       *float64               `protobuf:"fixed64,7,opt,name=vertical_accuracy_meters,json=verticalAccuracyMeters,proto3,oneof" json:"vertical_accuracy_meters,omitempty"`
+	SpeedMetersPerSecond         float64                `protobuf:"fixed64,8,opt,name=speed_meters_per_second,json=speedMetersPerSecond,proto3" json:"speed_meters_per_second,omitempty"`
+	HasSpeed                     bool                   `protobuf:"varint,9,opt,name=has_speed,json=hasSpeed,proto3" json:"has_speed,omitempty"`
+	CourseDegrees                float64                `protobuf:"fixed64,10,opt,name=course_degrees,json=courseDegrees,proto3" json:"course_degrees,omitempty"`
+	HasCourse                    bool                   `protobuf:"varint,11,opt,name=has_course,json=hasCourse,proto3" json:"has_course,omitempty"`
+	CaptureMode                  LocationCaptureMode    `protobuf:"varint,12,opt,name=capture_mode,json=captureMode,proto3,enum=trawl.location.LocationCaptureMode" json:"capture_mode,omitempty"`
+	SourceName                   string                 `protobuf:"bytes,13,opt,name=source_name,json=sourceName,proto3" json:"source_name,omitempty"`
+	MotionActivity               string                 `protobuf:"bytes,14,opt,name=motion_activity,json=motionActivity,proto3" json:"motion_activity,omitempty"`
+	BatteryLevel                 float64                `protobuf:"fixed64,15,opt,name=battery_level,json=batteryLevel,proto3" json:"battery_level,omitempty"`
+	HasBatteryLevel              bool                   `protobuf:"varint,16,opt,name=has_battery_level,json=hasBatteryLevel,proto3" json:"has_battery_level,omitempty"`
+	Locality                     string                 `protobuf:"bytes,17,opt,name=locality,proto3" json:"locality,omitempty"`
+	Country                      string                 `protobuf:"bytes,18,opt,name=country,proto3" json:"country,omitempty"`
+	PlaceName                    string                 `protobuf:"bytes,19,opt,name=place_name,json=placeName,proto3" json:"place_name,omitempty"`
+	SpeedAccuracyMetersPerSecond *float64               `protobuf:"fixed64,20,opt,name=speed_accuracy_meters_per_second,json=speedAccuracyMetersPerSecond,proto3,oneof" json:"speed_accuracy_meters_per_second,omitempty"`
+	CourseAccuracyDegrees        *float64               `protobuf:"fixed64,21,opt,name=course_accuracy_degrees,json=courseAccuracyDegrees,proto3,oneof" json:"course_accuracy_degrees,omitempty"`
+	EllipsoidalAltitudeMeters    *float64               `protobuf:"fixed64,22,opt,name=ellipsoidal_altitude_meters,json=ellipsoidalAltitudeMeters,proto3,oneof" json:"ellipsoidal_altitude_meters,omitempty"`
+	FloorLevel                   *int64                 `protobuf:"varint,23,opt,name=floor_level,json=floorLevel,proto3,oneof" json:"floor_level,omitempty"`
+	IsSimulatedBySoftware        *bool                  `protobuf:"varint,24,opt,name=is_simulated_by_software,json=isSimulatedBySoftware,proto3,oneof" json:"is_simulated_by_software,omitempty"`
+	IsProducedByAccessory        *bool                  `protobuf:"varint,25,opt,name=is_produced_by_accessory,json=isProducedByAccessory,proto3,oneof" json:"is_produced_by_accessory,omitempty"`
+	TrackSegmentIdentifier       string                 `protobuf:"bytes,26,opt,name=track_segment_identifier,json=trackSegmentIdentifier,proto3" json:"track_segment_identifier,omitempty"`
+	CallbackReceivedAt           *timestamppb.Timestamp `protobuf:"bytes,27,opt,name=callback_received_at,json=callbackReceivedAt,proto3" json:"callback_received_at,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *LocationPoint) Reset() {
@@ -178,15 +189,15 @@ func (x *LocationPoint) GetHasAltitude() bool {
 }
 
 func (x *LocationPoint) GetHorizontalAccuracyMeters() float64 {
-	if x != nil {
-		return x.HorizontalAccuracyMeters
+	if x != nil && x.HorizontalAccuracyMeters != nil {
+		return *x.HorizontalAccuracyMeters
 	}
 	return 0
 }
 
 func (x *LocationPoint) GetVerticalAccuracyMeters() float64 {
-	if x != nil {
-		return x.VerticalAccuracyMeters
+	if x != nil && x.VerticalAccuracyMeters != nil {
+		return *x.VerticalAccuracyMeters
 	}
 	return 0
 }
@@ -275,6 +286,62 @@ func (x *LocationPoint) GetPlaceName() string {
 	return ""
 }
 
+func (x *LocationPoint) GetSpeedAccuracyMetersPerSecond() float64 {
+	if x != nil && x.SpeedAccuracyMetersPerSecond != nil {
+		return *x.SpeedAccuracyMetersPerSecond
+	}
+	return 0
+}
+
+func (x *LocationPoint) GetCourseAccuracyDegrees() float64 {
+	if x != nil && x.CourseAccuracyDegrees != nil {
+		return *x.CourseAccuracyDegrees
+	}
+	return 0
+}
+
+func (x *LocationPoint) GetEllipsoidalAltitudeMeters() float64 {
+	if x != nil && x.EllipsoidalAltitudeMeters != nil {
+		return *x.EllipsoidalAltitudeMeters
+	}
+	return 0
+}
+
+func (x *LocationPoint) GetFloorLevel() int64 {
+	if x != nil && x.FloorLevel != nil {
+		return *x.FloorLevel
+	}
+	return 0
+}
+
+func (x *LocationPoint) GetIsSimulatedBySoftware() bool {
+	if x != nil && x.IsSimulatedBySoftware != nil {
+		return *x.IsSimulatedBySoftware
+	}
+	return false
+}
+
+func (x *LocationPoint) GetIsProducedByAccessory() bool {
+	if x != nil && x.IsProducedByAccessory != nil {
+		return *x.IsProducedByAccessory
+	}
+	return false
+}
+
+func (x *LocationPoint) GetTrackSegmentIdentifier() string {
+	if x != nil {
+		return x.TrackSegmentIdentifier
+	}
+	return ""
+}
+
+func (x *LocationPoint) GetCallbackReceivedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CallbackReceivedAt
+	}
+	return nil
+}
+
 // LocationVisit is one observed stay at a place reported by iOS CLVisit or a
 // compatible visit source.
 type LocationVisit struct {
@@ -284,11 +351,12 @@ type LocationVisit struct {
 	DepartureAt              *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=departure_at,json=departureAt,proto3" json:"departure_at,omitempty"`
 	LatitudeDegrees          float64                `protobuf:"fixed64,4,opt,name=latitude_degrees,json=latitudeDegrees,proto3" json:"latitude_degrees,omitempty"`
 	LongitudeDegrees         float64                `protobuf:"fixed64,5,opt,name=longitude_degrees,json=longitudeDegrees,proto3" json:"longitude_degrees,omitempty"`
-	HorizontalAccuracyMeters float64                `protobuf:"fixed64,6,opt,name=horizontal_accuracy_meters,json=horizontalAccuracyMeters,proto3" json:"horizontal_accuracy_meters,omitempty"`
+	HorizontalAccuracyMeters *float64               `protobuf:"fixed64,6,opt,name=horizontal_accuracy_meters,json=horizontalAccuracyMeters,proto3,oneof" json:"horizontal_accuracy_meters,omitempty"`
 	PlaceName                string                 `protobuf:"bytes,7,opt,name=place_name,json=placeName,proto3" json:"place_name,omitempty"`
 	Locality                 string                 `protobuf:"bytes,8,opt,name=locality,proto3" json:"locality,omitempty"`
 	Country                  string                 `protobuf:"bytes,9,opt,name=country,proto3" json:"country,omitempty"`
 	SourceName               string                 `protobuf:"bytes,10,opt,name=source_name,json=sourceName,proto3" json:"source_name,omitempty"`
+	CallbackReceivedAt       *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=callback_received_at,json=callbackReceivedAt,proto3" json:"callback_received_at,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -359,8 +427,8 @@ func (x *LocationVisit) GetLongitudeDegrees() float64 {
 }
 
 func (x *LocationVisit) GetHorizontalAccuracyMeters() float64 {
-	if x != nil {
-		return x.HorizontalAccuracyMeters
+	if x != nil && x.HorizontalAccuracyMeters != nil {
+		return *x.HorizontalAccuracyMeters
 	}
 	return 0
 }
@@ -391,6 +459,13 @@ func (x *LocationVisit) GetSourceName() string {
 		return x.SourceName
 	}
 	return ""
+}
+
+func (x *LocationVisit) GetCallbackReceivedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CallbackReceivedAt
+	}
+	return nil
 }
 
 // LocationExportBatch is one immutable export batch staged over HTTP ingest or
@@ -569,16 +644,16 @@ var File_trawl_location_location_proto protoreflect.FileDescriptor
 
 const file_trawl_location_location_proto_rawDesc = "" +
 	"\n" +
-	"\x1dtrawl/location/location.proto\x12\x0etrawl.location\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dtrawl/identity/identity.proto\"\xba\x06\n" +
+	"\x1dtrawl/location/location.proto\x12\x0etrawl.location\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dtrawl/identity/identity.proto\"\xa4\f\n" +
 	"\rLocationPoint\x12;\n" +
 	"\vrecorded_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"recordedAt\x12)\n" +
 	"\x10latitude_degrees\x18\x02 \x01(\x01R\x0flatitudeDegrees\x12+\n" +
 	"\x11longitude_degrees\x18\x03 \x01(\x01R\x10longitudeDegrees\x12'\n" +
 	"\x0faltitude_meters\x18\x04 \x01(\x01R\x0ealtitudeMeters\x12!\n" +
-	"\fhas_altitude\x18\x05 \x01(\bR\vhasAltitude\x12<\n" +
-	"\x1ahorizontal_accuracy_meters\x18\x06 \x01(\x01R\x18horizontalAccuracyMeters\x128\n" +
-	"\x18vertical_accuracy_meters\x18\a \x01(\x01R\x16verticalAccuracyMeters\x125\n" +
+	"\fhas_altitude\x18\x05 \x01(\bR\vhasAltitude\x12A\n" +
+	"\x1ahorizontal_accuracy_meters\x18\x06 \x01(\x01H\x00R\x18horizontalAccuracyMeters\x88\x01\x01\x12=\n" +
+	"\x18vertical_accuracy_meters\x18\a \x01(\x01H\x01R\x16verticalAccuracyMeters\x88\x01\x01\x125\n" +
 	"\x17speed_meters_per_second\x18\b \x01(\x01R\x14speedMetersPerSecond\x12\x1b\n" +
 	"\thas_speed\x18\t \x01(\bR\bhasSpeed\x12%\n" +
 	"\x0ecourse_degrees\x18\n" +
@@ -594,22 +669,41 @@ const file_trawl_location_location_proto_rawDesc = "" +
 	"\blocality\x18\x11 \x01(\tR\blocality\x12\x18\n" +
 	"\acountry\x18\x12 \x01(\tR\acountry\x12\x1d\n" +
 	"\n" +
-	"place_name\x18\x13 \x01(\tR\tplaceName\"\xc0\x03\n" +
+	"place_name\x18\x13 \x01(\tR\tplaceName\x12K\n" +
+	" speed_accuracy_meters_per_second\x18\x14 \x01(\x01H\x02R\x1cspeedAccuracyMetersPerSecond\x88\x01\x01\x12;\n" +
+	"\x17course_accuracy_degrees\x18\x15 \x01(\x01H\x03R\x15courseAccuracyDegrees\x88\x01\x01\x12C\n" +
+	"\x1bellipsoidal_altitude_meters\x18\x16 \x01(\x01H\x04R\x19ellipsoidalAltitudeMeters\x88\x01\x01\x12$\n" +
+	"\vfloor_level\x18\x17 \x01(\x03H\x05R\n" +
+	"floorLevel\x88\x01\x01\x12<\n" +
+	"\x18is_simulated_by_software\x18\x18 \x01(\bH\x06R\x15isSimulatedBySoftware\x88\x01\x01\x12<\n" +
+	"\x18is_produced_by_accessory\x18\x19 \x01(\bH\aR\x15isProducedByAccessory\x88\x01\x01\x128\n" +
+	"\x18track_segment_identifier\x18\x1a \x01(\tR\x16trackSegmentIdentifier\x12L\n" +
+	"\x14callback_received_at\x18\x1b \x01(\v2\x1a.google.protobuf.TimestampR\x12callbackReceivedAtB\x1d\n" +
+	"\x1b_horizontal_accuracy_metersB\x1b\n" +
+	"\x19_vertical_accuracy_metersB#\n" +
+	"!_speed_accuracy_meters_per_secondB\x1a\n" +
+	"\x18_course_accuracy_degreesB\x1e\n" +
+	"\x1c_ellipsoidal_altitude_metersB\x0e\n" +
+	"\f_floor_levelB\x1b\n" +
+	"\x19_is_simulated_by_softwareB\x1b\n" +
+	"\x19_is_produced_by_accessory\"\xb2\x04\n" +
 	"\rLocationVisit\x12)\n" +
 	"\x10visit_identifier\x18\x01 \x01(\tR\x0fvisitIdentifier\x129\n" +
 	"\n" +
 	"arrival_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\tarrivalAt\x12=\n" +
 	"\fdeparture_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\vdepartureAt\x12)\n" +
 	"\x10latitude_degrees\x18\x04 \x01(\x01R\x0flatitudeDegrees\x12+\n" +
-	"\x11longitude_degrees\x18\x05 \x01(\x01R\x10longitudeDegrees\x12<\n" +
-	"\x1ahorizontal_accuracy_meters\x18\x06 \x01(\x01R\x18horizontalAccuracyMeters\x12\x1d\n" +
+	"\x11longitude_degrees\x18\x05 \x01(\x01R\x10longitudeDegrees\x12A\n" +
+	"\x1ahorizontal_accuracy_meters\x18\x06 \x01(\x01H\x00R\x18horizontalAccuracyMeters\x88\x01\x01\x12\x1d\n" +
 	"\n" +
 	"place_name\x18\a \x01(\tR\tplaceName\x12\x1a\n" +
 	"\blocality\x18\b \x01(\tR\blocality\x12\x18\n" +
 	"\acountry\x18\t \x01(\tR\acountry\x12\x1f\n" +
 	"\vsource_name\x18\n" +
 	" \x01(\tR\n" +
-	"sourceName\"\xdf\x02\n" +
+	"sourceName\x12L\n" +
+	"\x14callback_received_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\x12callbackReceivedAtB\x1d\n" +
+	"\x1b_horizontal_accuracy_meters\"\xdf\x02\n" +
 	"\x13LocationExportBatch\x126\n" +
 	"\x17client_batch_identifier\x18\x01 \x01(\tR\x15clientBatchIdentifier\x12\x1f\n" +
 	"\vdevice_name\x18\x02 \x01(\tR\n" +
@@ -660,19 +754,21 @@ var file_trawl_location_location_proto_goTypes = []any{
 var file_trawl_location_location_proto_depIdxs = []int32{
 	5,  // 0: trawl.location.LocationPoint.recorded_at:type_name -> google.protobuf.Timestamp
 	0,  // 1: trawl.location.LocationPoint.capture_mode:type_name -> trawl.location.LocationCaptureMode
-	5,  // 2: trawl.location.LocationVisit.arrival_at:type_name -> google.protobuf.Timestamp
-	5,  // 3: trawl.location.LocationVisit.departure_at:type_name -> google.protobuf.Timestamp
-	5,  // 4: trawl.location.LocationExportBatch.exported_at:type_name -> google.protobuf.Timestamp
-	1,  // 5: trawl.location.LocationExportBatch.points:type_name -> trawl.location.LocationPoint
-	2,  // 6: trawl.location.LocationExportBatch.visits:type_name -> trawl.location.LocationVisit
-	6,  // 7: trawl.location.LocationExportBatch.log_position:type_name -> trawl.identity.MobileLogPosition
-	5,  // 8: trawl.location.LocationBatchIngestResponse.received_at:type_name -> google.protobuf.Timestamp
-	6,  // 9: trawl.location.LocationBatchIngestResponse.log_position:type_name -> trawl.identity.MobileLogPosition
-	10, // [10:10] is the sub-list for method output_type
-	10, // [10:10] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	5,  // 2: trawl.location.LocationPoint.callback_received_at:type_name -> google.protobuf.Timestamp
+	5,  // 3: trawl.location.LocationVisit.arrival_at:type_name -> google.protobuf.Timestamp
+	5,  // 4: trawl.location.LocationVisit.departure_at:type_name -> google.protobuf.Timestamp
+	5,  // 5: trawl.location.LocationVisit.callback_received_at:type_name -> google.protobuf.Timestamp
+	5,  // 6: trawl.location.LocationExportBatch.exported_at:type_name -> google.protobuf.Timestamp
+	1,  // 7: trawl.location.LocationExportBatch.points:type_name -> trawl.location.LocationPoint
+	2,  // 8: trawl.location.LocationExportBatch.visits:type_name -> trawl.location.LocationVisit
+	6,  // 9: trawl.location.LocationExportBatch.log_position:type_name -> trawl.identity.MobileLogPosition
+	5,  // 10: trawl.location.LocationBatchIngestResponse.received_at:type_name -> google.protobuf.Timestamp
+	6,  // 11: trawl.location.LocationBatchIngestResponse.log_position:type_name -> trawl.identity.MobileLogPosition
+	12, // [12:12] is the sub-list for method output_type
+	12, // [12:12] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_trawl_location_location_proto_init() }
@@ -680,6 +776,8 @@ func file_trawl_location_location_proto_init() {
 	if File_trawl_location_location_proto != nil {
 		return
 	}
+	file_trawl_location_location_proto_msgTypes[0].OneofWrappers = []any{}
+	file_trawl_location_location_proto_msgTypes[1].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

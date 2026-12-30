@@ -10,16 +10,14 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit"
 )
 
-const defaultTrackMaxAccuracyMeters = 65.0
-
 // locationDailyRollup summarizes one calendar day of archived points and
 // visits so daily listings, `trawl open location:day/YYYY-MM-DD`, and core
 // index.db expose bounded human-readable facts without indexing raw GPS ticks.
 type locationDailyRollup struct {
-	calendarDate        string
-	pointCount          uint64
-	filteredPointCount  uint64
-	distanceMeters      float64
+	calendarDate string
+	locationTrackSelectionCounts
+	filteredPointCount uint64
+	locationTrackCoverage
 	hasBounds           bool
 	minLatitudeDegrees  float64
 	maxLatitudeDegrees  float64
@@ -54,14 +52,6 @@ func (d locationDailyRollup) primaryPlaceHeadline() string {
 	return strings.Join(parts, " · ")
 }
 
-type dailyRollupTrackPoint struct {
-	recordedUnix             int64
-	latitudeDegrees          float64
-	longitudeDegrees         float64
-	horizontalAccuracyMeters float64
-	captureMode              locationCaptureModeKey
-}
-
 type dailyRollupAccumulator struct {
 	rollup      locationDailyRollup
 	modeSet     map[locationCaptureModeKey]struct{}
@@ -70,13 +60,9 @@ type dailyRollupAccumulator struct {
 	localitySet map[string]struct{}
 	countrySet  map[string]struct{}
 
-	// Streaming single-second deduplication and Haversine accumulation for
-	// points arriving ordered by recorded_unix ASC within one calendar day.
-	hasPreviousCommittedPoint bool
-	previousCommittedLat      float64
-	previousCommittedLon      float64
-	hasPendingSecondPoint     bool
-	pendingSecondPoint        dailyRollupTrackPoint
+	previousPoint storedLocationPoint
+	pendingPoint  storedLocationPoint
+	segments      locationSourceSegments
 }
 
 func newDailyRollupAccumulator(calendarDate string) *dailyRollupAccumulator {
@@ -88,6 +74,7 @@ func newDailyRollupAccumulator(calendarDate string) *dailyRollupAccumulator {
 			minLongitudeDegrees: math.MaxFloat64,
 			maxLongitudeDegrees: -math.MaxFloat64,
 		},
+		segments:    make(locationSourceSegments),
 		modeSet:     map[locationCaptureModeKey]struct{}{},
 		sourceSet:   map[string]struct{}{},
 		placeSet:    map[string]struct{}{},
@@ -101,18 +88,10 @@ func (acc *dailyRollupAccumulator) addCoordinate(lat, lon float64) {
 		return
 	}
 	acc.rollup.hasBounds = true
-	if lat < acc.rollup.minLatitudeDegrees {
-		acc.rollup.minLatitudeDegrees = lat
-	}
-	if lat > acc.rollup.maxLatitudeDegrees {
-		acc.rollup.maxLatitudeDegrees = lat
-	}
-	if lon < acc.rollup.minLongitudeDegrees {
-		acc.rollup.minLongitudeDegrees = lon
-	}
-	if lon > acc.rollup.maxLongitudeDegrees {
-		acc.rollup.maxLongitudeDegrees = lon
-	}
+	acc.rollup.minLatitudeDegrees = min(acc.rollup.minLatitudeDegrees, lat)
+	acc.rollup.maxLatitudeDegrees = max(acc.rollup.maxLatitudeDegrees, lat)
+	acc.rollup.minLongitudeDegrees = min(acc.rollup.minLongitudeDegrees, lon)
+	acc.rollup.maxLongitudeDegrees = max(acc.rollup.maxLongitudeDegrees, lon)
 }
 
 func (acc *dailyRollupAccumulator) addPlaceMetadata(placeName, locality, country, sourceName string) {
@@ -130,79 +109,40 @@ func (acc *dailyRollupAccumulator) addPlaceMetadata(placeName, locality, country
 	}
 }
 
-func (acc *dailyRollupAccumulator) addPoint(
-	recordedUnix int64,
-	latitudeDegrees float64,
-	longitudeDegrees float64,
-	horizontalAccuracyMeters float64,
-	captureMode locationCaptureModeKey,
-	sourceName string,
-	locality string,
-	country string,
-	placeName string,
-) {
-	acc.rollup.pointCount++
-	if acc.rollup.firstPointUnix == 0 || recordedUnix < acc.rollup.firstPointUnix {
-		acc.rollup.firstPointUnix = recordedUnix
+func (acc *dailyRollupAccumulator) addPoint(pt storedLocationPoint) {
+	if acc.rollup.firstPointUnix == 0 {
+		acc.rollup.firstPointUnix = pt.recordedUnix
 	}
-	if recordedUnix > acc.rollup.lastPointUnix {
-		acc.rollup.lastPointUnix = recordedUnix
+	acc.rollup.lastPointUnix = pt.recordedUnix
+	acc.modeSet[pt.captureMode] = struct{}{}
+	acc.addPlaceMetadata(pt.placeName, pt.locality, pt.country, pt.sourceName)
+	if !pt.horizontalAccuracyMeters.Valid || pt.horizontalAccuracyMeters.Float64 >= 0 {
+		acc.addCoordinate(pt.latitudeDegrees, pt.longitudeDegrees)
 	}
-	acc.modeSet[captureMode] = struct{}{}
-	acc.addPlaceMetadata(placeName, locality, country, sourceName)
-	if horizontalAccuracyMeters <= defaultTrackMaxAccuracyMeters {
-		acc.addCoordinate(latitudeDegrees, longitudeDegrees)
-		acc.addFilteredTrackPoint(dailyRollupTrackPoint{
-			recordedUnix:             recordedUnix,
-			latitudeDegrees:          latitudeDegrees,
-			longitudeDegrees:         longitudeDegrees,
-			horizontalAccuracyMeters: horizontalAccuracyMeters,
-			captureMode:              captureMode,
-		})
-	} else if !acc.rollup.hasBounds {
-		acc.addCoordinate(latitudeDegrees, longitudeDegrees)
-	}
-}
-
-func (acc *dailyRollupAccumulator) addFilteredTrackPoint(candidate dailyRollupTrackPoint) {
-	if !acc.hasPendingSecondPoint {
-		acc.pendingSecondPoint = candidate
-		acc.hasPendingSecondPoint = true
+	if !acc.rollup.accepts(pt, defaultLocationTrackAccuracy) {
 		return
 	}
-	if acc.pendingSecondPoint.recordedUnix == candidate.recordedUnix {
-		if trackPointFixShouldReplace(
-			acc.pendingSecondPoint.horizontalAccuracyMeters,
-			acc.pendingSecondPoint.captureMode,
-			candidate.horizontalAccuracyMeters,
-			candidate.captureMode,
-		) {
-			acc.pendingSecondPoint = candidate
+	if acc.pendingPoint.recordedUnix == pt.recordedUnix {
+		acc.rollup.collapsedDuplicateTimestampCount++
+		if trackPointShouldReplace(acc.pendingPoint, pt) {
+			acc.pendingPoint = pt
 		}
 		return
 	}
 	acc.commitPendingSecondPoint()
-	acc.pendingSecondPoint = candidate
-	acc.hasPendingSecondPoint = true
+	acc.pendingPoint = pt
 }
 
 func (acc *dailyRollupAccumulator) commitPendingSecondPoint() {
-	if !acc.hasPendingSecondPoint {
+	if acc.pendingPoint.recordedUnix == 0 {
 		return
 	}
 	acc.rollup.filteredPointCount++
-	if acc.hasPreviousCommittedPoint {
-		acc.rollup.distanceMeters += haversineDistanceMeters(
-			acc.previousCommittedLat,
-			acc.previousCommittedLon,
-			acc.pendingSecondPoint.latitudeDegrees,
-			acc.pendingSecondPoint.longitudeDegrees,
-		)
+	newSegment := acc.segments.startsNewSegment(acc.pendingPoint)
+	if acc.previousPoint.recordedUnix != 0 {
+		acc.rollup.addInterval(acc.previousPoint, acc.pendingPoint, newSegment)
 	}
-	acc.previousCommittedLat = acc.pendingSecondPoint.latitudeDegrees
-	acc.previousCommittedLon = acc.pendingSecondPoint.longitudeDegrees
-	acc.hasPreviousCommittedPoint = true
-	acc.hasPendingSecondPoint = false
+	acc.previousPoint = acc.pendingPoint
 }
 
 func (acc *dailyRollupAccumulator) addVisit(visit storedLocationVisit) {
@@ -214,22 +154,28 @@ func (acc *dailyRollupAccumulator) addVisit(visit storedLocationVisit) {
 func (acc *dailyRollupAccumulator) finalize() locationDailyRollup {
 	acc.commitPendingSecondPoint()
 	r := acc.rollup
-	for mode := range acc.modeSet {
-		r.captureModes = append(r.captureModes, mode)
-	}
-	sort.Slice(r.captureModes, func(i, j int) bool {
-		pi := locationCaptureModeTrackPriority(r.captureModes[i])
-		pj := locationCaptureModeTrackPriority(r.captureModes[j])
-		if pi != pj {
-			return pi > pj
-		}
-		return r.captureModes[i] < r.captureModes[j]
-	})
+	r.captureModes = sortedLocationCaptureModes(acc.modeSet)
 	r.sources = sortedStringKeys(acc.sourceSet)
 	r.places = sortedStringKeys(acc.placeSet)
 	r.localities = sortedStringKeys(acc.localitySet)
 	r.countries = sortedStringKeys(acc.countrySet)
 	return r
+}
+
+func sortedLocationCaptureModes(modeSet map[locationCaptureModeKey]struct{}) []locationCaptureModeKey {
+	var modes []locationCaptureModeKey
+	for mode := range modeSet {
+		modes = append(modes, mode)
+	}
+	sort.Slice(modes, func(i, j int) bool {
+		pi := locationCaptureModeTrackPriority(modes[i])
+		pj := locationCaptureModeTrackPriority(modes[j])
+		if pi != pj {
+			return pi > pj
+		}
+		return modes[i] < modes[j]
+	})
+	return modes
 }
 
 func sortedStringKeys(set map[string]struct{}) []string {
@@ -355,15 +301,13 @@ func readLocationDailyRollups(ctx context.Context, db locationSQLQueryRunner, li
 		visitsByDate[visit.calendarDate] = append(visitsByDate[visit.calendarDate], visit)
 	}
 
-	// Matches idx_location_points_calendar_date(calendar_date DESC, recorded_unix ASC)
-	// so SQLite streams each calendar day chronologically without a temp B-tree.
 	pointQuery := `
-		SELECT calendar_date, recorded_unix,
+		SELECT calendar_date, recorded_unix, recorded_nanos, track_segment_identifier,
 		       latitude_degrees, longitude_degrees, horizontal_accuracy_meters,
 		       capture_mode, source_name, locality, country, place_name
 		FROM location_points
 		WHERE ` + dateFilter + `
-		ORDER BY calendar_date DESC, recorded_unix ASC`
+		ORDER BY calendar_date DESC, recorded_unix, recorded_nanos, content_hash`
 
 	rows, err := db.QueryContext(ctx, pointQuery, args...)
 	if err != nil {
@@ -388,52 +332,30 @@ func readLocationDailyRollups(ctx context.Context, db locationSQLQueryRunner, li
 	}
 
 	for rows.Next() {
-		var (
-			calendarDate             string
-			recordedUnix             int64
-			latitudeDegrees          float64
-			longitudeDegrees         float64
-			horizontalAccuracyMeters float64
-			mode                     string
-			sourceName               string
-			locality                 string
-			country                  string
-			placeName                string
-		)
+		var point storedLocationPoint
 		if err := rows.Scan(
-			&calendarDate,
-			&recordedUnix,
-			&latitudeDegrees,
-			&longitudeDegrees,
-			&horizontalAccuracyMeters,
-			&mode,
-			&sourceName,
-			&locality,
-			&country,
-			&placeName,
+			&point.calendarDate,
+			&point.recordedUnix,
+			&point.recordedNanos,
+			&point.trackSegmentIdentifier,
+			&point.latitudeDegrees,
+			&point.longitudeDegrees,
+			&point.horizontalAccuracyMeters,
+			&point.captureMode,
+			&point.sourceName,
+			&point.locality,
+			&point.country,
+			&point.placeName,
 		); err != nil {
 			return nil, err
 		}
-		if calendarDate == "" {
-			continue
-		}
-		if current != nil && current.rollup.calendarDate != calendarDate {
+		if current != nil && current.rollup.calendarDate != point.calendarDate {
 			flushCurrent()
 		}
 		if current == nil {
-			current = newDailyRollupAccumulator(calendarDate)
+			current = newDailyRollupAccumulator(point.calendarDate)
 		}
-		current.addPoint(
-			recordedUnix,
-			latitudeDegrees,
-			longitudeDegrees,
-			horizontalAccuracyMeters,
-			locationCaptureModeKey(mode),
-			sourceName,
-			locality,
-			country,
-			placeName,
-		)
+		current.addPoint(point)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -483,7 +405,7 @@ func refreshLocationDailySearchIndex(ctx context.Context, tx *sql.Tx, changedDat
 			continue
 		}
 		day := days[0]
-		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO location_day_counts(calendar_date, point_count, visit_count) VALUES(?,?,?)", date, day.pointCount, len(day.visits)); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO location_day_counts(calendar_date, point_count, visit_count) VALUES(?,?,?)", date, day.rawPointCount, len(day.visits)); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO location_search(reference, body) VALUES(?,?)", ref, locationDaySearchableText(day)); err != nil {

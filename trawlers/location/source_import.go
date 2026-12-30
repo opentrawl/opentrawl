@@ -203,12 +203,7 @@ func (t *flexibleTimestamp) UnmarshalJSON(raw []byte) error {
 		t.valid = ok
 		return nil
 	}
-	parsedFloat, err := strconv.ParseFloat(string(trimmed), 64)
-	if err != nil || !isFiniteFloat64(parsedFloat) {
-		t.valid = false
-		return nil
-	}
-	parsed, ok := unixFloatToTime(parsedFloat)
+	parsed, ok := parseFlexibleLocationTimestamp(string(trimmed))
 	t.value = parsed
 	t.valid = ok
 	return nil
@@ -249,24 +244,35 @@ func (m *flexibleMotionText) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-func unixFloatToTime(raw float64) (time.Time, bool) {
-	if !isFiniteFloat64(raw) || raw <= 0 {
+// Keep whole seconds out of floating-point arithmetic so adjacent readings
+// stay distinct even when the source reports Unix nanoseconds.
+func parseLocationUnixTime(raw string) (time.Time, bool) {
+	whole, decimal, _ := strings.Cut(raw, ".")
+	units, err := strconv.ParseInt(whole, 10, 64)
+	if err != nil || units <= 0 {
 		return time.Time{}, false
 	}
-	// Distinguish unix milliseconds / microseconds / nanoseconds from seconds.
+	unitsPerSecond := int64(1)
 	switch {
-	case raw >= 1e17:
-		raw /= 1e9
-	case raw >= 1e14:
-		raw /= 1e6
-	case raw >= 1e11:
-		raw /= 1e3
+	case units >= 1e17:
+		unitsPerSecond = 1e9
+	case units >= 1e14:
+		unitsPerSecond = 1e6
+	case units >= 1e11:
+		unitsPerSecond = 1e3
 	}
-	if raw < locationMinReasonableUnixSeconds || raw >= locationMaxReasonableUnixSeconds {
-		return time.Time{}, false
+	seconds := units / unitsPerSecond
+	nanosPerUnit := int64(time.Second) / unitsPerSecond
+	nanos := units % unitsPerSecond * nanosPerUnit
+	if decimal != "" {
+		frac, err := strconv.ParseFloat("0."+decimal, 64)
+		if err != nil {
+			return time.Time{}, false
+		}
+		nanos += int64(math.Round(frac * float64(nanosPerUnit)))
 	}
-	sec, frac := math.Modf(raw)
-	return time.Unix(int64(sec), int64(math.Round(frac*1e9))).UTC(), true
+	recordedAt := time.Unix(seconds, nanos).UTC()
+	return recordedAt, recordedAt.Unix() >= locationMinReasonableUnixSeconds && recordedAt.Unix() < locationMaxReasonableUnixSeconds
 }
 
 func parseFlexibleLocationTimestamp(raw string) (time.Time, bool) {
@@ -274,9 +280,11 @@ func parseFlexibleLocationTimestamp(raw string) (time.Time, bool) {
 	if trimmed == "" {
 		return time.Time{}, false
 	}
-	// Numeric unix seconds or milliseconds encoded as text (e.g. CSV column).
 	if num, err := strconv.ParseFloat(trimmed, 64); err == nil {
-		return unixFloatToTime(num)
+		if strings.ContainsAny(trimmed, "eE") {
+			trimmed = strconv.FormatFloat(num, 'f', -1, 64)
+		}
+		return parseLocationUnixTime(trimmed)
 	}
 	layouts := []string{
 		time.RFC3339Nano,
@@ -311,50 +319,68 @@ func parseFlexibleLocationTimestamp(raw string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+type dawarichTrackIdentifier string
+
+func (id *dawarichTrackIdentifier) UnmarshalJSON(raw []byte) error {
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		var number json.Number
+		if err := json.Unmarshal(raw, &number); err != nil {
+			return nil
+		}
+		text = number.String()
+	}
+	*id = dawarichTrackIdentifier(text)
+	return nil
+}
+
 // dawarichPointFields is a typed decoding target for Dawarich JSON records,
 // GeoJSON feature properties, and Postgres geodata JSONB payloads.
 type dawarichPointFields struct {
-	Latitude           flexibleFloat64    `json:"latitude"`
-	Lat                flexibleFloat64    `json:"lat"`
-	Longitude          flexibleFloat64    `json:"longitude"`
-	Lon                flexibleFloat64    `json:"lon"`
-	Lng                flexibleFloat64    `json:"lng"`
-	Timestamp          flexibleTimestamp  `json:"timestamp"`
-	RecordedAt         flexibleTimestamp  `json:"recorded_at"`
-	Tst                flexibleTimestamp  `json:"tst"`
-	CreatedAt          flexibleTimestamp  `json:"created_at"`
-	Altitude           flexibleFloat64    `json:"altitude"`
-	Alt                flexibleFloat64    `json:"alt"`
-	Elevation          flexibleFloat64    `json:"elevation"`
-	HorizontalAccuracy flexibleFloat64    `json:"horizontal_accuracy"`
-	Accuracy           flexibleFloat64    `json:"accuracy"`
-	Acc                flexibleFloat64    `json:"acc"`
-	VerticalAccuracy   flexibleFloat64    `json:"vertical_accuracy"`
-	Vac                flexibleFloat64    `json:"vac"`
-	Velocity           flexibleFloat64    `json:"velocity"`
-	Speed              flexibleFloat64    `json:"speed"`
-	Vel                flexibleFloat64    `json:"vel"`
-	Course             flexibleFloat64    `json:"course"`
-	Cog                flexibleFloat64    `json:"cog"`
-	Bearing            flexibleFloat64    `json:"bearing"`
-	City               string             `json:"city"`
-	Locality           string             `json:"locality"`
-	Country            string             `json:"country"`
-	PlaceName          string             `json:"place_name"`
-	Address            string             `json:"address"`
-	Name               string             `json:"name"`
-	Battery            flexibleFloat64    `json:"battery"`
-	BatteryLevel       flexibleFloat64    `json:"battery_level"`
-	Batt               flexibleFloat64    `json:"batt"`
-	Motion             flexibleMotionText `json:"motion"`
-	MotionActivity     string             `json:"motion_activity"`
-	Activity           string             `json:"activity"`
-	Source             string             `json:"source"`
-	SourceName         string             `json:"source_name"`
-	TrackerID          string             `json:"tracker_id"`
-	DeviceID           string             `json:"device_id"`
-	Device             string             `json:"device"`
-	Topic              string             `json:"topic"`
+	Latitude           flexibleFloat64         `json:"latitude"`
+	Lat                flexibleFloat64         `json:"lat"`
+	Longitude          flexibleFloat64         `json:"longitude"`
+	Lon                flexibleFloat64         `json:"lon"`
+	Lng                flexibleFloat64         `json:"lng"`
+	Timestamp          flexibleTimestamp       `json:"timestamp"`
+	RecordedAt         flexibleTimestamp       `json:"recorded_at"`
+	Tst                flexibleTimestamp       `json:"tst"`
+	CreatedAt          flexibleTimestamp       `json:"created_at"`
+	Altitude           flexibleFloat64         `json:"altitude"`
+	Alt                flexibleFloat64         `json:"alt"`
+	Elevation          flexibleFloat64         `json:"elevation"`
+	HorizontalAccuracy flexibleFloat64         `json:"horizontal_accuracy"`
+	Accuracy           flexibleFloat64         `json:"accuracy"`
+	Acc                flexibleFloat64         `json:"acc"`
+	VerticalAccuracy   flexibleFloat64         `json:"vertical_accuracy"`
+	SpeedAccuracy      flexibleFloat64         `json:"speed_accuracy"`
+	CourseAccuracy     flexibleFloat64         `json:"course_accuracy"`
+	TrackID            dawarichTrackIdentifier `json:"track_id"`
+	Vac                flexibleFloat64         `json:"vac"`
+	Velocity           flexibleFloat64         `json:"velocity"`
+	Speed              flexibleFloat64         `json:"speed"`
+	Vel                flexibleFloat64         `json:"vel"`
+	Course             flexibleFloat64         `json:"course"`
+	Cog                flexibleFloat64         `json:"cog"`
+	Bearing            flexibleFloat64         `json:"bearing"`
+	City               string                  `json:"city"`
+	Locality           string                  `json:"locality"`
+	Country            string                  `json:"country"`
+	PlaceName          string                  `json:"place_name"`
+	Address            string                  `json:"address"`
+	Name               string                  `json:"name"`
+	Battery            flexibleFloat64         `json:"battery"`
+	BatteryLevel       flexibleFloat64         `json:"battery_level"`
+	Batt               flexibleFloat64         `json:"batt"`
+	Motion             flexibleMotionText      `json:"motion"`
+	MotionActivity     string                  `json:"motion_activity"`
+	Activity           string                  `json:"activity"`
+	Source             string                  `json:"source"`
+	SourceName         string                  `json:"source_name"`
+	TrackerID          string                  `json:"tracker_id"`
+	DeviceID           string                  `json:"device_id"`
+	Device             string                  `json:"device"`
+	Topic              string                  `json:"topic"`
 }
 
 type dawarichGeoJSONGeometry struct {
@@ -375,6 +401,13 @@ func firstValidFloat(candidates ...flexibleFloat64) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+func optionalLocationMeasurement(candidates ...flexibleFloat64) *float64 {
+	if measurement, present := firstValidFloat(candidates...); present {
+		return &measurement
+	}
+	return nil
 }
 
 func firstValidTimestamp(candidates ...flexibleTimestamp) (time.Time, bool) {
@@ -421,8 +454,6 @@ func (f dawarichPointFields) toLocationPoint(geomCoords []flexibleFloat64) (*con
 		return nil, false
 	}
 	alt, hasAlt := firstValidFloat(f.Altitude, f.Alt, f.Elevation, geomAlt)
-	hAcc, _ := firstValidFloat(f.HorizontalAccuracy, f.Accuracy, f.Acc)
-	vAcc, _ := firstValidFloat(f.VerticalAccuracy, f.Vac)
 	speed, hasSpeed := firstValidFloat(f.Velocity, f.Speed, f.Vel)
 	course, hasCourse := firstValidFloat(f.Course, f.Cog, f.Bearing)
 	battery, hasBattery := firstValidFloat(f.Battery, f.BatteryLevel, f.Batt)
@@ -435,25 +466,28 @@ func (f dawarichPointFields) toLocationPoint(geomCoords []flexibleFloat64) (*con
 	}
 
 	return &contract.LocationPoint{
-		RecordedAt:               timestamppb.New(recordedAt),
-		LatitudeDegrees:          lat,
-		LongitudeDegrees:         lon,
-		AltitudeMeters:           alt,
-		HasAltitude:              hasAlt,
-		HorizontalAccuracyMeters: hAcc,
-		VerticalAccuracyMeters:   vAcc,
-		SpeedMetersPerSecond:     speed,
-		HasSpeed:                 hasSpeed,
-		CourseDegrees:            course,
-		HasCourse:                hasCourse,
-		CaptureMode:              contract.LocationCaptureMode_LOCATION_CAPTURE_MODE_DAWARICH_IMPORT,
-		SourceName:               sourceName,
-		MotionActivity:           firstNonEmptyText(f.MotionActivity, f.Motion.value, f.Activity),
-		BatteryLevel:             battery,
-		HasBatteryLevel:          hasBattery,
-		Locality:                 firstNonEmptyText(f.City, f.Locality),
-		Country:                  strings.TrimSpace(f.Country),
-		PlaceName:                firstNonEmptyText(f.PlaceName, f.Name, f.Address),
+		RecordedAt:                   timestamppb.New(recordedAt),
+		LatitudeDegrees:              lat,
+		LongitudeDegrees:             lon,
+		AltitudeMeters:               alt,
+		HasAltitude:                  hasAlt,
+		HorizontalAccuracyMeters:     optionalLocationMeasurement(f.HorizontalAccuracy, f.Accuracy, f.Acc),
+		VerticalAccuracyMeters:       optionalLocationMeasurement(f.VerticalAccuracy, f.Vac),
+		SpeedAccuracyMetersPerSecond: optionalLocationMeasurement(f.SpeedAccuracy),
+		CourseAccuracyDegrees:        optionalLocationMeasurement(f.CourseAccuracy),
+		TrackSegmentIdentifier:       strings.TrimSpace(string(f.TrackID)),
+		SpeedMetersPerSecond:         speed,
+		HasSpeed:                     hasSpeed,
+		CourseDegrees:                course,
+		HasCourse:                    hasCourse,
+		CaptureMode:                  contract.LocationCaptureMode_LOCATION_CAPTURE_MODE_DAWARICH_IMPORT,
+		SourceName:                   sourceName,
+		MotionActivity:               firstNonEmptyText(f.MotionActivity, f.Motion.value, f.Activity),
+		BatteryLevel:                 battery,
+		HasBatteryLevel:              hasBattery,
+		Locality:                     firstNonEmptyText(f.City, f.Locality),
+		Country:                      strings.TrimSpace(f.Country),
+		PlaceName:                    firstNonEmptyText(f.PlaceName, f.Name, f.Address),
 	}, true
 }
 
@@ -815,6 +849,9 @@ func streamDawarichCSVPoints(
 	altIdx := colIndex("altitude", "alt", "elevation")
 	hAccIdx := colIndex("horizontal_accuracy", "accuracy", "acc")
 	vAccIdx := colIndex("vertical_accuracy", "vac")
+	speedAccuracyIdx := colIndex("speed_accuracy")
+	courseAccuracyIdx := colIndex("course_accuracy")
+	trackIdx := colIndex("track_id")
 	speedIdx := colIndex("velocity", "speed", "vel")
 	courseIdx := colIndex("course", "cog", "bearing")
 	cityIdx := colIndex("city", "locality")
@@ -823,7 +860,7 @@ func streamDawarichCSVPoints(
 	batteryIdx := colIndex("battery", "battery_level", "batt")
 	motionIdx := colIndex("motion_activity", "motion", "activity")
 	sourceIdx := colIndex("source_name", "source", "tracker_id", "device_id", "device", "topic")
-	geodataIdx := colIndex("geodata")
+	geodataIdx := colIndex("geodata", "raw_data")
 
 	cell := func(row []string, idx int) string {
 		if idx < 0 || idx >= len(row) {
@@ -887,6 +924,15 @@ func streamDawarichCSVPoints(
 		}
 		if v := parseOptFloat(cell(row, vAccIdx)); v.valid {
 			fields.VerticalAccuracy = v
+		}
+		if v := parseOptFloat(cell(row, speedAccuracyIdx)); v.valid {
+			fields.SpeedAccuracy = v
+		}
+		if v := parseOptFloat(cell(row, courseAccuracyIdx)); v.valid {
+			fields.CourseAccuracy = v
+		}
+		if trackID := cell(row, trackIdx); trackID != "" {
+			fields.TrackID = dawarichTrackIdentifier(trackID)
 		}
 		if v := parseOptFloat(cell(row, speedIdx)); v.valid {
 			fields.Velocity = v
@@ -1026,54 +1072,83 @@ func importGPXFile(
 	return writer.stats, nil
 }
 
-type gpxPointAccumulator struct {
-	active      bool
-	lat         float64
-	lon         float64
-	recordedAt  time.Time
-	hasTime     bool
-	altitude    float64
-	hasAltitude bool
-	hAcc        float64
-	vAcc        float64
-	speed       float64
-	hasSpeed    bool
-	course      float64
-	hasCourse   bool
-	placeName   string
+func gpxLocationPoint(attributes []xml.Attr) *contract.LocationPoint {
+	point := &contract.LocationPoint{CaptureMode: contract.LocationCaptureMode_LOCATION_CAPTURE_MODE_GPX_IMPORT}
+	var hasLat, hasLon bool
+	for _, attr := range attributes {
+		coordinate, err := strconv.ParseFloat(strings.TrimSpace(attr.Value), 64)
+		if err != nil {
+			continue
+		}
+		switch strings.ToLower(attr.Name.Local) {
+		case "lat":
+			point.LatitudeDegrees, hasLat = coordinate, true
+		case "lon":
+			point.LongitudeDegrees, hasLon = coordinate, true
+		}
+	}
+	if !hasLat || !hasLon {
+		return nil
+	}
+	return point
+}
+
+func readGPXMeasurement(point *contract.LocationPoint, name, text string) {
+	if name == "name" {
+		point.PlaceName = text
+		return
+	}
+	if name == "time" {
+		if recordedAt, ok := parseFlexibleLocationTimestamp(text); ok {
+			point.RecordedAt = timestamppb.New(recordedAt)
+		}
+		return
+	}
+	measurement, err := strconv.ParseFloat(text, 64)
+	if err != nil || !isFiniteFloat64(measurement) {
+		return
+	}
+	switch name {
+	case "ele":
+		point.AltitudeMeters, point.HasAltitude = measurement, true
+	case "speed":
+		point.SpeedMetersPerSecond, point.HasSpeed = measurement, true
+	case "course":
+		point.CourseDegrees, point.HasCourse = measurement, true
+	case "hacc", "horizontalaccuracy", "horizontal_accuracy", "accuracy":
+		point.HorizontalAccuracyMeters = &measurement
+	case "vacc", "verticalaccuracy", "vertical_accuracy":
+		point.VerticalAccuracyMeters = &measurement
+	case "speed_accuracy":
+		point.SpeedAccuracyMetersPerSecond = &measurement
+	case "course_accuracy":
+		point.CourseAccuracyDegrees = &measurement
+	}
 }
 
 func streamGPXPoints(reader io.Reader, defaultSource string, writer *locationPointBatchWriter) error {
 	decoder := xml.NewDecoder(reader)
 	var (
-		creatorName string
-		trackName   string
-		inMetadata  bool
-		inTrack     bool
-		current     gpxPointAccumulator
-		textTarget  string
-		textBuffer  strings.Builder
+		creatorName, metadataName, trackName string
+		trackSegmentIdentifier               string
+		inMetadata, inTrack                  bool
+		current                              *contract.LocationPoint
 	)
-
-	resolveSourceName := func() string {
-		return firstNonEmptyText(trackName, creatorName, defaultSource, "GPX")
-	}
-
 	for {
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
-			break
+			return nil
 		}
 		if err != nil {
 			return err
 		}
-		switch tok := token.(type) {
+		switch element := token.(type) {
 		case xml.StartElement:
-			local := strings.ToLower(tok.Name.Local)
+			local := strings.ToLower(element.Name.Local)
 			switch local {
 			case "gpx":
-				for _, attr := range tok.Attr {
-					if strings.EqualFold(attr.Name.Local, "creator") && strings.TrimSpace(attr.Value) != "" {
+				for _, attr := range element.Attr {
+					if strings.EqualFold(attr.Name.Local, "creator") {
 						creatorName = strings.TrimSpace(attr.Value)
 					}
 				}
@@ -1081,127 +1156,51 @@ func streamGPXPoints(reader io.Reader, defaultSource string, writer *locationPoi
 				inMetadata = true
 			case "trk", "rte":
 				inTrack = true
+				trackName = ""
+				trackSegmentIdentifier = ""
+			case "trkseg":
+				trackSegmentIdentifier = ""
 			case "trkpt", "rtept", "wpt":
-				current = gpxPointAccumulator{active: true}
-				var hasLat, hasLon bool
-				for _, attr := range tok.Attr {
-					switch strings.ToLower(attr.Name.Local) {
-					case "lat":
-						if v, pErr := strconv.ParseFloat(strings.TrimSpace(attr.Value), 64); pErr == nil {
-							current.lat = v
-							hasLat = true
-						}
-					case "lon":
-						if v, pErr := strconv.ParseFloat(strings.TrimSpace(attr.Value), 64); pErr == nil {
-							current.lon = v
-							hasLon = true
-						}
-					}
+				current = gpxLocationPoint(element.Attr)
+			case "ele", "time", "speed", "course", "name",
+				"hacc", "horizontalaccuracy", "horizontal_accuracy", "accuracy",
+				"vacc", "verticalaccuracy", "vertical_accuracy", "speed_accuracy", "course_accuracy":
+				var text string
+				if err := decoder.DecodeElement(&text, &element); err != nil {
+					return err
 				}
-				if !hasLat || !hasLon {
-					current.active = false
-					writer.stats.pointsSkipped++
+				text = strings.TrimSpace(text)
+				switch {
+				case current != nil:
+					readGPXMeasurement(current, local, text)
+				case local == "name" && inTrack:
+					trackName = text
+				case local == "name" && inMetadata:
+					metadataName = text
 				}
-			default:
-				if current.active {
-					switch local {
-					case "ele", "time", "speed", "course", "name",
-						"hacc", "horizontalaccuracy", "horizontal_accuracy", "accuracy",
-						"vacc", "verticalaccuracy", "vertical_accuracy":
-						textTarget = local
-						textBuffer.Reset()
-					}
-				} else if local == "name" && (inTrack || inMetadata) {
-					textTarget = "container_name"
-					textBuffer.Reset()
-				}
-			}
-		case xml.CharData:
-			if textTarget != "" {
-				textBuffer.Write(tok)
 			}
 		case xml.EndElement:
-			local := strings.ToLower(tok.Name.Local)
-			if textTarget != "" {
-				val := strings.TrimSpace(textBuffer.String())
-				if textTarget == "container_name" && local == "name" {
-					if val != "" && trackName == "" {
-						trackName = val
-					}
-					textTarget = ""
-					textBuffer.Reset()
-				} else if textTarget == local && current.active {
-					switch local {
-					case "ele":
-						if v, pErr := strconv.ParseFloat(val, 64); pErr == nil && isFiniteFloat64(v) {
-							current.altitude = v
-							current.hasAltitude = true
-						}
-					case "time":
-						if parsed, ok := parseFlexibleLocationTimestamp(val); ok {
-							current.recordedAt = parsed
-							current.hasTime = true
-						}
-					case "speed":
-						if v, pErr := strconv.ParseFloat(val, 64); pErr == nil && isFiniteFloat64(v) && v >= 0 {
-							current.speed = v
-							current.hasSpeed = true
-						}
-					case "course":
-						if v, pErr := strconv.ParseFloat(val, 64); pErr == nil && isFiniteFloat64(v) && v >= 0 && v <= 360 {
-							current.course = v
-							current.hasCourse = true
-						}
-					case "hacc", "horizontalaccuracy", "horizontal_accuracy", "accuracy":
-						if v, pErr := strconv.ParseFloat(val, 64); pErr == nil && isFiniteFloat64(v) && v >= 0 {
-							current.hAcc = v
-						}
-					case "vacc", "verticalaccuracy", "vertical_accuracy":
-						if v, pErr := strconv.ParseFloat(val, 64); pErr == nil && isFiniteFloat64(v) && v >= 0 {
-							current.vAcc = v
-						}
-					case "name":
-						current.placeName = val
-					}
-					textTarget = ""
-					textBuffer.Reset()
-				}
-			}
-
-			switch local {
+			switch strings.ToLower(element.Name.Local) {
 			case "metadata":
 				inMetadata = false
 			case "trk", "rte":
 				inTrack = false
 			case "trkpt", "rtept", "wpt":
-				if current.active {
-					if !current.hasTime {
-						writer.stats.pointsSkipped++
-					} else {
-						point := &contract.LocationPoint{
-							RecordedAt:               timestamppb.New(current.recordedAt),
-							LatitudeDegrees:          current.lat,
-							LongitudeDegrees:         current.lon,
-							AltitudeMeters:           current.altitude,
-							HasAltitude:              current.hasAltitude,
-							HorizontalAccuracyMeters: current.hAcc,
-							VerticalAccuracyMeters:   current.vAcc,
-							SpeedMetersPerSecond:     current.speed,
-							HasSpeed:                 current.hasSpeed,
-							CourseDegrees:            current.course,
-							HasCourse:                current.hasCourse,
-							CaptureMode:              contract.LocationCaptureMode_LOCATION_CAPTURE_MODE_GPX_IMPORT,
-							SourceName:               resolveSourceName(),
-							PlaceName:                current.placeName,
-						}
-						if err := writer.writePoint(point); err != nil {
-							return err
-						}
-					}
-					current = gpxPointAccumulator{}
+				if current == nil || current.RecordedAt == nil {
+					writer.stats.pointsSkipped++
+					current = nil
+					continue
 				}
+				current.SourceName = firstNonEmptyText(trackName, metadataName, creatorName, defaultSource, "GPX")
+				if trackSegmentIdentifier == "" {
+					trackSegmentIdentifier = deterministicLocationHash(current.SourceName, current.RecordedAt.AsTime().Format(time.RFC3339Nano))
+				}
+				current.TrackSegmentIdentifier = trackSegmentIdentifier
+				if err := writer.writePoint(current); err != nil {
+					return err
+				}
+				current = nil
 			}
 		}
 	}
-	return nil
 }

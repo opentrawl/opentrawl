@@ -11,7 +11,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +22,7 @@ const (
 	locationTrackExportFormatGPX     locationTrackExportFormat = "gpx"
 	locationTrackExportFormatGeoJSON locationTrackExportFormat = "geojson"
 	locationTrackExportFormatTSV     locationTrackExportFormat = "tsv"
+	locationTrackExportFormatRawTSV  locationTrackExportFormat = "raw-tsv"
 )
 
 func parseLocationTrackExportFormat(raw string) (locationTrackExportFormat, error) {
@@ -33,46 +33,69 @@ func parseLocationTrackExportFormat(raw string) (locationTrackExportFormat, erro
 		return locationTrackExportFormatGeoJSON, nil
 	case "tsv":
 		return locationTrackExportFormatTSV, nil
+	case "raw-tsv":
+		return locationTrackExportFormatRawTSV, nil
 	default:
-		return "", fmt.Errorf("unsupported track format %q (expected gpx, geojson, or tsv)", raw)
+		return "", fmt.Errorf("unsupported track format %q (expected gpx, geojson, tsv, or raw-tsv)", raw)
 	}
 }
 
 type locationTrackExportOptions struct {
-	afterUTC                 time.Time
-	beforeUTC                time.Time
-	format                   locationTrackExportFormat
-	maxAccuracyMeters        float64
-	captureModeFilter        locationCaptureModeKey
-	outputFilePath           string
+	afterUTC          time.Time
+	beforeUTC         time.Time
+	format            locationTrackExportFormat
+	accuracy          locationTrackAccuracyFilter
+	captureModeFilter locationCaptureModeKey
+	outputFilePath    string
 }
 
 type locationTrackStatistics struct {
-	rawPointCount                    int
-	filteredOutAccuracyCount         int
-	collapsedDuplicateTimestampCount int
-	exportedPointCount               int
-	totalDistanceMeters              float64
-	duration                         time.Duration
-	medianIntervalSeconds            float64
-	medianStepDistanceMeters         float64
-	hasBounds                        bool
-	minLatitudeDegrees               float64
-	maxLatitudeDegrees               float64
-	minLongitudeDegrees              float64
-	maxLongitudeDegrees              float64
-	firstPointTimeUTC                time.Time
-	lastPointTimeUTC                 time.Time
-	captureModes                     []locationCaptureModeKey
+	locationTrackSelectionCounts
+	locationTrackCoverage
+	exportedPointCount       int
+	p90IntervalSeconds       float64
+	p90StepDistanceMeters    float64
+	duration                 time.Duration
+	medianIntervalSeconds    float64
+	medianStepDistanceMeters float64
+	hasBounds                bool
+	minLatitudeDegrees       float64
+	maxLatitudeDegrees       float64
+	minLongitudeDegrees      float64
+	maxLongitudeDegrees      float64
+	firstPointTimeUTC        time.Time
+	lastPointTimeUTC         time.Time
+	captureModes             []locationCaptureModeKey
 }
 
 type locationTrackExportResult struct {
-	points          []storedLocationPoint
 	stats           locationTrackStatistics
 	renderedPayload string
 	outputFilePath  string
 	format          locationTrackExportFormat
-	maxAccuracy     float64
+	accuracy        locationTrackAccuracyFilter
+}
+
+func readLocationTrackWindow(ctx context.Context, db *sql.DB, mode locationCaptureModeKey, after, before time.Time) ([]storedLocationPoint, error) {
+	var where []string
+	var args []any
+	if !after.IsZero() {
+		where = append(where, "(recorded_unix, recorded_nanos) >= (?, ?)")
+		args = append(args, after.Unix(), after.Nanosecond())
+	}
+	if !before.IsZero() {
+		where = append(where, "(recorded_unix, recorded_nanos) <= (?, ?)")
+		args = append(args, before.Unix(), before.Nanosecond())
+	}
+	if mode != "" {
+		where = append(where, "capture_mode = ?")
+		args = append(args, string(mode))
+	}
+	whereSQL := "ORDER BY recorded_unix, recorded_nanos, content_hash"
+	if len(where) > 0 {
+		whereSQL = "WHERE " + strings.Join(where, " AND ") + " " + whereSQL
+	}
+	return readStoredLocationPoints(ctx, db, whereSQL, args...)
 }
 
 func buildLocationTrackExport(
@@ -80,46 +103,24 @@ func buildLocationTrackExport(
 	db *sql.DB,
 	opts locationTrackExportOptions,
 ) (locationTrackExportResult, error) {
-	var where []string
-	var args []any
-	if !opts.afterUTC.IsZero() {
-		where = append(where, "recorded_unix >= ?")
-		args = append(args, opts.afterUTC.Unix())
-	}
-	if !opts.beforeUTC.IsZero() {
-		where = append(where, "recorded_unix <= ?")
-		args = append(args, opts.beforeUTC.Unix())
-	}
-	if opts.captureModeFilter != "" {
-		where = append(where, "capture_mode = ?")
-		args = append(args, string(opts.captureModeFilter))
-	}
-	whereSQL := "ORDER BY recorded_unix ASC, recorded_nanos ASC"
-	if len(where) > 0 {
-		whereSQL = "WHERE " + strings.Join(where, " AND ") + " " + whereSQL
-	}
-
-	rawPoints, err := readStoredLocationPoints(ctx, db, whereSQL, args...)
+	rawPoints, err := readLocationTrackWindow(ctx, db, opts.captureModeFilter, opts.afterUTC, opts.beforeUTC)
 	if err != nil {
 		return locationTrackExportResult{}, err
 	}
 
-	filtered := make([]storedLocationPoint, 0, len(rawPoints))
-	droppedAccuracy := 0
-	for _, pt := range rawPoints {
-		if opts.maxAccuracyMeters > 0 && pt.horizontalAccuracyMeters > opts.maxAccuracyMeters {
-			droppedAccuracy++
-			continue
+	var stats locationTrackStatistics
+	var payload string
+	if opts.format == locationTrackExportFormatRawTSV {
+		stats.rawPointCount = len(rawPoints)
+		stats.exportedPointCount = len(rawPoints)
+		payload = renderLocationTrackTSV([]locationTrackSegment{rawPoints}, "Archived observations. Empty fields are unknown. Negative accuracy marks an invalid measurement.", true)
+	} else {
+		segments, trackStats := deriveLocationTrack(rawPoints, opts.accuracy)
+		stats = trackStats
+		payload, err = renderLocationTrackPayload(opts.format, segments, stats, opts.accuracy)
+		if err != nil {
+			return locationTrackExportResult{}, err
 		}
-		filtered = append(filtered, pt)
-	}
-
-	deduped, collapsed := deduplicateTrackPointsByTimestamp(filtered)
-	stats := computeLocationTrackStatistics(deduped, len(rawPoints), droppedAccuracy, collapsed)
-
-	payload, err := renderLocationTrackPayload(opts.format, deduped, stats, opts.maxAccuracyMeters)
-	if err != nil {
-		return locationTrackExportResult{}, err
 	}
 
 	outputPath := strings.TrimSpace(opts.outputFilePath)
@@ -138,187 +139,237 @@ func buildLocationTrackExport(
 	}
 
 	return locationTrackExportResult{
-		points:          deduped,
 		stats:           stats,
 		renderedPayload: payload,
 		outputFilePath:  outputPath,
 		format:          opts.format,
-		maxAccuracy:     opts.maxAccuracyMeters,
+		accuracy:        opts.accuracy,
 	}, nil
 }
 
-// deduplicateTrackPointsByTimestamp collapses overlapping multi-source fixes
-// recorded during the same second, keeping the tighter-accuracy fix (or the
-// higher-fidelity capture mode when accuracy is within 2 meters) so route
-// overlays never zig-zag between Dawarich, passive, and filming walk streams.
-func deduplicateTrackPointsByTimestamp(sortedPoints []storedLocationPoint) ([]storedLocationPoint, int) {
-	if len(sortedPoints) <= 1 {
-		return sortedPoints, 0
-	}
-	out := make([]storedLocationPoint, 0, len(sortedPoints))
-	collapsed := 0
-	for _, candidate := range sortedPoints {
-		if len(out) == 0 {
-			out = append(out, candidate)
-			continue
-		}
-		lastIdx := len(out) - 1
-		if out[lastIdx].recordedUnix == candidate.recordedUnix {
-			collapsed++
-			if trackPointShouldReplace(out[lastIdx], candidate) {
-				out[lastIdx] = candidate
-			}
-			continue
-		}
-		out = append(out, candidate)
-	}
-	return out, collapsed
+type locationTrackAccuracyFilter struct {
+	maxMeters    float64
+	requireKnown bool
 }
 
-func trackPointShouldReplace(existing, candidate storedLocationPoint) bool {
-	return trackPointFixShouldReplace(
-		existing.horizontalAccuracyMeters,
-		existing.captureMode,
-		candidate.horizontalAccuracyMeters,
-		candidate.captureMode,
-	)
+var defaultLocationTrackAccuracy = locationTrackAccuracyFilter{maxMeters: 65}
+
+type locationTrackSelectionCounts struct {
+	rawPointCount                    int
+	unknownAccuracyCount             int
+	filteredOutAccuracyCount         int
+	collapsedDuplicateTimestampCount int
 }
 
-func trackPointFixShouldReplace(
-	existingAccuracyMeters float64,
-	existingMode locationCaptureModeKey,
-	candidateAccuracyMeters float64,
-	candidateMode locationCaptureModeKey,
-) bool {
-	if existingAccuracyMeters > 0 && candidateAccuracyMeters > 0 && math.Abs(existingAccuracyMeters-candidateAccuracyMeters) >= 2.0 {
-		return candidateAccuracyMeters < existingAccuracyMeters
-	}
-	exPrio := locationCaptureModeTrackPriority(existingMode)
-	caPrio := locationCaptureModeTrackPriority(candidateMode)
-	if caPrio != exPrio {
-		return caPrio > exPrio
-	}
-	if existingAccuracyMeters == 0 && candidateAccuracyMeters > 0 {
+// An absent estimate says nothing about accuracy. Negative values explicitly
+// invalidate the coordinate, even when the caller removes the upper limit.
+func (counts *locationTrackSelectionCounts) accepts(point storedLocationPoint, filter locationTrackAccuracyFilter) bool {
+	counts.rawPointCount++
+	accuracy := point.horizontalAccuracyMeters
+	if !accuracy.Valid {
+		counts.unknownAccuracyCount++
+		if !filter.requireKnown && !isNullIslandCoordinate(point.latitudeDegrees, point.longitudeDegrees) {
+			return true
+		}
+	} else if accuracy.Float64 >= 0 && (filter.maxMeters == 0 || accuracy.Float64 <= filter.maxMeters) {
 		return true
 	}
-	if candidateAccuracyMeters > 0 && existingAccuracyMeters > 0 && candidateAccuracyMeters < existingAccuracyMeters {
-		return true
-	}
+	counts.filteredOutAccuracyCount++
 	return false
 }
 
-func computeLocationTrackStatistics(
-	points []storedLocationPoint,
-	rawCount int,
-	droppedAccuracyCount int,
-	collapsedCount int,
-) locationTrackStatistics {
+// Choose one fix per second for the derived route only. Prefer known
+// accuracy, then use capture mode to break ties within two metres.
+func trackPointShouldReplace(existing, candidate storedLocationPoint) bool {
+	a, b := existing.horizontalAccuracyMeters, candidate.horizontalAccuracyMeters
+	if a.Valid != b.Valid {
+		return b.Valid
+	}
+	if a.Valid && math.Abs(a.Float64-b.Float64) >= 2 {
+		return b.Float64 < a.Float64
+	}
+	existingPriority := locationCaptureModeTrackPriority(existing.captureMode)
+	candidatePriority := locationCaptureModeTrackPriority(candidate.captureMode)
+	if existingPriority != candidatePriority {
+		return candidatePriority > existingPriority
+	}
+	return b.Valid && b.Float64 < a.Float64
+}
+
+const locationTrackGapInterval = time.Minute
+
+type locationTrackCoverage struct {
+	totalDistanceMeters   float64
+	connectedStepCount    int
+	gapCount              int
+	longIntervalCount     int
+	gapDuration           time.Duration
+	gapDisplacementMeters float64
+	displacedGapCount     int
+	largestDisplacedGap   locationTrackGap
+}
+
+type locationTrackGap struct {
+	displacementMeters float64
+	duration           time.Duration
+}
+
+type locationSourceSegments map[locationCaptureModeKey]string
+
+// A different provider can have an overlapping recording. Compare each
+// segment with its predecessor in the same capture mode. GPX track names
+// can change between segments, even within a single file.
+func (segments locationSourceSegments) startsNewSegment(pt storedLocationPoint) bool {
+	if pt.trackSegmentIdentifier == "" {
+		return false
+	}
+	previous := segments[pt.captureMode]
+	segments[pt.captureMode] = pt.trackSegmentIdentifier
+	return previous != "" && previous != pt.trackSegmentIdentifier
+}
+
+// Use the same break for every geometry, step statistic and distance.
+// Displacement across a break is evidence about its endpoints only.
+func (coverage *locationTrackCoverage) addInterval(previous, next storedLocationPoint, newSegment bool) (duration time.Duration, meters float64, gap bool) {
+	duration = next.recordedTimeUTC().Sub(previous.recordedTimeUTC())
+	meters = haversineDistanceMeters(previous.latitudeDegrees, previous.longitudeDegrees, next.latitudeDegrees, next.longitudeDegrees)
+	if duration > locationTrackGapInterval {
+		coverage.longIntervalCount++
+	}
+	displacedGap := duration > locationTrackGapInterval && meters > 50
+	if !newSegment && !displacedGap {
+		coverage.totalDistanceMeters += meters
+		coverage.connectedStepCount++
+		return duration, meters, false
+	}
+	coverage.gapCount++
+	coverage.gapDuration += duration
+	coverage.gapDisplacementMeters += meters
+	if displacedGap {
+		coverage.displacedGapCount++
+		largest := coverage.largestDisplacedGap
+		if meters > largest.displacementMeters || (meters == largest.displacementMeters && duration > largest.duration) {
+			coverage.largestDisplacedGap = locationTrackGap{displacementMeters: meters, duration: duration}
+		}
+	}
+	return duration, meters, true
+}
+
+type locationTrackSegment []storedLocationPoint
+
+func (pt *storedLocationPoint) omitInvalidTrackMeasurements() {
+	if pt.verticalAccuracyMeters.Valid && pt.verticalAccuracyMeters.Float64 < 0 {
+		pt.altitudeMeters = sql.NullFloat64{}
+		pt.ellipsoidalAltitudeMeters = sql.NullFloat64{}
+		pt.verticalAccuracyMeters = sql.NullFloat64{}
+	}
+	if pt.speedMetersPerSecond.Float64 < 0 || pt.speedAccuracyMetersPerSecond.Float64 < 0 {
+		pt.speedMetersPerSecond = sql.NullFloat64{}
+		pt.speedAccuracyMetersPerSecond = sql.NullFloat64{}
+	}
+	if pt.courseDegrees.Float64 < 0 || pt.courseDegrees.Float64 > 360 || pt.courseAccuracyDegrees.Float64 < 0 {
+		pt.courseDegrees = sql.NullFloat64{}
+		pt.courseAccuracyDegrees = sql.NullFloat64{}
+	}
+}
+
+// Reuse the ordered input slice for the derived points. Raw exports skip this
+// step so they keep all reports, including simultaneous and invalid fixes.
+func deriveLocationTrack(raw []storedLocationPoint, filter locationTrackAccuracyFilter) ([]locationTrackSegment, locationTrackStatistics) {
+	var counts locationTrackSelectionCounts
+	points := raw[:0]
+	for _, pt := range raw {
+		if !counts.accepts(pt, filter) {
+			continue
+		}
+		if last := len(points) - 1; last >= 0 && points[last].recordedUnix == pt.recordedUnix {
+			counts.collapsedDuplicateTimestampCount++
+			if trackPointShouldReplace(points[last], pt) {
+				points[last] = pt
+			}
+			continue
+		}
+		points = append(points, pt)
+	}
+
+	var segments []locationTrackSegment
+	segmentStart := 0
+	sourceSegments := make(locationSourceSegments)
 	stats := locationTrackStatistics{
-		rawPointCount:                    rawCount,
-		filteredOutAccuracyCount:         droppedAccuracyCount,
-		collapsedDuplicateTimestampCount: collapsedCount,
-		exportedPointCount:               len(points),
-		minLatitudeDegrees:               math.MaxFloat64,
-		maxLatitudeDegrees:               -math.MaxFloat64,
-		minLongitudeDegrees:              math.MaxFloat64,
-		maxLongitudeDegrees:              -math.MaxFloat64,
+		locationTrackSelectionCounts: counts,
+		exportedPointCount:           len(points),
+		minLatitudeDegrees:           math.MaxFloat64,
+		maxLatitudeDegrees:           -math.MaxFloat64,
+		minLongitudeDegrees:          math.MaxFloat64,
+		maxLongitudeDegrees:          -math.MaxFloat64,
 	}
 	if len(points) == 0 {
-		return stats
+		return nil, stats
 	}
 
 	modeSet := map[locationCaptureModeKey]struct{}{}
-	intervals := make([]float64, 0, max(len(points)-1, 0))
-	steps := make([]float64, 0, max(len(points)-1, 0))
+	intervals := make([]float64, 0, len(points)-1)
+	steps := make([]float64, 0, len(points)-1)
 
 	for idx, pt := range points {
+		points[idx].omitInvalidTrackMeasurements()
 		modeSet[pt.captureMode] = struct{}{}
 		stats.hasBounds = true
-		if pt.latitudeDegrees < stats.minLatitudeDegrees {
-			stats.minLatitudeDegrees = pt.latitudeDegrees
-		}
-		if pt.latitudeDegrees > stats.maxLatitudeDegrees {
-			stats.maxLatitudeDegrees = pt.latitudeDegrees
-		}
-		if pt.longitudeDegrees < stats.minLongitudeDegrees {
-			stats.minLongitudeDegrees = pt.longitudeDegrees
-		}
-		if pt.longitudeDegrees > stats.maxLongitudeDegrees {
-			stats.maxLongitudeDegrees = pt.longitudeDegrees
-		}
+		stats.minLatitudeDegrees = min(stats.minLatitudeDegrees, pt.latitudeDegrees)
+		stats.maxLatitudeDegrees = max(stats.maxLatitudeDegrees, pt.latitudeDegrees)
+		stats.minLongitudeDegrees = min(stats.minLongitudeDegrees, pt.longitudeDegrees)
+		stats.maxLongitudeDegrees = max(stats.maxLongitudeDegrees, pt.longitudeDegrees)
+		newSegment := sourceSegments.startsNewSegment(pt)
 		if idx > 0 {
-			dt := pt.recordedTimeUTC().Sub(points[idx-1].recordedTimeUTC()).Seconds()
-			if dt >= 0 {
-				intervals = append(intervals, dt)
+			interval, step, gap := stats.addInterval(points[idx-1], pt, newSegment)
+			intervals = append(intervals, interval.Seconds())
+			if gap {
+				segments = append(segments, points[segmentStart:idx])
+				segmentStart = idx
+			} else {
+				steps = append(steps, step)
 			}
-			step := haversineDistanceMeters(
-				points[idx-1].latitudeDegrees,
-				points[idx-1].longitudeDegrees,
-				pt.latitudeDegrees,
-				pt.longitudeDegrees,
-			)
-			steps = append(steps, step)
-			stats.totalDistanceMeters += step
 		}
 	}
+	segments = append(segments, points[segmentStart:])
 
 	stats.firstPointTimeUTC = points[0].recordedTimeUTC()
 	stats.lastPointTimeUTC = points[len(points)-1].recordedTimeUTC()
 	stats.duration = stats.lastPointTimeUTC.Sub(stats.firstPointTimeUTC)
-	stats.medianIntervalSeconds = medianFloat64(intervals)
-	stats.medianStepDistanceMeters = medianFloat64(steps)
-	for mode := range modeSet {
-		stats.captureModes = append(stats.captureModes, mode)
-	}
-	sort.Slice(stats.captureModes, func(i, j int) bool {
-		pi := locationCaptureModeTrackPriority(stats.captureModes[i])
-		pj := locationCaptureModeTrackPriority(stats.captureModes[j])
-		if pi != pj {
-			return pi > pj
-		}
-		return stats.captureModes[i] < stats.captureModes[j]
-	})
-	return stats
-}
-
-func medianFloat64(values []float64) float64 {
-	if len(values) == 0 {
-		return 0
-	}
-	sorted := append([]float64(nil), values...)
-	sort.Float64s(sorted)
-	mid := len(sorted) / 2
-	if len(sorted)%2 == 1 {
-		return sorted[mid]
-	}
-	return (sorted[mid-1] + sorted[mid]) / 2.0
+	stats.medianIntervalSeconds = percentileFloat64(intervals, 0.5)
+	stats.p90IntervalSeconds = percentileFloat64(intervals, 0.9)
+	stats.medianStepDistanceMeters = percentileFloat64(steps, 0.5)
+	stats.p90StepDistanceMeters = percentileFloat64(steps, 0.9)
+	stats.captureModes = sortedLocationCaptureModes(modeSet)
+	return segments, stats
 }
 
 func renderLocationTrackPayload(
 	format locationTrackExportFormat,
-	points []storedLocationPoint,
+	segments []locationTrackSegment,
 	stats locationTrackStatistics,
-	maxAccuracyMeters float64,
+	filter locationTrackAccuracyFilter,
 ) (string, error) {
 	switch format {
 	case locationTrackExportFormatGPX:
-		return renderLocationTrackGPX(points, stats, maxAccuracyMeters)
+		return renderLocationTrackGPX(segments, stats, filter)
 	case locationTrackExportFormatGeoJSON:
-		return renderLocationTrackGeoJSON(points, stats, maxAccuracyMeters)
+		return renderLocationTrackGeoJSON(segments, stats, filter)
 	case locationTrackExportFormatTSV:
-		return renderLocationTrackTSV(points, stats, maxAccuracyMeters), nil
+		return renderLocationTrackTSV(segments, formatTrackSummaryLine(stats, filter), false), nil
 	default:
 		return "", errors.New("unsupported track format")
 	}
 }
 
 type gpxDocument struct {
-	XMLName  xml.Name     `xml:"gpx"`
-	Version  string       `xml:"version,attr"`
-	Creator  string       `xml:"creator,attr"`
-	Xmlns    string       `xml:"xmlns,attr"`
-	Metadata *gpxMetadata `xml:"metadata,omitempty"`
-	Tracks   []gpxTrack   `xml:"trk"`
+	XMLName             xml.Name     `xml:"gpx"`
+	Version             string       `xml:"version,attr"`
+	Creator             string       `xml:"creator,attr"`
+	Xmlns               string       `xml:"xmlns,attr"`
+	ExtensionsNamespace string       `xml:"xmlns:ot,attr"`
+	Metadata            *gpxMetadata `xml:"metadata,omitempty"`
+	Tracks              []gpxTrack   `xml:"trk"`
 }
 
 type gpxMetadata struct {
@@ -346,16 +397,50 @@ type gpxTrackSegment struct {
 }
 
 type gpxTrackPoint struct {
-	Lat  string  `xml:"lat,attr"`
-	Lon  string  `xml:"lon,attr"`
-	Ele  *string `xml:"ele,omitempty"`
-	Time string  `xml:"time"`
+	Lat        string                `xml:"lat,attr"`
+	Lon        string                `xml:"lon,attr"`
+	Ele        string                `xml:"ele,omitempty"`
+	Time       string                `xml:"time"`
+	Extensions locationTrackEvidence `xml:"extensions"`
+}
+
+type locationTrackEvidence struct {
+	Mode               locationCaptureModeKey `xml:"ot:capture_mode" json:"capture_mode"`
+	HorizontalAccuracy *float64               `xml:"ot:horizontal_accuracy,omitempty" json:"horizontal_accuracy_meters"`
+	VerticalAccuracy   *float64               `xml:"ot:vertical_accuracy,omitempty" json:"vertical_accuracy_meters"`
+	Speed              *float64               `xml:"ot:speed,omitempty" json:"speed_meters_per_second"`
+	SpeedAccuracy      *float64               `xml:"ot:speed_accuracy,omitempty" json:"speed_accuracy_meters_per_second"`
+	Course             *float64               `xml:"ot:course,omitempty" json:"course_degrees"`
+	CourseAccuracy     *float64               `xml:"ot:course_accuracy,omitempty" json:"course_accuracy_degrees"`
+}
+
+func optionalMeasurement(measurement sql.NullFloat64) *float64 {
+	if measurement.Valid {
+		return &measurement.Float64
+	}
+	return nil
+}
+
+func (pt storedLocationPoint) trackEvidence() locationTrackEvidence {
+	return locationTrackEvidence{
+		Mode:               pt.captureMode,
+		HorizontalAccuracy: optionalMeasurement(pt.horizontalAccuracyMeters),
+		VerticalAccuracy:   optionalMeasurement(pt.verticalAccuracyMeters),
+		Speed:              optionalMeasurement(pt.speedMetersPerSecond),
+		SpeedAccuracy:      optionalMeasurement(pt.speedAccuracyMetersPerSecond),
+		Course:             optionalMeasurement(pt.courseDegrees),
+		CourseAccuracy:     optionalMeasurement(pt.courseAccuracyDegrees),
+	}
+}
+
+func locationDecimal(value float64) string {
+	return strconv.FormatFloat(value, 'f', -1, 64)
 }
 
 func renderLocationTrackGPX(
-	points []storedLocationPoint,
+	segments []locationTrackSegment,
 	stats locationTrackStatistics,
-	maxAccuracyMeters float64,
+	filter locationTrackAccuracyFilter,
 ) (string, error) {
 	trackTitle := "OpenTrawl location track"
 	if !stats.firstPointTimeUTC.IsZero() {
@@ -363,20 +448,21 @@ func renderLocationTrackGPX(
 			stats.firstPointTimeUTC.Format("2006-01-02 15:04Z"),
 			stats.lastPointTimeUTC.Format("2006-01-02 15:04Z"))
 	}
-	desc := formatTrackSummaryLine(stats, maxAccuracyMeters)
+	desc := formatTrackSummaryLine(stats, filter)
 
-	trkPts := make([]gpxTrackPoint, 0, len(points))
-	for _, pt := range points {
-		item := gpxTrackPoint{
-			Lat:  strconv.FormatFloat(pt.latitudeDegrees, 'f', 6, 64),
-			Lon:  strconv.FormatFloat(pt.longitudeDegrees, 'f', 6, 64),
-			Time: pt.recordedTimeUTC().Format(time.RFC3339),
+	gpxSegments := make([]gpxTrackSegment, len(segments))
+	for i, segment := range segments {
+		points := make([]gpxTrackPoint, len(segment))
+		for j, pt := range segment {
+			points[j] = gpxTrackPoint{
+				Lat:        locationDecimal(pt.latitudeDegrees),
+				Lon:        locationDecimal(pt.longitudeDegrees),
+				Time:       pt.recordedTimeUTC().Format(time.RFC3339Nano),
+				Ele:        locationMeasurementText(pt.altitudeMeters),
+				Extensions: pt.trackEvidence(),
+			}
 		}
-		if pt.altitudeMeters.Valid {
-			ele := strconv.FormatFloat(pt.altitudeMeters.Float64, 'f', 1, 64)
-			item.Ele = &ele
-		}
-		trkPts = append(trkPts, item)
+		gpxSegments[i].Points = points
 	}
 
 	meta := &gpxMetadata{
@@ -384,26 +470,27 @@ func renderLocationTrackGPX(
 		Desc: desc,
 	}
 	if !stats.firstPointTimeUTC.IsZero() {
-		meta.Time = stats.firstPointTimeUTC.Format(time.RFC3339)
+		meta.Time = stats.firstPointTimeUTC.Format(time.RFC3339Nano)
 	}
 	if stats.hasBounds {
 		meta.Bounds = &gpxBounds{
-			MinLat: strconv.FormatFloat(stats.minLatitudeDegrees, 'f', 6, 64),
-			MinLon: strconv.FormatFloat(stats.minLongitudeDegrees, 'f', 6, 64),
-			MaxLat: strconv.FormatFloat(stats.maxLatitudeDegrees, 'f', 6, 64),
-			MaxLon: strconv.FormatFloat(stats.maxLongitudeDegrees, 'f', 6, 64),
+			MinLat: locationDecimal(stats.minLatitudeDegrees),
+			MinLon: locationDecimal(stats.minLongitudeDegrees),
+			MaxLat: locationDecimal(stats.maxLatitudeDegrees),
+			MaxLon: locationDecimal(stats.maxLongitudeDegrees),
 		}
 	}
 
 	doc := gpxDocument{
-		Version:  "1.1",
-		Creator:  "OpenTrawl",
-		Xmlns:    "http://www.topografix.com/GPX/1/1",
-		Metadata: meta,
+		Version:             "1.1",
+		Creator:             "OpenTrawl",
+		Xmlns:               "http://www.topografix.com/GPX/1/1",
+		Metadata:            meta,
+		ExtensionsNamespace: "urn:opentrawl:location",
 		Tracks: []gpxTrack{{
 			Name:     trackTitle,
 			Desc:     desc,
-			Segments: []gpxTrackSegment{{Points: trkPts}},
+			Segments: gpxSegments,
 		}},
 	}
 
@@ -419,82 +506,99 @@ func renderLocationTrackGPX(
 }
 
 type geoJSONTrackFeatureCollection struct {
-	Type     string                `json:"type"`
-	BBox     []float64             `json:"bbox,omitempty"`
-	Features []geoJSONTrackFeature `json:"features"`
+	Type       string                 `json:"type"`
+	BBox       []float64              `json:"bbox,omitempty"`
+	Properties geoJSONTrackProperties `json:"properties"`
+	Features   []geoJSONTrackFeature  `json:"features"`
 }
 
 type geoJSONTrackFeature struct {
 	Type       string                   `json:"type"`
-	Geometry   geoJSONLineString        `json:"geometry"`
-	Properties geoJSONTrackProperties   `json:"properties"`
+	Geometry   geoJSONSegmentGeometry   `json:"geometry"`
+	Properties geoJSONSegmentProperties `json:"properties"`
 }
 
-type geoJSONLineString struct {
-	Type        string      `json:"type"`
-	Coordinates [][]float64 `json:"coordinates"`
+type geoJSONSegmentProperties struct {
+	Segment      int                     `json:"segment"`
+	CoordTimes   []string                `json:"coordTimes"`
+	Observations []locationTrackEvidence `json:"observations"`
+}
+
+// A LineString requires at least two positions. A lone fix is still evidence.
+type geoJSONSegmentGeometry [][]float64
+
+func (coordinates geoJSONSegmentGeometry) MarshalJSON() ([]byte, error) {
+	if len(coordinates) == 1 {
+		return json.Marshal(struct {
+			Type        string    `json:"type"`
+			Coordinates []float64 `json:"coordinates"`
+		}{"Point", coordinates[0]})
+	}
+	return json.Marshal(struct {
+		Type        string      `json:"type"`
+		Coordinates [][]float64 `json:"coordinates"`
+	}{"LineString", coordinates})
 }
 
 type geoJSONTrackProperties struct {
-	PointCount            int      `json:"point_count"`
-	TotalDistanceKm       float64  `json:"total_distance_km"`
-	DurationSeconds       float64  `json:"duration_seconds"`
-	MedianIntervalSeconds float64  `json:"median_interval_seconds"`
-	MedianStepMeters      float64  `json:"median_step_meters"`
-	MaxAccuracyMeters     float64  `json:"max_accuracy_meters"`
-	CaptureModes          []string `json:"capture_modes"`
-	CoordTimes            []string `json:"coordTimes"`
+	PointCount            int                      `json:"point_count"`
+	TotalDistanceKm       *float64                 `json:"total_distance_km"`
+	DurationSeconds       float64                  `json:"duration_seconds"`
+	GapCount              int                      `json:"gap_count"`
+	GapDurationSeconds    float64                  `json:"gap_duration_seconds"`
+	GapDisplacementMeters float64                  `json:"gap_displacement_meters"`
+	LongIntervalCount     int                      `json:"intervals_over_60_seconds"`
+	MedianIntervalSeconds *float64                 `json:"median_interval_seconds"`
+	MedianStepMeters      *float64                 `json:"median_step_meters"`
+	MaxAccuracyMeters     float64                  `json:"max_accuracy_meters"`
+	RequireKnownAccuracy  bool                     `json:"require_known_accuracy"`
+	CaptureModes          []locationCaptureModeKey `json:"capture_modes"`
 }
 
 func renderLocationTrackGeoJSON(
-	points []storedLocationPoint,
+	segments []locationTrackSegment,
 	stats locationTrackStatistics,
-	maxAccuracyMeters float64,
+	filter locationTrackAccuracyFilter,
 ) (string, error) {
-	coords := make([][]float64, 0, len(points))
-	coordTimes := make([]string, 0, len(points))
-	for _, pt := range points {
-		lat := math.Round(pt.latitudeDegrees*1e6) / 1e6
-		lon := math.Round(pt.longitudeDegrees*1e6) / 1e6
-		if pt.altitudeMeters.Valid {
-			alt := math.Round(pt.altitudeMeters.Float64*10) / 10
-			coords = append(coords, []float64{lon, lat, alt})
-		} else {
-			coords = append(coords, []float64{lon, lat})
-		}
-		coordTimes = append(coordTimes, pt.recordedTimeUTC().Format(time.RFC3339))
-	}
-	modes := make([]string, 0, len(stats.captureModes))
-	for _, m := range stats.captureModes {
-		modes = append(modes, string(m))
-	}
 	collection := geoJSONTrackFeatureCollection{
 		Type: "FeatureCollection",
-		Features: []geoJSONTrackFeature{{
-			Type: "Feature",
-			Geometry: geoJSONLineString{
-				Type:        "LineString",
-				Coordinates: coords,
-			},
-			Properties: geoJSONTrackProperties{
-				PointCount:            stats.exportedPointCount,
-				TotalDistanceKm:       math.Round((stats.totalDistanceMeters/1000.0)*1000) / 1000,
-				DurationSeconds:       math.Round(stats.duration.Seconds()*10) / 10,
-				MedianIntervalSeconds: math.Round(stats.medianIntervalSeconds*10) / 10,
-				MedianStepMeters:      math.Round(stats.medianStepDistanceMeters*10) / 10,
-				MaxAccuracyMeters:     maxAccuracyMeters,
-				CaptureModes:          modes,
-				CoordTimes:            coordTimes,
-			},
-		}},
+		Properties: geoJSONTrackProperties{
+			PointCount:            stats.exportedPointCount,
+			DurationSeconds:       stats.duration.Seconds(),
+			GapCount:              stats.gapCount,
+			GapDurationSeconds:    stats.gapDuration.Seconds(),
+			GapDisplacementMeters: stats.gapDisplacementMeters,
+			LongIntervalCount:     stats.longIntervalCount,
+			MaxAccuracyMeters:     filter.maxMeters,
+			RequireKnownAccuracy:  filter.requireKnown,
+			CaptureModes:          stats.captureModes,
+		},
+		Features: make([]geoJSONTrackFeature, len(segments)),
+	}
+	if stats.exportedPointCount > 1 {
+		collection.Properties.MedianIntervalSeconds = &stats.medianIntervalSeconds
+	}
+	if stats.connectedStepCount > 0 {
+		distanceKm := stats.totalDistanceMeters / 1000
+		collection.Properties.TotalDistanceKm = &distanceKm
+		collection.Properties.MedianStepMeters = &stats.medianStepDistanceMeters
+	}
+	for i, segment := range segments {
+		feature := &collection.Features[i]
+		feature.Type = "Feature"
+		feature.Properties.Segment = i + 1
+		for _, pt := range segment {
+			position := []float64{pt.longitudeDegrees, pt.latitudeDegrees}
+			if pt.altitudeMeters.Valid {
+				position = append(position, pt.altitudeMeters.Float64)
+			}
+			feature.Geometry = append(feature.Geometry, position)
+			feature.Properties.CoordTimes = append(feature.Properties.CoordTimes, pt.recordedTimeUTC().Format(time.RFC3339Nano))
+			feature.Properties.Observations = append(feature.Properties.Observations, pt.trackEvidence())
+		}
 	}
 	if stats.hasBounds {
-		collection.BBox = []float64{
-			math.Round(stats.minLongitudeDegrees*1e6) / 1e6,
-			math.Round(stats.minLatitudeDegrees*1e6) / 1e6,
-			math.Round(stats.maxLongitudeDegrees*1e6) / 1e6,
-			math.Round(stats.maxLatitudeDegrees*1e6) / 1e6,
-		}
+		collection.BBox = []float64{stats.minLongitudeDegrees, stats.minLatitudeDegrees, stats.maxLongitudeDegrees, stats.maxLatitudeDegrees}
 	}
 	encoded, err := json.MarshalIndent(collection, "", "  ")
 	if err != nil {
@@ -503,54 +607,57 @@ func renderLocationTrackGeoJSON(
 	return string(encoded) + "\n", nil
 }
 
-func renderLocationTrackTSV(
-	points []storedLocationPoint,
-	stats locationTrackStatistics,
-	maxAccuracyMeters float64,
-) string {
+func locationMeasurementText(measurement sql.NullFloat64) string {
+	if measurement.Valid {
+		return locationDecimal(measurement.Float64)
+	}
+	return ""
+}
+
+func locationSourceFlagText(flag sql.NullBool) string {
+	if flag.Valid {
+		return strconv.FormatBool(flag.Bool)
+	}
+	return ""
+}
+
+func renderLocationTrackTSV(segments []locationTrackSegment, summary string, raw bool) string {
 	var b strings.Builder
-	b.WriteString("# ")
-	b.WriteString(formatTrackSummaryLine(stats, maxAccuracyMeters))
-	b.WriteByte('\n')
-	b.WriteString("recorded_at\tlatitude\tlongitude\taltitude_m\taccuracy_m\tspeed_mps\tcourse_deg\tcapture_mode\tsource\tplace\n")
-	for _, pt := range points {
-		altText := ""
-		if pt.altitudeMeters.Valid {
-			altText = strconv.FormatFloat(pt.altitudeMeters.Float64, 'f', 1, 64)
+	b.WriteString("# " + summary + "\n")
+	b.WriteString("recorded_at\tlatitude\tlongitude\taltitude_m\taccuracy_m\tspeed_mps\tcourse_deg\tcapture_mode\tsource\tplace")
+	b.WriteString("\tvertical_accuracy_m\tspeed_accuracy_mps\tcourse_accuracy_deg\tellipsoidal_altitude_m\tfloor_level\tis_simulated_by_software\tis_produced_by_accessory")
+	b.WriteString("\tmotion_activity\tbattery_level\tdevice\tlocality\tcountry")
+	if raw {
+		b.WriteString("\ttrack_segment_identifier\n")
+	} else {
+		b.WriteString("\tsegment\n")
+	}
+	for i, segment := range segments {
+		for _, pt := range segment {
+			segmentText := strconv.Itoa(i + 1)
+			place := firstNonEmptyText(pt.placeName, pt.locality)
+			if raw {
+				segmentText = sanitizeTSVField(pt.trackSegmentIdentifier)
+				place = pt.placeName
+			}
+			floor := ""
+			if pt.floorLevel.Valid {
+				floor = strconv.FormatInt(pt.floorLevel.Int64, 10)
+			}
+			b.WriteString(strings.Join([]string{
+				pt.recordedTimeUTC().Format(time.RFC3339Nano),
+				locationDecimal(pt.latitudeDegrees), locationDecimal(pt.longitudeDegrees),
+				locationMeasurementText(pt.altitudeMeters), locationMeasurementText(pt.horizontalAccuracyMeters),
+				locationMeasurementText(pt.speedMetersPerSecond), locationMeasurementText(pt.courseDegrees),
+				string(pt.captureMode), sanitizeTSVField(pt.sourceName), sanitizeTSVField(place),
+				locationMeasurementText(pt.verticalAccuracyMeters), locationMeasurementText(pt.speedAccuracyMetersPerSecond),
+				locationMeasurementText(pt.courseAccuracyDegrees), locationMeasurementText(pt.ellipsoidalAltitudeMeters), floor,
+				locationSourceFlagText(pt.isSimulatedBySoftware), locationSourceFlagText(pt.isProducedByAccessory),
+				sanitizeTSVField(pt.motionActivity), locationMeasurementText(pt.batteryLevel), sanitizeTSVField(pt.deviceName),
+				sanitizeTSVField(pt.locality), sanitizeTSVField(pt.country), segmentText,
+			}, "\t"))
+			b.WriteByte('\n')
 		}
-		accText := ""
-		if pt.horizontalAccuracyMeters > 0 {
-			accText = strconv.FormatFloat(pt.horizontalAccuracyMeters, 'f', 1, 64)
-		}
-		speedText := ""
-		if pt.speedMetersPerSecond.Valid {
-			speedText = strconv.FormatFloat(pt.speedMetersPerSecond.Float64, 'f', 2, 64)
-		}
-		courseText := ""
-		if pt.courseDegrees.Valid {
-			courseText = strconv.FormatFloat(pt.courseDegrees.Float64, 'f', 1, 64)
-		}
-		place := firstNonEmptyText(pt.placeName, pt.locality)
-		b.WriteString(pt.recordedTimeUTC().Format(time.RFC3339))
-		b.WriteByte('\t')
-		b.WriteString(strconv.FormatFloat(pt.latitudeDegrees, 'f', 6, 64))
-		b.WriteByte('\t')
-		b.WriteString(strconv.FormatFloat(pt.longitudeDegrees, 'f', 6, 64))
-		b.WriteByte('\t')
-		b.WriteString(altText)
-		b.WriteByte('\t')
-		b.WriteString(accText)
-		b.WriteByte('\t')
-		b.WriteString(speedText)
-		b.WriteByte('\t')
-		b.WriteString(courseText)
-		b.WriteByte('\t')
-		b.WriteString(string(pt.captureMode))
-		b.WriteByte('\t')
-		b.WriteString(sanitizeTSVField(pt.sourceName))
-		b.WriteByte('\t')
-		b.WriteString(sanitizeTSVField(place))
-		b.WriteByte('\n')
 	}
 	return b.String()
 }
@@ -561,16 +668,19 @@ func sanitizeTSVField(raw string) string {
 	return strings.ReplaceAll(cleaned, "\r", " ")
 }
 
-func formatTrackSummaryLine(stats locationTrackStatistics, maxAccuracyMeters float64) string {
-	var parts []string
-	parts = append(parts, fmt.Sprintf("%d points", stats.exportedPointCount))
-	parts = append(parts, fmt.Sprintf("%.2f km", stats.totalDistanceMeters/1000.0))
-	if stats.exportedPointCount >= 2 {
-		parts = append(parts, fmt.Sprintf("median interval %.1f s", stats.medianIntervalSeconds))
+func formatTrackSummaryLine(stats locationTrackStatistics, filter locationTrackAccuracyFilter) string {
+	parts := []string{locationCountLabel(stats.exportedPointCount, "point")}
+	if stats.connectedStepCount > 0 {
+		parts = append(parts, formatLocationDistance(stats.totalDistanceMeters)+" within segments")
 		parts = append(parts, fmt.Sprintf("median step %.1f m", stats.medianStepDistanceMeters))
 	}
-	if maxAccuracyMeters > 0 {
-		parts = append(parts, fmt.Sprintf("max accuracy %.0f m", maxAccuracyMeters))
+	if stats.exportedPointCount >= 2 {
+		parts = append(parts, formatTrackBreaks(stats.locationTrackCoverage))
+		parts = append(parts, fmt.Sprintf("median interval %.1f s", stats.medianIntervalSeconds))
+	}
+	parts = append(parts, filter.description())
+	if stats.unknownAccuracyCount > 0 {
+		parts = append(parts, locationCountLabel(stats.unknownAccuracyCount, "observation")+" without accuracy")
 	}
 	if len(stats.captureModes) > 0 {
 		modeLabels := make([]string, 0, len(stats.captureModes))

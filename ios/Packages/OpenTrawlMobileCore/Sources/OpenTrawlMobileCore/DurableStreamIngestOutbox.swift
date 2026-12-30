@@ -60,7 +60,7 @@ public actor DurableStreamIngestOutbox {
                 uploadedBatchCount: delivery.uploadedBatches,
                 uploadedItemCount: delivery.uploadedItems,
                 lastUploadDate: delivery.lastUpload,
-                lastUploadFailureMessage: delivery.failure
+                lastUploadFailureMessage: captureFailure ?? delivery.failure
             )
         } catch {
             lastSummary.lastUploadFailureMessage = error.localizedDescription
@@ -76,8 +76,31 @@ public actor DurableStreamIngestOutbox {
         }
     }
 
-    func writerID() throws -> String {
-        try log.cursor().writerID
+    // Only failed writes need to remain in memory. Retry them on the next
+    // callback or drain, without assigning a sequence until upload.
+    private var unsavedLocation = Trawl_Location_LocationExportBatch()
+    private var captureFailure: String?
+
+    func saveLocationObservations(_ observations: Trawl_Location_LocationExportBatch) throws {
+        if unsavedLocation.points.isEmpty && unsavedLocation.visits.isEmpty {
+            unsavedLocation = observations
+        } else {
+            unsavedLocation.points.append(contentsOf: observations.points)
+            unsavedLocation.visits.append(contentsOf: observations.visits)
+        }
+        try commitLocationObservations()
+    }
+
+    private func commitLocationObservations() throws {
+        guard !unsavedLocation.points.isEmpty || !unsavedLocation.visits.isEmpty else { return }
+        do {
+            try log.saveLocationObservations(unsavedLocation)
+            unsavedLocation = .init()
+            captureFailure = nil
+        } catch {
+            captureFailure = error.localizedDescription
+            throw error
+        }
     }
 
     func writerID(boundTo archive: URL) throws -> String {
@@ -98,6 +121,11 @@ public actor DurableStreamIngestOutbox {
 
     @discardableResult
     public func drain(using transport: any RemoteArchiveHomeTransport) async -> StreamOutboxSummary {
+        do {
+            try commitLocationObservations()
+        } catch {
+            await diagnosticLog?.record(category: "location", message: "Local write still pending")
+        }
         await MobileLogUploads.start(log, endpoint: transport.endpointConfiguration)
         return summary()
     }

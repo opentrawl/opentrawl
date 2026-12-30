@@ -39,8 +39,8 @@ struct PendingMobileUpload: Sendable {
     let batchIdentifier: String
 }
 
-/// Each source owns one directory. SQLite serialises the app, Shortcuts and the
-/// extension. The only payload copy is the immutable file passed to URLSession.
+/// Each source has its own queue. SQLite serialises the app, Shortcuts and
+/// extension. A published file is immutable until its receipt commits.
 struct MobileIngestLog: Sendable {
     let source: MobileIngestSource
     let rootDirectory: URL?
@@ -100,32 +100,17 @@ struct MobileIngestLog: Sendable {
             // The extension only appends. It cannot change the app's chosen
             // destination or reset its writer while provisioning is offline.
             if !OpenTrawlSharedContainer.inShareExtension { try database.bind(to: archive) }
-            let cursor = try database.cursor()
-            let number = (historical ? cursor.historical : cursor.live) + 1
-            var batch = original
-            batch.logPosition.writerID = cursor.writerID
-            batch.logPosition.historical = historical
-            batch.logPosition.sequenceNumber = number
-            let health = batch as? Trawl_Health_HealthKitExportBatch
-            let column = historical ? "historical" : "live"
-            try database.execute("""
-                INSERT INTO pending(historical, sequence_number, batch_identifier, items, workouts, sleep, ecgs)
-                VALUES (\(historical), \(number), ?, \(itemCount), \(health?.workouts.count ?? 0),
-                        \(health?.sleepSessions.count ?? 0), \(health?.electrocardiograms.count ?? 0))
-                """, text: batch.clientBatchIdentifier)
-            try database.execute("UPDATE writer SET \(column) = \(number)")
-            // Publish the bytes before committing the position. A crash before
-            // COMMIT leaves this same filename available for the next append.
-            let file = database.fileURL(writerID: cursor.writerID, historical: historical, sequenceNumber: number)
-            let payload = try batch.serializedData()
-            #if os(iOS)
-            try payload.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            #else
-            try payload.write(to: file, options: .atomic)
-            #endif
-            let handle = try FileHandle(forWritingTo: file)
-            defer { try? handle.close() }
-            try handle.synchronize()
+            try database.publish(original, itemCount: itemCount, historical: historical)
+        }
+    }
+
+    func saveLocationObservations(_ observations: Trawl_Location_LocationExportBatch) throws {
+        guard source == .location else { throw TrawlClientError.invalidProtobuf }
+        let database = try open()
+        let archive = OpenTrawlSharedContainer.pairedArchiveURL()
+        try database.transaction {
+            try database.bind(to: archive)
+            try database.saveLocationObservations(observations)
         }
     }
 
@@ -134,7 +119,9 @@ struct MobileIngestLog: Sendable {
         do {
             return try database.transaction {
                 try database.bind(to: archive)
-                return try database.next(historical: historical)
+                if let pending = try database.next(historical: historical) { return pending }
+                guard source == .location, !historical else { return nil }
+                return try database.publishLocationObservations()
             }
         } catch MobileLogError.differentArchive {
             if let head = try database.next(historical: historical) {
@@ -211,7 +198,9 @@ struct MobileIngestLog: Sendable {
     func summary() throws -> MobileDeliveryTotals {
         let database = try open()
         return try database.read("""
-            SELECT count(p.items), coalesce(sum(p.items),0), w.live + w.historical - count(p.items),
+            SELECT count(p.items), coalesce(sum(p.items),0) +
+                   (SELECT coalesce(sum(items),0) FROM location_observations),
+                   w.live + w.historical - count(p.items),
                    w.uploaded_items, w.workouts, w.sleep, w.ecgs, w.last_upload,
                    max(p.failure), max(p.denied)
             FROM writer w LEFT JOIN pending p ON true
@@ -268,6 +257,9 @@ private final class MobileLogDatabase {
                 uploaded_items INTEGER DEFAULT 0, workouts INTEGER DEFAULT 0,
                 sleep INTEGER DEFAULT 0, ecgs INTEGER DEFAULT 0, last_upload REAL
             );
+            CREATE TABLE IF NOT EXISTS location_observations (
+                id INTEGER PRIMARY KEY, payload BLOB NOT NULL, items INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS pending (
                 historical INTEGER NOT NULL, sequence_number INTEGER NOT NULL,
                 batch_identifier TEXT NOT NULL UNIQUE, items INTEGER NOT NULL,
@@ -287,11 +279,96 @@ private final class MobileLogDatabase {
             try execute("UPDATE writer SET archive = ?", text: archive.absoluteString)
             return
         }
-        guard try next(historical: false) == nil, try next(historical: true) == nil else {
+        guard try next(historical: false) == nil, try next(historical: true) == nil, try waitingLocationItemCount() == 0 else {
             throw MobileLogError.differentArchive
         }
         try execute("INSERT OR REPLACE INTO writer(id, writer_id) VALUES(1, lower(hex(randomblob(16))))")
         if let archive { try execute("UPDATE writer SET archive = ?", text: archive.absoluteString) }
+    }
+
+    func publish<Batch: MobileIngestBatch>(_ original: Batch, itemCount: Int, historical: Bool) throws {
+        let cursor = try cursor()
+        let number = (historical ? cursor.historical : cursor.live) + 1
+        var batch = original
+        batch.logPosition.writerID = cursor.writerID
+        batch.logPosition.historical = historical
+        batch.logPosition.sequenceNumber = number
+        let health = batch as? Trawl_Health_HealthKitExportBatch
+        let column = historical ? "historical" : "live"
+        try execute("""
+            INSERT INTO pending(historical, sequence_number, batch_identifier, items, workouts, sleep, ecgs)
+            VALUES (\(historical), \(number), ?, \(itemCount), \(health?.workouts.count ?? 0),
+                    \(health?.sleepSessions.count ?? 0), \(health?.electrocardiograms.count ?? 0))
+            """, text: batch.clientBatchIdentifier)
+        try execute("UPDATE writer SET \(column) = \(number)")
+        // Publish the bytes before committing the position. A crash before
+        // COMMIT leaves this same filename available for the next append.
+        let file = fileURL(writerID: cursor.writerID, historical: historical, sequenceNumber: number)
+        let payload = try batch.serializedData()
+        #if os(iOS)
+        try payload.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try payload.write(to: file, options: .atomic)
+        #endif
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.synchronize()
+    }
+
+    func waitingLocationItemCount() throws -> Int {
+        try read("SELECT coalesce(sum(items),0) FROM location_observations") { Int(sqlite3_column_int64($0, 0)) }
+    }
+
+    func saveLocationObservations(_ observations: Trawl_Location_LocationExportBatch) throws {
+        let payload = try observations.serializedData()
+        let items = observations.points.count + observations.visits.count
+        guard items > 0 else { return }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let insert = "INSERT INTO location_observations(payload,items) VALUES (?,?)"
+        try payload.withUnsafeBytes { bytes in
+            guard sqlite3_prepare_v2(connection, insert, -1, &statement, nil) == SQLITE_OK,
+                  sqlite3_bind_blob(statement, 1, bytes.baseAddress, Int32(bytes.count), nil) == SQLITE_OK,
+                  sqlite3_bind_int64(statement, 2, Int64(items)) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE else { throw databaseError }
+        }
+    }
+
+    // Only the oldest, unacknowledged file may be in flight. Assign a position
+    // when dispatching, so an offline backlog doesn't need a request per fix.
+    func publishLocationObservations() throws -> PendingMobileUpload? {
+        var batch = Trawl_Location_LocationExportBatch()
+        var lastID: Int64 = 0
+        let writer = try cursor().writerID
+        do {
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            let select = "SELECT id, payload FROM location_observations ORDER BY id"
+            guard sqlite3_prepare_v2(connection, select, -1, &statement, nil) == SQLITE_OK else { throw databaseError }
+            var size = 0
+            while size < 256 * 1024 {
+                let step = sqlite3_step(statement)
+                if step == SQLITE_DONE { break }
+                guard step == SQLITE_ROW, let bytes = sqlite3_column_blob(statement, 1) else { throw databaseError }
+                let count = Int(sqlite3_column_bytes(statement, 1))
+                let observations = try Trawl_Location_LocationExportBatch(serializedBytes: Data(bytes: bytes, count: count))
+                if lastID != 0 && batch.deviceName != observations.deviceName { break }
+                batch.deviceName = observations.deviceName
+                batch.points.append(contentsOf: observations.points)
+                for var visit in observations.visits {
+                    visit.visitIdentifier += "-\(writer)"
+                    batch.visits.append(visit)
+                }
+                lastID = sqlite3_column_int64(statement, 0)
+                size += count
+            }
+        }
+        guard lastID > 0 else { return nil }
+        batch.clientBatchIdentifier = "loc-" + UUID().uuidString.lowercased()
+        batch.exportedAt = Google_Protobuf_Timestamp(date: Date())
+        try publish(batch, itemCount: batch.points.count + batch.visits.count, historical: false)
+        try execute("DELETE FROM location_observations WHERE id <= \(lastID)")
+        return try next(historical: false)
     }
 
     func fileURL(writerID: String, historical: Bool, sequenceNumber: UInt64) -> URL {

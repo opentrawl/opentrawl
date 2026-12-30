@@ -33,8 +33,15 @@ CREATE TABLE IF NOT EXISTS location_points (
   latitude_degrees REAL NOT NULL,
   longitude_degrees REAL NOT NULL,
   altitude_meters REAL,
-  horizontal_accuracy_meters REAL NOT NULL DEFAULT 0,
-  vertical_accuracy_meters REAL NOT NULL DEFAULT 0,
+  horizontal_accuracy_meters REAL,
+  vertical_accuracy_meters REAL,
+  speed_accuracy_meters_per_second REAL,
+  course_accuracy_degrees REAL,
+  ellipsoidal_altitude_meters REAL,
+  floor_level INTEGER,
+  is_simulated_by_software INTEGER,
+  is_produced_by_accessory INTEGER,
+  track_segment_identifier TEXT NOT NULL DEFAULT '',
   speed_meters_per_second REAL,
   course_degrees REAL,
   capture_mode TEXT NOT NULL,
@@ -59,7 +66,7 @@ CREATE TABLE IF NOT EXISTS location_visits (
   calendar_date TEXT NOT NULL,
   latitude_degrees REAL NOT NULL,
   longitude_degrees REAL NOT NULL,
-  horizontal_accuracy_meters REAL NOT NULL DEFAULT 0,
+  horizontal_accuracy_meters REAL,
   place_name TEXT NOT NULL DEFAULT '',
   locality TEXT NOT NULL DEFAULT '',
   country TEXT NOT NULL DEFAULT '',
@@ -159,25 +166,32 @@ func (s *locationImportStatistics) merge(other locationImportStatistics) {
 
 // storedLocationPoint is one typed point row read back from location_points.
 type storedLocationPoint struct {
-	contentHash              string
-	recordedUnix             int64
-	recordedNanos            int32
-	calendarDate             string
-	latitudeDegrees          float64
-	longitudeDegrees         float64
-	altitudeMeters           sql.NullFloat64
-	horizontalAccuracyMeters float64
-	verticalAccuracyMeters   float64
-	speedMetersPerSecond     sql.NullFloat64
-	courseDegrees            sql.NullFloat64
-	captureMode              locationCaptureModeKey
-	sourceName               string
-	motionActivity           string
-	batteryLevel             sql.NullFloat64
-	locality                 string
-	country                  string
-	placeName                string
-	deviceName               string
+	contentHash                  string
+	recordedUnix                 int64
+	recordedNanos                int32
+	calendarDate                 string
+	latitudeDegrees              float64
+	longitudeDegrees             float64
+	altitudeMeters               sql.NullFloat64
+	horizontalAccuracyMeters     sql.NullFloat64
+	verticalAccuracyMeters       sql.NullFloat64
+	speedAccuracyMetersPerSecond sql.NullFloat64
+	courseAccuracyDegrees        sql.NullFloat64
+	ellipsoidalAltitudeMeters    sql.NullFloat64
+	floorLevel                   sql.NullInt64
+	isSimulatedBySoftware        sql.NullBool
+	isProducedByAccessory        sql.NullBool
+	trackSegmentIdentifier       string
+	speedMetersPerSecond         sql.NullFloat64
+	courseDegrees                sql.NullFloat64
+	captureMode                  locationCaptureModeKey
+	sourceName                   string
+	motionActivity               string
+	batteryLevel                 sql.NullFloat64
+	locality                     string
+	country                      string
+	placeName                    string
+	deviceName                   string
 }
 
 func (p storedLocationPoint) recordedTimeUTC() time.Time {
@@ -193,7 +207,7 @@ type storedLocationVisit struct {
 	calendarDate             string
 	latitudeDegrees          float64
 	longitudeDegrees         float64
-	horizontalAccuracyMeters float64
+	horizontalAccuracyMeters sql.NullFloat64
 	placeName                string
 	locality                 string
 	country                  string
@@ -324,24 +338,24 @@ func formatCoordinateForHash(degrees float64) string {
 	return strconv.FormatFloat(rounded, 'f', 6, 64)
 }
 
-// locationPointContentHash computes one deterministic primary key across
-// timestamp unix seconds, 6-decimal rounded coordinates, capture mode, and
-// source name so re-importing Dawarich, GPX, or iOS batches is idempotent.
-func locationPointContentHash(
-	recordedUnix int64,
-	latitudeDegrees float64,
-	longitudeDegrees float64,
-	captureMode locationCaptureModeKey,
-	sourceName string,
-) string {
-	return deterministicLocationHash(
-		"point",
-		strconv.FormatInt(recordedUnix, 10),
-		formatCoordinateForHash(latitudeDegrees),
-		formatCoordinateForHash(longitudeDegrees),
-		string(captureMode),
-		strings.TrimSpace(sourceName),
-	)
+// A redelivered fix can have different callback time, battery level or
+// place labels. Only the source and its original measurements identify it.
+func locationPointContentHash(point *contract.LocationPoint) (string, error) {
+	fix := proto.CloneOf(point)
+	fix.CallbackReceivedAt = nil
+	// A new live session can begin with the last fix from the previous one.
+	if fix.GetCaptureMode() == contract.LocationCaptureMode_LOCATION_CAPTURE_MODE_PASSIVE {
+		fix.TrackSegmentIdentifier = ""
+	}
+	fix.HasBatteryLevel = false
+	fix.BatteryLevel = 0
+	fix.PlaceName, fix.Locality, fix.Country = "", "", ""
+	fix.SourceName = strings.TrimSpace(fix.SourceName)
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(fix)
+	if err != nil {
+		return "", err
+	}
+	return deterministicLocationHash("point", string(encoded)), nil
 }
 
 func locationVisitCanonicalKey(visit *contract.LocationVisit) string {
@@ -410,14 +424,18 @@ func validateLocationPointFields(point *contract.LocationPoint) error {
 	if validLocationUnix(point.GetRecordedAt()) == 0 {
 		return errors.New("recorded_at must be a valid positive timestamp")
 	}
+	if received := point.GetCallbackReceivedAt(); received != nil && received.CheckValid() != nil {
+		return errors.New("invalid point callback_received_at")
+	}
 	if !isValidLocationCoordinates(point.GetLatitudeDegrees(), point.GetLongitudeDegrees()) {
 		return fmt.Errorf("coordinates out of bounds (%v, %v)", point.GetLatitudeDegrees(), point.GetLongitudeDegrees())
 	}
-	if !isFiniteFloat64(point.GetHorizontalAccuracyMeters()) || !isFiniteFloat64(point.GetVerticalAccuracyMeters()) {
+	if !isFiniteFloat64(point.GetHorizontalAccuracyMeters()) || !isFiniteFloat64(point.GetVerticalAccuracyMeters()) ||
+		!isFiniteFloat64(point.GetSpeedAccuracyMetersPerSecond()) || !isFiniteFloat64(point.GetCourseAccuracyDegrees()) {
 		return errors.New("accuracy must be finite")
 	}
-	if point.GetHasAltitude() && !isFiniteFloat64(point.GetAltitudeMeters()) {
-		return errors.New("altitude_meters must be finite")
+	if (point.GetHasAltitude() && !isFiniteFloat64(point.GetAltitudeMeters())) || !isFiniteFloat64(point.GetEllipsoidalAltitudeMeters()) {
+		return errors.New("altitudes must be finite")
 	}
 	if point.GetHasSpeed() && !isFiniteFloat64(point.GetSpeedMetersPerSecond()) {
 		return errors.New("speed_meters_per_second must be finite")
@@ -434,6 +452,9 @@ func validateLocationPointFields(point *contract.LocationPoint) error {
 func validateLocationVisitFields(visit *contract.LocationVisit) error {
 	if visit == nil {
 		return errors.New("location visit is nil")
+	}
+	if received := visit.GetCallbackReceivedAt(); received != nil && received.CheckValid() != nil {
+		return errors.New("invalid visit callback_received_at")
 	}
 	if !isValidLocationCoordinates(visit.GetLatitudeDegrees(), visit.GetLongitudeDegrees()) {
 		return fmt.Errorf("visit coordinates out of bounds (%v, %v)", visit.GetLatitudeDegrees(), visit.GetLongitudeDegrees())
@@ -474,14 +495,56 @@ INSERT INTO location_points(
   latitude_degrees, longitude_degrees, altitude_meters,
   horizontal_accuracy_meters, vertical_accuracy_meters,
   speed_meters_per_second, course_degrees,
+  speed_accuracy_meters_per_second, course_accuracy_degrees,
+  ellipsoidal_altitude_meters, floor_level, is_simulated_by_software,
+  is_produced_by_accessory, track_segment_identifier,
   capture_mode, source_name, motion_activity, battery_level,
   locality, country, place_name, device_name, import_origin
-) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(content_hash) DO NOTHING`
 
-// insertLocationPointRow validates and inserts one LocationPoint. It returns
-// added=true when a new point was stored, skipped=true when the point was
-// rejected as invalid (e.g. null-island or negative CoreLocation accuracy).
+func storedLocationPointFromProto(point *contract.LocationPoint) (storedLocationPoint, bool) {
+	if err := validateLocationPointFields(point); err != nil {
+		return storedLocationPoint{}, false
+	}
+	hash, err := locationPointContentHash(point)
+	if err != nil {
+		return storedLocationPoint{}, false
+	}
+	recordedUnix := point.GetRecordedAt().GetSeconds()
+	battery := point.GetBatteryLevel()
+	if battery > 1 && battery <= 100 {
+		battery /= 100
+	}
+	return storedLocationPoint{
+		contentHash:                  hash,
+		recordedUnix:                 recordedUnix,
+		recordedNanos:                point.GetRecordedAt().GetNanos(),
+		calendarDate:                 calendarDateForUnixSeconds(recordedUnix),
+		latitudeDegrees:              point.GetLatitudeDegrees(),
+		longitudeDegrees:             point.GetLongitudeDegrees(),
+		altitudeMeters:               sql.NullFloat64{Float64: point.GetAltitudeMeters(), Valid: point.GetHasAltitude()},
+		horizontalAccuracyMeters:     sql.NullFloat64{Float64: point.GetHorizontalAccuracyMeters(), Valid: point.HorizontalAccuracyMeters != nil},
+		verticalAccuracyMeters:       sql.NullFloat64{Float64: point.GetVerticalAccuracyMeters(), Valid: point.VerticalAccuracyMeters != nil},
+		speedMetersPerSecond:         sql.NullFloat64{Float64: point.GetSpeedMetersPerSecond(), Valid: point.GetHasSpeed()},
+		courseDegrees:                sql.NullFloat64{Float64: point.GetCourseDegrees(), Valid: point.GetHasCourse()},
+		speedAccuracyMetersPerSecond: sql.NullFloat64{Float64: point.GetSpeedAccuracyMetersPerSecond(), Valid: point.SpeedAccuracyMetersPerSecond != nil},
+		courseAccuracyDegrees:        sql.NullFloat64{Float64: point.GetCourseAccuracyDegrees(), Valid: point.CourseAccuracyDegrees != nil},
+		ellipsoidalAltitudeMeters:    sql.NullFloat64{Float64: point.GetEllipsoidalAltitudeMeters(), Valid: point.EllipsoidalAltitudeMeters != nil},
+		floorLevel:                   sql.NullInt64{Int64: point.GetFloorLevel(), Valid: point.FloorLevel != nil},
+		isSimulatedBySoftware:        sql.NullBool{Bool: point.GetIsSimulatedBySoftware(), Valid: point.IsSimulatedBySoftware != nil},
+		isProducedByAccessory:        sql.NullBool{Bool: point.GetIsProducedByAccessory(), Valid: point.IsProducedByAccessory != nil},
+		trackSegmentIdentifier:       point.GetTrackSegmentIdentifier(),
+		captureMode:                  locationCaptureModeToKey(point.GetCaptureMode()),
+		sourceName:                   strings.TrimSpace(point.GetSourceName()),
+		motionActivity:               strings.TrimSpace(point.GetMotionActivity()),
+		batteryLevel:                 sql.NullFloat64{Float64: battery, Valid: point.GetHasBatteryLevel() && battery >= 0 && battery <= 1},
+		locality:                     strings.TrimSpace(point.GetLocality()),
+		country:                      strings.TrimSpace(point.GetCountry()),
+		placeName:                    strings.TrimSpace(point.GetPlaceName()),
+	}, true
+}
+
 func insertLocationPointRow(
 	ctx context.Context,
 	stmt *sql.Stmt,
@@ -490,84 +553,29 @@ func insertLocationPointRow(
 	deviceName string,
 	importOrigin string,
 ) (added bool, skipped bool, err error) {
-	if err := validateLocationPointFields(point); err != nil {
+	p, ok := storedLocationPointFromProto(point)
+	if !ok {
 		return false, true, nil
 	}
-	lat := point.GetLatitudeDegrees()
-	lon := point.GetLongitudeDegrees()
-	hAcc := point.GetHorizontalAccuracyMeters()
-	if hAcc < 0 {
-		// CoreLocation signals an invalid coordinate fix with horizontalAccuracy < 0.
-		return false, true, nil
-	}
-	if isNullIslandCoordinate(lat, lon) && hAcc <= 0 {
-		return false, true, nil
-	}
-	vAcc := point.GetVerticalAccuracyMeters()
-	if vAcc < 0 {
-		vAcc = 0
-	}
-
-	recordedUnix := point.GetRecordedAt().GetSeconds()
-	recordedNanos := point.GetRecordedAt().GetNanos()
-	modeKey := locationCaptureModeToKey(point.GetCaptureMode())
-	sourceName := strings.TrimSpace(point.GetSourceName())
-	hash := locationPointContentHash(recordedUnix, lat, lon, modeKey, sourceName)
-	calDate := calendarDateForUnixSeconds(recordedUnix)
-
-	var altitude sql.NullFloat64
-	if point.GetHasAltitude() && isFiniteFloat64(point.GetAltitudeMeters()) {
-		altitude = sql.NullFloat64{Float64: point.GetAltitudeMeters(), Valid: true}
-	}
-	var speed sql.NullFloat64
-	if point.GetHasSpeed() && isFiniteFloat64(point.GetSpeedMetersPerSecond()) && point.GetSpeedMetersPerSecond() >= 0 {
-		speed = sql.NullFloat64{Float64: point.GetSpeedMetersPerSecond(), Valid: true}
-	}
-	var course sql.NullFloat64
-	if point.GetHasCourse() && isFiniteFloat64(point.GetCourseDegrees()) && point.GetCourseDegrees() >= 0 && point.GetCourseDegrees() <= 360 {
-		course = sql.NullFloat64{Float64: point.GetCourseDegrees(), Valid: true}
-	}
-	var battery sql.NullFloat64
-	if point.GetHasBatteryLevel() && isFiniteFloat64(point.GetBatteryLevel()) && point.GetBatteryLevel() >= 0 {
-		lvl := point.GetBatteryLevel()
-		if lvl > 1.0 && lvl <= 100.0 {
-			lvl /= 100.0
-		}
-		if lvl <= 1.0 {
-			battery = sql.NullFloat64{Float64: lvl, Valid: true}
-		}
-	}
-
 	result, execErr := stmt.ExecContext(ctx,
-		hash,
-		recordedUnix,
-		recordedNanos,
-		calDate,
-		lat,
-		lon,
-		altitude,
-		hAcc,
-		vAcc,
-		speed,
-		course,
-		string(modeKey),
-		sourceName,
-		strings.TrimSpace(point.GetMotionActivity()),
-		battery,
-		strings.TrimSpace(point.GetLocality()),
-		strings.TrimSpace(point.GetCountry()),
-		strings.TrimSpace(point.GetPlaceName()),
-		strings.TrimSpace(deviceName),
-		strings.TrimSpace(importOrigin),
+		p.contentHash, p.recordedUnix, p.recordedNanos, p.calendarDate,
+		p.latitudeDegrees, p.longitudeDegrees, p.altitudeMeters,
+		p.horizontalAccuracyMeters, p.verticalAccuracyMeters,
+		p.speedMetersPerSecond, p.courseDegrees,
+		p.speedAccuracyMetersPerSecond, p.courseAccuracyDegrees,
+		p.ellipsoidalAltitudeMeters, p.floorLevel, p.isSimulatedBySoftware,
+		p.isProducedByAccessory, p.trackSegmentIdentifier,
+		string(p.captureMode), p.sourceName, p.motionActivity, p.batteryLevel,
+		p.locality, p.country, p.placeName, strings.TrimSpace(deviceName), strings.TrimSpace(importOrigin),
 	)
 	if execErr != nil {
 		return false, false, execErr
 	}
-	affected, _ := result.RowsAffected()
+	affected, err := result.RowsAffected()
 	if affected > 0 {
-		changedDates[calDate] = struct{}{}
+		changedDates[p.calendarDate] = struct{}{}
 	}
-	return affected > 0, false, nil
+	return affected > 0, false, err
 }
 
 // upsertLocationVisitRow stores or updates a LocationVisit, cleanly filling in
@@ -580,9 +588,6 @@ func upsertLocationVisitRow(
 	deviceName string,
 ) (added bool, updated bool, err error) {
 	if err := validateLocationVisitFields(incoming); err != nil {
-		return false, false, nil
-	}
-	if isNullIslandCoordinate(incoming.GetLatitudeDegrees(), incoming.GetLongitudeDegrees()) && incoming.GetHorizontalAccuracyMeters() <= 0 {
 		return false, false, nil
 	}
 	visitKey := locationVisitCanonicalKey(incoming)
@@ -622,10 +627,7 @@ func upsertLocationVisitRow(
 		arrivalUnix = departureUnix
 	}
 	calDate := calendarDateForUnixSeconds(arrivalUnix)
-	hAcc := merged.GetHorizontalAccuracyMeters()
-	if hAcc < 0 {
-		hAcc = 0
-	}
+	hAcc := sql.NullFloat64{Float64: merged.GetHorizontalAccuracyMeters(), Valid: merged.HorizontalAccuracyMeters != nil}
 
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(merged)
 	if err != nil {
@@ -718,10 +720,10 @@ func mergeLocationVisits(existing, incoming *contract.LocationVisit) *contract.L
 	// Prefer coordinates with tighter horizontal accuracy when both are known.
 	inAcc := incoming.GetHorizontalAccuracyMeters()
 	exAcc := merged.GetHorizontalAccuracyMeters()
-	if inAcc > 0 && (exAcc <= 0 || inAcc < exAcc) {
+	if incoming.HorizontalAccuracyMeters != nil && inAcc >= 0 && (merged.HorizontalAccuracyMeters == nil || exAcc < 0 || inAcc < exAcc) {
 		merged.LatitudeDegrees = incoming.GetLatitudeDegrees()
 		merged.LongitudeDegrees = incoming.GetLongitudeDegrees()
-		merged.HorizontalAccuracyMeters = inAcc
+		merged.HorizontalAccuracyMeters = proto.Float64(inAcc)
 	}
 	if strings.TrimSpace(incoming.GetPlaceName()) != "" {
 		merged.PlaceName = strings.TrimSpace(incoming.GetPlaceName())
@@ -790,6 +792,9 @@ func readStoredLocationPoints(ctx context.Context, runner locationSQLQueryRunner
 		        latitude_degrees, longitude_degrees, altitude_meters,
 		        horizontal_accuracy_meters, vertical_accuracy_meters,
 		        speed_meters_per_second, course_degrees,
+		        speed_accuracy_meters_per_second, course_accuracy_degrees,
+		        ellipsoidal_altitude_meters, floor_level, is_simulated_by_software,
+		        is_produced_by_accessory, track_segment_identifier,
 		        capture_mode, source_name, motion_activity, battery_level,
 		        locality, country, place_name, device_name
 		 FROM location_points `+whereClause,
@@ -815,6 +820,13 @@ func readStoredLocationPoints(ctx context.Context, runner locationSQLQueryRunner
 			&p.verticalAccuracyMeters,
 			&p.speedMetersPerSecond,
 			&p.courseDegrees,
+			&p.speedAccuracyMetersPerSecond,
+			&p.courseAccuracyDegrees,
+			&p.ellipsoidalAltitudeMeters,
+			&p.floorLevel,
+			&p.isSimulatedBySoftware,
+			&p.isProducedByAccessory,
+			&p.trackSegmentIdentifier,
 			&mode,
 			&p.sourceName,
 			&p.motionActivity,

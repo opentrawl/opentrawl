@@ -332,7 +332,8 @@ public final class MobileAppStore {
             let collector = LocationExportCollector(
                 outbox: self.locationOutbox,
                 deviceName: deviceDisplayName,
-                onBatchEnqueued: { [weak self] in
+                diagnosticLog: diagnosticLog,
+                onUploadDue: { [weak self] in
                     guard let self else { return }
                     Task { await self.flushPendingLocationBatches() }
                 }
@@ -824,11 +825,10 @@ public final class MobileAppStore {
         #endif
     }
 
-    public func flushLocationBufferNow() async {
+    public func resumeLocationTracking() {
         #if canImport(CoreLocation) && os(iOS)
-        await locationCollector?.flushBufferNow()
+        if isLocationTrackingEnabled { locationCollector?.configure(enabled: true) }
         #endif
-        await flushPendingLocationBatches()
     }
 
     public func flushPendingLocationBatches() async {
@@ -847,9 +847,9 @@ public final class MobileAppStore {
         case .deniedOrRestricted:
             locationAuthorizationText = "Denied in iOS Settings"
         case .whenInUseOnly:
-            locationAuthorizationText = "While Using (set Always in Settings to hide blue pill)"
+            locationAuthorizationText = "While Using"
         case .always:
-            locationAuthorizationText = "Always (blue Dynamic Island pill hidden)"
+            locationAuthorizationText = "Always"
         }
     }
     #endif
@@ -981,9 +981,8 @@ public final class MobileAppStore {
         #endif
     }
 
-    /// Watches network path changes (including Tailscale VPN reconnecting) and
-    /// automatically drains queued outbox batches whenever the archive Mac
-    /// becomes reachable again.
+    /// Retry on a connection or VPN transition. A satisfied path alone does
+    /// not indicate whether the archive Mac can accept uploads.
     public func startConnectivityMonitor() {
         guard !isSamplePreviewStore, pathMonitor == nil else { return }
         let monitor = NWPathMonitor()
@@ -997,27 +996,10 @@ public final class MobileAppStore {
                 self.lastNetworkPathSatisfied = isSatisfied
                 self.lastTailscaleTunnelUp = isTailscaleUp
                 guard isSatisfied, self.isConnectedToHome else { return }
-                let healthSummary = await self.healthOutbox?.currentSummary()
-                let inboxSummary = await self.inboxOutbox.summary()
-                let remindersSummary = await self.remindersOutbox.summary()
-                let locationSummary = await self.locationOutbox.summary()
-                let totalPending = (healthSummary?.pendingBatchCount ?? 0)
-                    + inboxSummary.pendingBatchCount
-                    + remindersSummary.pendingBatchCount
-                    + locationSummary.pendingBatchCount
-                let hadFailure = (healthSummary?.lastUploadFailureMessage != nil)
-                    || (inboxSummary.lastUploadFailureMessage != nil)
-                    || (remindersSummary.lastUploadFailureMessage != nil)
-                    || (locationSummary.lastUploadFailureMessage != nil)
-                let becameReachable = !wasSatisfied || (!wasTailscaleUp && isTailscaleUp)
-                if becameReachable {
-                    self.followMobileLogProgress()
-                    Task { await self.ensureInboxUploadAccess() }
-                }
-                if totalPending > 0 && (becameReachable || hadFailure) {
-                    await self.diagnosticLog.record(category: "network", message: "network/Tailscale satisfied; draining \(totalPending) pending batches across all streams")
-                    await self.flushAllPendingOutboxes()
-                }
+                guard !wasSatisfied || (!wasTailscaleUp && isTailscaleUp) else { return }
+                self.followMobileLogProgress()
+                Task { await self.ensureInboxUploadAccess() }
+                await self.flushAllPendingOutboxes()
             }
         }
         monitor.start(queue: DispatchQueue(label: "org.opentrawl.ios.path-monitor", qos: .utility))

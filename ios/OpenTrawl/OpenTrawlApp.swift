@@ -1,5 +1,6 @@
 import BackgroundTasks
 import OpenTrawlMobileCore
+import OSLog
 import SwiftUI
 import UIKit
 
@@ -17,6 +18,7 @@ struct OpenTrawlApp: App {
             switch phase {
             case .active:
                 MobileLogUploads.isInBackground = false
+                delegate.store.resumeLocationTracking()
                 Task { await delegate.store.syncHealthToHome(timeBudget: .seconds(30)) }
                 Task {
                     await delegate.store.bootstrapPairFromEnvironmentIfPresent()
@@ -31,11 +33,8 @@ struct OpenTrawlApp: App {
             case .background:
                 MobileLogUploads.isInBackground = true
                 delegate.store.pauseMobileLogProgress()
-                Task { @MainActor in
-                    await delegate.store.flushLocationBufferNow()
-                    await delegate.store.flushAllPendingOutboxes()
-                }
-                MobileBackgroundSyncScheduler.schedule()
+                Task { await delegate.store.flushAllPendingOutboxes() }
+                Task { await MobileBackgroundSyncScheduler.schedule() }
             default:
                 break
             }
@@ -80,6 +79,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        MobileLogUploads.beginUploadTime = { expire in
+            var identifier = UIBackgroundTaskIdentifier.invalid
+            let end: @MainActor () -> Void = {
+                guard identifier != .invalid else { return }
+                application.endBackgroundTask(identifier)
+                identifier = .invalid
+            }
+            identifier = application.beginBackgroundTask(withName: "Archive upload") {
+                guard identifier != .invalid else { return }
+                expire()
+                end()
+            }
+            return identifier == .invalid ? nil : end
+        }
         MobileLogUploads.onChange = { [weak self] shareEvent in
             await self?.store.mobileUploadFinished(shareEvent: shareEvent)
         }
@@ -110,39 +123,55 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 enum MobileBackgroundSyncScheduler {
     static let identifier = "org.opentrawl.ios.sync"
+    static let logger = Logger(subsystem: "org.opentrawl.ios", category: "background-sync")
 
     @MainActor
     static func register(store: MobileAppStore) {
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
-            nonisolated(unsafe) let task = task
-            Task { @MainActor in
-                schedule()
-                let syncWork = Task { @MainActor in
-                    await store.flushAllPendingOutboxes()
-                    await store.ensureInboxUploadAccess()
-                    if store.isRemindersPushEnabled {
-                        await store.syncRemindersToHome()
-                    }
-                    if UIApplication.shared.isProtectedDataAvailable, store.isHealthPushEnabled {
-                        await store.syncHealthToHome(timeBudget: .seconds(45))
-                    }
-                }
-                task.expirationHandler = { syncWork.cancel() }
-                await syncWork.value
-                task.setTaskCompleted(success: !syncWork.isCancelled)
+        register(identifier: MobileLogUploads.retryIdentifier) {
+            await store.flushAllPendingOutboxes()
+            await store.ensureInboxUploadAccess()
+        }
+        register(identifier: identifier) {
+            await schedule()
+            await store.flushAllPendingOutboxes()
+            await store.ensureInboxUploadAccess()
+            if !Task.isCancelled, store.isRemindersPushEnabled {
+                await store.syncRemindersToHome()
+            }
+            if !Task.isCancelled, UIApplication.shared.isProtectedDataAvailable, store.isHealthPushEnabled {
+                await store.syncHealthToHome(timeBudget: .seconds(45))
             }
         }
     }
 
-    static func schedule() {
+    private static func register(identifier: String, work: @escaping @MainActor @Sendable () async -> Void) {
+        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
+            let syncWork = Task { await work() }
+            task.expirationHandler = { syncWork.cancel() }
+            nonisolated(unsafe) let task = task
+            Task {
+                await syncWork.value
+                task.setTaskCompleted(success: !syncWork.isCancelled)
+            }
+        }
+        if !registered {
+            logger.error("Could not register background task \(identifier, privacy: .public)")
+        }
+    }
+
+    static func schedule() async {
         let request = BGProcessingTaskRequest(identifier: identifier)
         request.requiresNetworkConnectivity = false
         request.requiresExternalPower = false
         request.earliestBeginDate = Date().addingTimeInterval(3600)
-        if #available(iOS 27, *) {
-            BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
-        } else {
-            try? BGTaskScheduler.shared.submit(request)
+        do {
+            if #available(iOS 27, *) {
+                try await BGTaskScheduler.shared.submitTaskRequest(request)
+            } else {
+                try BGTaskScheduler.shared.submit(request)
+            }
+        } catch {
+            logger.error("Could not schedule periodic sync: \(error)")
         }
     }
 }

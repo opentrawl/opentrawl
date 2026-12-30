@@ -75,6 +75,9 @@ public nonisolated enum Trawl_Location_LocationCaptureMode: SwiftProtobuf.Enum, 
 
 /// LocationPoint is one observed geographic fix from iPhone CoreLocation, a
 /// filming walk recording, a Dawarich export, or a GPX route.
+/// Missing accuracy means the source supplied no estimate. A negative
+/// accuracy marks the corresponding measurement invalid in Core Location.
+/// Keep both distinct from an explicitly reported zero.
 public nonisolated struct Trawl_Location_LocationPoint: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -110,14 +113,22 @@ public nonisolated struct Trawl_Location_LocationPoint: @unchecked Sendable {
   }
 
   public var horizontalAccuracyMeters: Double {
-    get {_storage._horizontalAccuracyMeters}
+    get {_storage._horizontalAccuracyMeters ?? 0}
     set {_uniqueStorage()._horizontalAccuracyMeters = newValue}
   }
+  /// Returns true if `horizontalAccuracyMeters` has been explicitly set.
+  public var hasHorizontalAccuracyMeters: Bool {_storage._horizontalAccuracyMeters != nil}
+  /// Clears the value of `horizontalAccuracyMeters`. Subsequent reads from it will return its default value.
+  public mutating func clearHorizontalAccuracyMeters() {_uniqueStorage()._horizontalAccuracyMeters = nil}
 
   public var verticalAccuracyMeters: Double {
-    get {_storage._verticalAccuracyMeters}
+    get {_storage._verticalAccuracyMeters ?? 0}
     set {_uniqueStorage()._verticalAccuracyMeters = newValue}
   }
+  /// Returns true if `verticalAccuracyMeters` has been explicitly set.
+  public var hasVerticalAccuracyMeters: Bool {_storage._verticalAccuracyMeters != nil}
+  /// Clears the value of `verticalAccuracyMeters`. Subsequent reads from it will return its default value.
+  public mutating func clearVerticalAccuracyMeters() {_uniqueStorage()._verticalAccuracyMeters = nil}
 
   public var speedMetersPerSecond: Double {
     get {_storage._speedMetersPerSecond}
@@ -179,6 +190,74 @@ public nonisolated struct Trawl_Location_LocationPoint: @unchecked Sendable {
     set {_uniqueStorage()._placeName = newValue}
   }
 
+  public var speedAccuracyMetersPerSecond: Double {
+    get {_storage._speedAccuracyMetersPerSecond ?? 0}
+    set {_uniqueStorage()._speedAccuracyMetersPerSecond = newValue}
+  }
+  /// Returns true if `speedAccuracyMetersPerSecond` has been explicitly set.
+  public var hasSpeedAccuracyMetersPerSecond: Bool {_storage._speedAccuracyMetersPerSecond != nil}
+  /// Clears the value of `speedAccuracyMetersPerSecond`. Subsequent reads from it will return its default value.
+  public mutating func clearSpeedAccuracyMetersPerSecond() {_uniqueStorage()._speedAccuracyMetersPerSecond = nil}
+
+  public var courseAccuracyDegrees: Double {
+    get {_storage._courseAccuracyDegrees ?? 0}
+    set {_uniqueStorage()._courseAccuracyDegrees = newValue}
+  }
+  /// Returns true if `courseAccuracyDegrees` has been explicitly set.
+  public var hasCourseAccuracyDegrees: Bool {_storage._courseAccuracyDegrees != nil}
+  /// Clears the value of `courseAccuracyDegrees`. Subsequent reads from it will return its default value.
+  public mutating func clearCourseAccuracyDegrees() {_uniqueStorage()._courseAccuracyDegrees = nil}
+
+  public var ellipsoidalAltitudeMeters: Double {
+    get {_storage._ellipsoidalAltitudeMeters ?? 0}
+    set {_uniqueStorage()._ellipsoidalAltitudeMeters = newValue}
+  }
+  /// Returns true if `ellipsoidalAltitudeMeters` has been explicitly set.
+  public var hasEllipsoidalAltitudeMeters: Bool {_storage._ellipsoidalAltitudeMeters != nil}
+  /// Clears the value of `ellipsoidalAltitudeMeters`. Subsequent reads from it will return its default value.
+  public mutating func clearEllipsoidalAltitudeMeters() {_uniqueStorage()._ellipsoidalAltitudeMeters = nil}
+
+  public var floorLevel: Int64 {
+    get {_storage._floorLevel ?? 0}
+    set {_uniqueStorage()._floorLevel = newValue}
+  }
+  /// Returns true if `floorLevel` has been explicitly set.
+  public var hasFloorLevel: Bool {_storage._floorLevel != nil}
+  /// Clears the value of `floorLevel`. Subsequent reads from it will return its default value.
+  public mutating func clearFloorLevel() {_uniqueStorage()._floorLevel = nil}
+
+  public var isSimulatedBySoftware: Bool {
+    get {_storage._isSimulatedBySoftware ?? false}
+    set {_uniqueStorage()._isSimulatedBySoftware = newValue}
+  }
+  /// Returns true if `isSimulatedBySoftware` has been explicitly set.
+  public var hasIsSimulatedBySoftware: Bool {_storage._isSimulatedBySoftware != nil}
+  /// Clears the value of `isSimulatedBySoftware`. Subsequent reads from it will return its default value.
+  public mutating func clearIsSimulatedBySoftware() {_uniqueStorage()._isSimulatedBySoftware = nil}
+
+  public var isProducedByAccessory: Bool {
+    get {_storage._isProducedByAccessory ?? false}
+    set {_uniqueStorage()._isProducedByAccessory = newValue}
+  }
+  /// Returns true if `isProducedByAccessory` has been explicitly set.
+  public var hasIsProducedByAccessory: Bool {_storage._isProducedByAccessory != nil}
+  /// Clears the value of `isProducedByAccessory`. Subsequent reads from it will return its default value.
+  public mutating func clearIsProducedByAccessory() {_uniqueStorage()._isProducedByAccessory = nil}
+
+  public var trackSegmentIdentifier: String {
+    get {_storage._trackSegmentIdentifier}
+    set {_uniqueStorage()._trackSegmentIdentifier = newValue}
+  }
+
+  public var callbackReceivedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_storage._callbackReceivedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_uniqueStorage()._callbackReceivedAt = newValue}
+  }
+  /// Returns true if `callbackReceivedAt` has been explicitly set.
+  public var hasCallbackReceivedAt: Bool {_storage._callbackReceivedAt != nil}
+  /// Clears the value of `callbackReceivedAt`. Subsequent reads from it will return its default value.
+  public mutating func clearCallbackReceivedAt() {_uniqueStorage()._callbackReceivedAt = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -217,7 +296,14 @@ public nonisolated struct Trawl_Location_LocationVisit: Sendable {
 
   public var longitudeDegrees: Double = 0
 
-  public var horizontalAccuracyMeters: Double = 0
+  public var horizontalAccuracyMeters: Double {
+    get {_horizontalAccuracyMeters ?? 0}
+    set {_horizontalAccuracyMeters = newValue}
+  }
+  /// Returns true if `horizontalAccuracyMeters` has been explicitly set.
+  public var hasHorizontalAccuracyMeters: Bool {self._horizontalAccuracyMeters != nil}
+  /// Clears the value of `horizontalAccuracyMeters`. Subsequent reads from it will return its default value.
+  public mutating func clearHorizontalAccuracyMeters() {self._horizontalAccuracyMeters = nil}
 
   public var placeName: String = String()
 
@@ -227,12 +313,23 @@ public nonisolated struct Trawl_Location_LocationVisit: Sendable {
 
   public var sourceName: String = String()
 
+  public var callbackReceivedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_callbackReceivedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_callbackReceivedAt = newValue}
+  }
+  /// Returns true if `callbackReceivedAt` has been explicitly set.
+  public var hasCallbackReceivedAt: Bool {self._callbackReceivedAt != nil}
+  /// Clears the value of `callbackReceivedAt`. Subsequent reads from it will return its default value.
+  public mutating func clearCallbackReceivedAt() {self._callbackReceivedAt = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _arrivalAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
   fileprivate var _departureAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _horizontalAccuracyMeters: Double? = nil
+  fileprivate var _callbackReceivedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 /// LocationExportBatch is one immutable export batch staged over HTTP ingest or
@@ -327,7 +424,7 @@ nonisolated extension Trawl_Location_LocationCaptureMode: SwiftProtobuf._ProtoNa
 
 nonisolated extension Trawl_Location_LocationPoint: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".LocationPoint"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}recorded_at\0\u{3}latitude_degrees\0\u{3}longitude_degrees\0\u{3}altitude_meters\0\u{3}has_altitude\0\u{3}horizontal_accuracy_meters\0\u{3}vertical_accuracy_meters\0\u{3}speed_meters_per_second\0\u{3}has_speed\0\u{3}course_degrees\0\u{3}has_course\0\u{3}capture_mode\0\u{3}source_name\0\u{3}motion_activity\0\u{3}battery_level\0\u{3}has_battery_level\0\u{1}locality\0\u{1}country\0\u{3}place_name\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}recorded_at\0\u{3}latitude_degrees\0\u{3}longitude_degrees\0\u{3}altitude_meters\0\u{3}has_altitude\0\u{3}horizontal_accuracy_meters\0\u{3}vertical_accuracy_meters\0\u{3}speed_meters_per_second\0\u{3}has_speed\0\u{3}course_degrees\0\u{3}has_course\0\u{3}capture_mode\0\u{3}source_name\0\u{3}motion_activity\0\u{3}battery_level\0\u{3}has_battery_level\0\u{1}locality\0\u{1}country\0\u{3}place_name\0\u{3}speed_accuracy_meters_per_second\0\u{3}course_accuracy_degrees\0\u{3}ellipsoidal_altitude_meters\0\u{3}floor_level\0\u{3}is_simulated_by_software\0\u{3}is_produced_by_accessory\0\u{3}track_segment_identifier\0\u{3}callback_received_at\0")
 
   fileprivate class _StorageClass {
     var _recordedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
@@ -335,8 +432,8 @@ nonisolated extension Trawl_Location_LocationPoint: SwiftProtobuf.Message, Swift
     var _longitudeDegrees: Double = 0
     var _altitudeMeters: Double = 0
     var _hasAltitude_p: Bool = false
-    var _horizontalAccuracyMeters: Double = 0
-    var _verticalAccuracyMeters: Double = 0
+    var _horizontalAccuracyMeters: Double? = nil
+    var _verticalAccuracyMeters: Double? = nil
     var _speedMetersPerSecond: Double = 0
     var _hasSpeed_p: Bool = false
     var _courseDegrees: Double = 0
@@ -349,6 +446,14 @@ nonisolated extension Trawl_Location_LocationPoint: SwiftProtobuf.Message, Swift
     var _locality: String = String()
     var _country: String = String()
     var _placeName: String = String()
+    var _speedAccuracyMetersPerSecond: Double? = nil
+    var _courseAccuracyDegrees: Double? = nil
+    var _ellipsoidalAltitudeMeters: Double? = nil
+    var _floorLevel: Int64? = nil
+    var _isSimulatedBySoftware: Bool? = nil
+    var _isProducedByAccessory: Bool? = nil
+    var _trackSegmentIdentifier: String = String()
+    var _callbackReceivedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -378,6 +483,14 @@ nonisolated extension Trawl_Location_LocationPoint: SwiftProtobuf.Message, Swift
       _locality = source._locality
       _country = source._country
       _placeName = source._placeName
+      _speedAccuracyMetersPerSecond = source._speedAccuracyMetersPerSecond
+      _courseAccuracyDegrees = source._courseAccuracyDegrees
+      _ellipsoidalAltitudeMeters = source._ellipsoidalAltitudeMeters
+      _floorLevel = source._floorLevel
+      _isSimulatedBySoftware = source._isSimulatedBySoftware
+      _isProducedByAccessory = source._isProducedByAccessory
+      _trackSegmentIdentifier = source._trackSegmentIdentifier
+      _callbackReceivedAt = source._callbackReceivedAt
     }
   }
 
@@ -415,6 +528,14 @@ nonisolated extension Trawl_Location_LocationPoint: SwiftProtobuf.Message, Swift
         case 17: try { try decoder.decodeSingularStringField(value: &_storage._locality) }()
         case 18: try { try decoder.decodeSingularStringField(value: &_storage._country) }()
         case 19: try { try decoder.decodeSingularStringField(value: &_storage._placeName) }()
+        case 20: try { try decoder.decodeSingularDoubleField(value: &_storage._speedAccuracyMetersPerSecond) }()
+        case 21: try { try decoder.decodeSingularDoubleField(value: &_storage._courseAccuracyDegrees) }()
+        case 22: try { try decoder.decodeSingularDoubleField(value: &_storage._ellipsoidalAltitudeMeters) }()
+        case 23: try { try decoder.decodeSingularInt64Field(value: &_storage._floorLevel) }()
+        case 24: try { try decoder.decodeSingularBoolField(value: &_storage._isSimulatedBySoftware) }()
+        case 25: try { try decoder.decodeSingularBoolField(value: &_storage._isProducedByAccessory) }()
+        case 26: try { try decoder.decodeSingularStringField(value: &_storage._trackSegmentIdentifier) }()
+        case 27: try { try decoder.decodeSingularMessageField(value: &_storage._callbackReceivedAt) }()
         default: break
         }
       }
@@ -442,12 +563,12 @@ nonisolated extension Trawl_Location_LocationPoint: SwiftProtobuf.Message, Swift
       if _storage._hasAltitude_p != false {
         try visitor.visitSingularBoolField(value: _storage._hasAltitude_p, fieldNumber: 5)
       }
-      if _storage._horizontalAccuracyMeters.bitPattern != 0 {
-        try visitor.visitSingularDoubleField(value: _storage._horizontalAccuracyMeters, fieldNumber: 6)
-      }
-      if _storage._verticalAccuracyMeters.bitPattern != 0 {
-        try visitor.visitSingularDoubleField(value: _storage._verticalAccuracyMeters, fieldNumber: 7)
-      }
+      try { if let v = _storage._horizontalAccuracyMeters {
+        try visitor.visitSingularDoubleField(value: v, fieldNumber: 6)
+      } }()
+      try { if let v = _storage._verticalAccuracyMeters {
+        try visitor.visitSingularDoubleField(value: v, fieldNumber: 7)
+      } }()
       if _storage._speedMetersPerSecond.bitPattern != 0 {
         try visitor.visitSingularDoubleField(value: _storage._speedMetersPerSecond, fieldNumber: 8)
       }
@@ -484,6 +605,30 @@ nonisolated extension Trawl_Location_LocationPoint: SwiftProtobuf.Message, Swift
       if !_storage._placeName.isEmpty {
         try visitor.visitSingularStringField(value: _storage._placeName, fieldNumber: 19)
       }
+      try { if let v = _storage._speedAccuracyMetersPerSecond {
+        try visitor.visitSingularDoubleField(value: v, fieldNumber: 20)
+      } }()
+      try { if let v = _storage._courseAccuracyDegrees {
+        try visitor.visitSingularDoubleField(value: v, fieldNumber: 21)
+      } }()
+      try { if let v = _storage._ellipsoidalAltitudeMeters {
+        try visitor.visitSingularDoubleField(value: v, fieldNumber: 22)
+      } }()
+      try { if let v = _storage._floorLevel {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 23)
+      } }()
+      try { if let v = _storage._isSimulatedBySoftware {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 24)
+      } }()
+      try { if let v = _storage._isProducedByAccessory {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 25)
+      } }()
+      if !_storage._trackSegmentIdentifier.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._trackSegmentIdentifier, fieldNumber: 26)
+      }
+      try { if let v = _storage._callbackReceivedAt {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 27)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -512,6 +657,14 @@ nonisolated extension Trawl_Location_LocationPoint: SwiftProtobuf.Message, Swift
         if _storage._locality != rhs_storage._locality {return false}
         if _storage._country != rhs_storage._country {return false}
         if _storage._placeName != rhs_storage._placeName {return false}
+        if _storage._speedAccuracyMetersPerSecond != rhs_storage._speedAccuracyMetersPerSecond {return false}
+        if _storage._courseAccuracyDegrees != rhs_storage._courseAccuracyDegrees {return false}
+        if _storage._ellipsoidalAltitudeMeters != rhs_storage._ellipsoidalAltitudeMeters {return false}
+        if _storage._floorLevel != rhs_storage._floorLevel {return false}
+        if _storage._isSimulatedBySoftware != rhs_storage._isSimulatedBySoftware {return false}
+        if _storage._isProducedByAccessory != rhs_storage._isProducedByAccessory {return false}
+        if _storage._trackSegmentIdentifier != rhs_storage._trackSegmentIdentifier {return false}
+        if _storage._callbackReceivedAt != rhs_storage._callbackReceivedAt {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -523,7 +676,7 @@ nonisolated extension Trawl_Location_LocationPoint: SwiftProtobuf.Message, Swift
 
 nonisolated extension Trawl_Location_LocationVisit: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".LocationVisit"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}visit_identifier\0\u{3}arrival_at\0\u{3}departure_at\0\u{3}latitude_degrees\0\u{3}longitude_degrees\0\u{3}horizontal_accuracy_meters\0\u{3}place_name\0\u{1}locality\0\u{1}country\0\u{3}source_name\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}visit_identifier\0\u{3}arrival_at\0\u{3}departure_at\0\u{3}latitude_degrees\0\u{3}longitude_degrees\0\u{3}horizontal_accuracy_meters\0\u{3}place_name\0\u{1}locality\0\u{1}country\0\u{3}source_name\0\u{3}callback_received_at\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -536,11 +689,12 @@ nonisolated extension Trawl_Location_LocationVisit: SwiftProtobuf.Message, Swift
       case 3: try { try decoder.decodeSingularMessageField(value: &self._departureAt) }()
       case 4: try { try decoder.decodeSingularDoubleField(value: &self.latitudeDegrees) }()
       case 5: try { try decoder.decodeSingularDoubleField(value: &self.longitudeDegrees) }()
-      case 6: try { try decoder.decodeSingularDoubleField(value: &self.horizontalAccuracyMeters) }()
+      case 6: try { try decoder.decodeSingularDoubleField(value: &self._horizontalAccuracyMeters) }()
       case 7: try { try decoder.decodeSingularStringField(value: &self.placeName) }()
       case 8: try { try decoder.decodeSingularStringField(value: &self.locality) }()
       case 9: try { try decoder.decodeSingularStringField(value: &self.country) }()
       case 10: try { try decoder.decodeSingularStringField(value: &self.sourceName) }()
+      case 11: try { try decoder.decodeSingularMessageField(value: &self._callbackReceivedAt) }()
       default: break
       }
     }
@@ -566,9 +720,9 @@ nonisolated extension Trawl_Location_LocationVisit: SwiftProtobuf.Message, Swift
     if self.longitudeDegrees.bitPattern != 0 {
       try visitor.visitSingularDoubleField(value: self.longitudeDegrees, fieldNumber: 5)
     }
-    if self.horizontalAccuracyMeters.bitPattern != 0 {
-      try visitor.visitSingularDoubleField(value: self.horizontalAccuracyMeters, fieldNumber: 6)
-    }
+    try { if let v = self._horizontalAccuracyMeters {
+      try visitor.visitSingularDoubleField(value: v, fieldNumber: 6)
+    } }()
     if !self.placeName.isEmpty {
       try visitor.visitSingularStringField(value: self.placeName, fieldNumber: 7)
     }
@@ -581,6 +735,9 @@ nonisolated extension Trawl_Location_LocationVisit: SwiftProtobuf.Message, Swift
     if !self.sourceName.isEmpty {
       try visitor.visitSingularStringField(value: self.sourceName, fieldNumber: 10)
     }
+    try { if let v = self._callbackReceivedAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -590,11 +747,12 @@ nonisolated extension Trawl_Location_LocationVisit: SwiftProtobuf.Message, Swift
     if lhs._departureAt != rhs._departureAt {return false}
     if lhs.latitudeDegrees != rhs.latitudeDegrees {return false}
     if lhs.longitudeDegrees != rhs.longitudeDegrees {return false}
-    if lhs.horizontalAccuracyMeters != rhs.horizontalAccuracyMeters {return false}
+    if lhs._horizontalAccuracyMeters != rhs._horizontalAccuracyMeters {return false}
     if lhs.placeName != rhs.placeName {return false}
     if lhs.locality != rhs.locality {return false}
     if lhs.country != rhs.country {return false}
     if lhs.sourceName != rhs.sourceName {return false}
+    if lhs._callbackReceivedAt != rhs._callbackReceivedAt {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
