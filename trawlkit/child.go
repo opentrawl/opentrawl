@@ -170,6 +170,16 @@ func (r runner) runChild(ctx context.Context, trawler Trawler, command targetTra
 	if err != nil {
 		return executionResult{err: err}
 	}
+	// Hold the trawler's run.lock in the parent from before reading the
+	// committed index cursor until after staged index batches commit, so no
+	// concurrent updater can overlap the archive mutation or index.db write.
+	if command.mutates {
+		lock, lockErr := acquireRunLock(paths.Base)
+		if lockErr != nil {
+			return executionResult{err: lockErr}
+		}
+		defer func() { _ = lock.Close() }()
+	}
 	runLog, err := r.openRunLog(paths, command, globals, false)
 	if err != nil {
 		return executionResult{err: err}

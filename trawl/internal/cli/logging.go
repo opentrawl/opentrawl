@@ -55,6 +55,13 @@ func (r *Runtime) logInfo(event, message string) {
 	_ = r.log.Info(event, message)
 }
 
+func (r *Runtime) logError(event string, err error) {
+	if r == nil || r.log == nil {
+		return
+	}
+	_ = r.log.Error(event, err)
+}
+
 func (r *Runtime) logTrawlerStart(trawler InstalledTrawler, commandName string) time.Time {
 	started := r.now()
 	r.logInfo("trawler_start", strings.Join([]string{

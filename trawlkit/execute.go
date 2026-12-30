@@ -37,7 +37,7 @@ func (r runner) runInProcess(ctx context.Context, trawler Trawler, command targe
 	if err := trawler.LoadTrawlerConfiguration(paths.TrawlerConfigurationPath); err != nil {
 		return executionResult{err: err}
 	}
-	if command.mutates {
+	if command.mutates && !wireChild {
 		lock, err := acquireRunLock(paths.Base)
 		if err != nil {
 			return executionResult{err: err}

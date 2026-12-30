@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"syscall"
 
@@ -44,18 +45,20 @@ func (r *Runtime) runUpdateBatch(
 		return nil, err
 	}
 	defer func() { _ = lock.Close() }()
-	return r.runUpdateBatchWithLock(trawlers, trawlerArguments, allInstalledTrawlers, started, progress)
+	operation, _, err := r.runUpdateBatchUnlocked(trawlers, trawlerArguments, allInstalledTrawlers, started, progress, true)
+	return operation, err
 }
 
-func (r *Runtime) runUpdateBatchWithLock(
+func (r *Runtime) runUpdateBatchUnlocked(
 	trawlers []InstalledTrawler,
 	trawlerArguments []string,
 	allInstalledTrawlers []InstalledTrawler,
 	started func([]InstalledTrawler),
 	progress func(InstalledTrawler, updatePhase),
-) (*federationcontract.FederatedTrawlerArchiveUpdateOperation, error) {
+	waitOnBusyArchive bool,
+) (*federationcontract.FederatedTrawlerArchiveUpdateOperation, []string, error) {
 	if err := r.ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if started != nil {
 		started(trawlers)
@@ -65,6 +68,7 @@ func (r *Runtime) runUpdateBatchWithLock(
 	defer cancel()
 	results := make([]*federationcontract.TrawlerArchiveUpdateResult, len(trawlers))
 	failures := make([]*federationcontract.TrawlerOperationFailure, len(trawlers))
+	busyFlags := make([]bool, len(trawlers))
 	peopleArchiveUpdateFailures := make([]*federationcontract.PeopleArchiveUpdateFailureAfterTrawlerArchiveUpdate, len(trawlers))
 	var waitForTrawlers sync.WaitGroup
 	waitForTrawlers.Add(len(trawlers))
@@ -75,14 +79,14 @@ func (r *Runtime) runUpdateBatchWithLock(
 			if progress != nil {
 				progress(trawler, updatePhaseBuilding)
 			}
-			results[index], failures[index] = r.updateTrawler(ctx, trawler, trawlerArguments)
+			results[index], failures[index], busyFlags[index] = r.updateTrawler(ctx, trawler, trawlerArguments, waitOnBusyArchive)
 		}()
 	}
 	waitForTrawlers.Wait()
 
 	for index, trawler := range trawlers {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if results[index] == nil {
 			continue
@@ -103,12 +107,18 @@ func (r *Runtime) runUpdateBatchWithLock(
 	}
 
 	operation := &federationcontract.FederatedTrawlerArchiveUpdateOperation{}
+	var busyTrawlers []string
 	for index := range trawlers {
 		if results[index] != nil {
 			operation.TrawlerArchiveUpdateResults = append(operation.TrawlerArchiveUpdateResults, results[index])
 		}
 		if failures[index] != nil {
 			operation.OperationFailures = append(operation.OperationFailures, failures[index])
+		}
+		if busyFlags[index] {
+			if id := installedTrawlerIdentityText(trawlers[index]); id != "" {
+				busyTrawlers = append(busyTrawlers, id)
+			}
 		}
 		if peopleArchiveUpdateFailures[index] != nil {
 			operation.PeopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate = append(
@@ -117,8 +127,9 @@ func (r *Runtime) runUpdateBatchWithLock(
 			)
 		}
 	}
+	sort.Strings(busyTrawlers)
 	operation.Outcome = federation.OutcomeForCounts(len(operation.TrawlerArchiveUpdateResults), len(operation.OperationFailures)+len(operation.PeopleArchiveUpdateFailuresAfterTrawlerArchiveUpdate))
-	return operation, nil
+	return operation, busyTrawlers, nil
 }
 
 func canonicalUpdateTrawlers(trawlers []InstalledTrawler) []InstalledTrawler {

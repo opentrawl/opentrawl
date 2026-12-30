@@ -5,10 +5,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/opentrawl/opentrawl/trawl/internal/federation"
 	"github.com/opentrawl/opentrawl/trawlkit"
-	cklog "github.com/opentrawl/opentrawl/trawlkit/log"
 	federationcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	updatecontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
@@ -130,7 +130,7 @@ func (r *Runtime) syncSemanticIndexIncrementallyIfEnabled(ctx context.Context, t
 	}
 	ready, err := semantic.IsSemanticSearchEnabledAndReady(ctx, stateRoot)
 	if err != nil {
-		r.logInfo("semantic_incremental_sync_failed", "error="+logQuote(cklog.InternalErrorLogMessage(err)))
+		r.logError("semantic_incremental_sync_failed", err)
 		return err
 	}
 	if !ready {
@@ -140,7 +140,7 @@ func (r *Runtime) syncSemanticIndexIncrementallyIfEnabled(ctx context.Context, t
 		Trawlers: trawlerIdentities,
 	})
 	if buildErr != nil {
-		r.logInfo("semantic_incremental_sync_failed", "error="+logQuote(cklog.InternalErrorLogMessage(buildErr)))
+		r.logError("semantic_incremental_sync_failed", buildErr)
 		return buildErr
 	}
 	r.logInfo("semantic_incremental_sync_done", strings.Join([]string{
@@ -152,32 +152,75 @@ func (r *Runtime) syncSemanticIndexIncrementallyIfEnabled(ctx context.Context, t
 	return nil
 }
 
+const (
+	batchUpdateArchiveBusyInitialRetryDelay = 100 * time.Millisecond
+	batchUpdateArchiveBusyMaximumRetryDelay = 500 * time.Millisecond
+	batchUpdateArchiveBusyMaximumWait       = 30 * time.Second
+)
+
 func (r *Runtime) updateTrawler(
 	ctx context.Context,
 	trawler InstalledTrawler,
 	trawlerArguments []string,
-) (*federationcontract.TrawlerArchiveUpdateResult, *federationcontract.TrawlerOperationFailure) {
+	waitOnBusyArchive bool,
+) (*federationcontract.TrawlerArchiveUpdateResult, *federationcontract.TrawlerOperationFailure, bool) {
 	started := r.logTrawlerStart(trawler, "update")
 	if trawler.TrawlerDiscoveryError != nil {
 		r.logTrawlerDone(trawler, "update", started, trawler.TrawlerDiscoveryError)
-		return nil, federation.FailureForError(trawler.RegisteredTrawlerManifest, trawler.TrawlerDiscoveryError)
+		return nil, federation.FailureForError(trawler.RegisteredTrawlerManifest, trawler.TrawlerDiscoveryError), false
 	}
-	report, err := r.runTrawlerUpdateContext(ctx, trawler, trawlerArguments)
+	report, err := r.runTrawlerUpdateWithBusyWait(ctx, trawler, trawlerArguments, waitOnBusyArchive)
 	if err != nil {
+		if !waitOnBusyArchive && trawlkit.IsArchiveBusyError(err) {
+			r.logInfo("trawler_busy", trawlerField(trawler)+" command=update")
+			return nil, nil, true
+		}
 		r.logTrawlerDone(trawler, "update", started, err)
 		failure := federation.FailureForError(trawler.RegisteredTrawlerManifest, err)
 		if report.GetHasPendingArchivePages() {
 			failure.CommittedPages = report
 		}
-		r.indexRecordsArchivedByFailedUpdate(ctx, trawler)
-		return nil, failure
+		if !trawlkit.IsArchiveBusyError(err) {
+			r.indexRecordsArchivedByFailedUpdate(ctx, trawler)
+		}
+		return nil, failure, false
 	}
 	r.logTrawlerDone(trawler, "update", started, nil)
 	return &federationcontract.TrawlerArchiveUpdateResult{
 		RegisteredTrawler:            trawler.RegisteredTrawlerManifest.GetRegisteredTrawler(),
 		RegisteredTrawlerDisplayName: trawlerHumanName(trawler),
 		TrawlerArchiveUpdateReport:   report,
-	}, nil
+	}, nil, false
+}
+
+func (r *Runtime) runTrawlerUpdateWithBusyWait(
+	ctx context.Context,
+	trawler InstalledTrawler,
+	trawlerArguments []string,
+	waitOnBusyArchive bool,
+) (*updatecontract.TrawlerArchiveUpdateReport, error) {
+	delay := batchUpdateArchiveBusyInitialRetryDelay
+	waitStarted := time.Time{}
+	for {
+		report, err := r.runTrawlerUpdateContext(ctx, trawler, trawlerArguments)
+		if !waitOnBusyArchive || !trawlkit.IsArchiveBusyError(err) {
+			return report, err
+		}
+		if waitStarted.IsZero() {
+			waitStarted = time.Now()
+		}
+		if time.Since(waitStarted) >= batchUpdateArchiveBusyMaximumWait {
+			return report, err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return report, ctx.Err()
+		case <-timer.C:
+		}
+		delay = min(delay*2, batchUpdateArchiveBusyMaximumRetryDelay)
+	}
 }
 
 // indexRecordsArchivedByFailedUpdate makes what an update that failed part of

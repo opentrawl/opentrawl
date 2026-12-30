@@ -162,7 +162,13 @@ func (r *Runtime) runAppUpdate(args []string) error {
 		}
 		return err
 	}
-	return events.result(operation)
+	if err := events.result(operation); err != nil {
+		return err
+	}
+	if semanticTrawlers := semanticSyncTrawlersForUpdateOperation(operation, trawlers); len(semanticTrawlers) > 0 {
+		_ = r.syncSemanticIndexIncrementallyIfEnabled(r.ctx, semanticTrawlers)
+	}
+	return nil
 }
 
 type appUpdateEventWriter struct {

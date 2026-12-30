@@ -1,15 +1,20 @@
 package trawlkit
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/opentrawl/opentrawl/trawlkit/output"
 )
+
+const runLockRetryDelay = 50 * time.Millisecond
 
 type runLock struct {
 	file *os.File
@@ -27,7 +32,7 @@ func acquireRunLock(base string) (*runLock, error) {
 	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = file.Close()
-		if err == syscall.EWOULDBLOCK {
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
 			return nil, lockHeldError{path: path}
 		}
 		return nil, fmt.Errorf("lock archive: %w", err)
@@ -42,6 +47,58 @@ func acquireRunLock(base string) (*runLock, error) {
 		return nil, fmt.Errorf("write run lock: %w", err)
 	}
 	return &runLock{file: file, path: path}, nil
+}
+
+func acquireRunLockWait(ctx context.Context, base string) (*runLock, error) {
+	for {
+		lock, err := acquireRunLock(base)
+		if err == nil {
+			return lock, nil
+		}
+		if !IsArchiveBusyError(err) {
+			return nil, err
+		}
+		timer := time.NewTimer(runLockRetryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+// IsArchiveBusyError reports whether err indicates that another process
+// currently holds the target trawler's run.lock.
+func IsArchiveBusyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var held lockHeldError
+	if errors.As(err, &held) {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(TrawlerOperationErrorDescription(err).Code), "archive_busy")
+}
+
+// IsTrawlerRunLockHeld probes whether another process currently holds
+// <stateRoot>/<trawler>/run.lock without creating files or waiting.
+func IsTrawlerRunLockHeld(stateRoot string, trawler *RegisteredTrawlerIdentity) bool {
+	paths, err := resolveTrawlerArchivePaths(stateRoot, trawler)
+	if err != nil {
+		return false
+	}
+	path := filepath.Join(paths.Base, "run.lock")
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	if lockErr := syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); lockErr != nil {
+		return errors.Is(lockErr, syscall.EWOULDBLOCK) || errors.Is(lockErr, syscall.EAGAIN)
+	}
+	_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+	return false
 }
 
 func (l *runLock) Close() error {

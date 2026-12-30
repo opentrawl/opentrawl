@@ -58,6 +58,11 @@ func (c *IndexRebuildCmd) Run(r *Runtime) error {
 	if err != nil {
 		return err
 	}
+	lock, err := acquireUpdateBatchLock(stateRoot)
+	if err != nil {
+		return render.CommandFailureFromTrawler(render.CommandFailureKindArchiveOrOperationFailed, err.Error())
+	}
+	defer func() { _ = lock.Close() }()
 	installed := discoverInstalledTrawlers(r.ctx)
 	targets := installed
 	if strings.TrimSpace(c.Trawler) != "" {

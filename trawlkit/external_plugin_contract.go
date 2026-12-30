@@ -633,6 +633,12 @@ func AcquireExternalPluginRunLock(baseDirectory string) (io.Closer, error) {
 	return acquireRunLock(baseDirectory)
 }
 
+// AcquireExternalPluginRunLockWait acquires the host-owned mutation lock for
+// one plugin archive directory, waiting until it becomes free or ctx ends.
+func AcquireExternalPluginRunLockWait(ctx context.Context, baseDirectory string) (io.Closer, error) {
+	return acquireRunLockWait(ctx, baseDirectory)
+}
+
 // ConfigureExternalPluginChildProcess puts a spawned plugin process into its
 // own process group so signals clean up its entire process tree.
 func ConfigureExternalPluginChildProcess(cmd *exec.Cmd) {

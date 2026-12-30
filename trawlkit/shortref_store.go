@@ -126,6 +126,20 @@ func SyncTrawlerArchiveIndex(
 	} else if statErr != nil {
 		return false, fmt.Errorf("stat %s archive: %w", RegisteredTrawlerIdentityText(decl.RegisteredTrawler), statErr)
 	}
+	var (
+		lock    *runLock
+		lockErr error
+	)
+	if forceFullRebuild {
+		lock, lockErr = acquireRunLockWait(ctx, paths.Base)
+	} else {
+		lock, lockErr = acquireRunLock(paths.Base)
+	}
+	if lockErr != nil {
+		return false, lockErr
+	}
+	defer func() { _ = lock.Close() }()
+
 	if err := trawler.LoadTrawlerConfiguration(paths.TrawlerConfigurationPath); err != nil {
 		return false, err
 	}

@@ -179,6 +179,11 @@ func EnsureUnifiedIndexSchema(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, unifiedIndexSchemaSQL); err != nil {
 		return fmt.Errorf("ensure unified index schema: %w", err)
 	}
+	var existingOrigin string
+	err := db.QueryRowContext(ctx, `select value from indexed_archive_metadata where key = 'index_origin'`).Scan(&existingOrigin)
+	if err == nil && existingOrigin != "" {
+		return nil
+	}
 	if _, err := db.ExecContext(ctx, `
 insert or ignore into indexed_archive_metadata(key, value)
 values ('index_origin', lower(hex(randomblob(16))))

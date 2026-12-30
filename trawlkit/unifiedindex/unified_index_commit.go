@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	identity "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/identity"
@@ -17,7 +18,53 @@ import (
 	"github.com/opentrawl/opentrawl/trawlkit/store"
 )
 
+const (
+	unifiedIndexWriteLockName       = "index-write.lock"
+	unifiedIndexWriteLockRetryDelay = 50 * time.Millisecond
+)
+
 var indexWriteMutex sync.Mutex
+
+type unifiedIndexWriteLock struct {
+	file *os.File
+}
+
+func acquireUnifiedIndexWriteLock(ctx context.Context, stateRoot string) (*unifiedIndexWriteLock, error) {
+	if err := os.MkdirAll(stateRoot, 0o700); err != nil {
+		return nil, fmt.Errorf("create unified index directory for write lock: %w", err)
+	}
+	lockPath := filepath.Join(stateRoot, unifiedIndexWriteLockName)
+	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open unified index write lock: %w", err)
+	}
+	for {
+		lockErr := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if lockErr == nil {
+			return &unifiedIndexWriteLock{file: file}, nil
+		}
+		if !errors.Is(lockErr, syscall.EWOULDBLOCK) && !errors.Is(lockErr, syscall.EAGAIN) {
+			_ = file.Close()
+			return nil, fmt.Errorf("lock unified index writes: %w", lockErr)
+		}
+		timer := time.NewTimer(unifiedIndexWriteLockRetryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			_ = file.Close()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func (lock *unifiedIndexWriteLock) Close() error {
+	if lock == nil || lock.file == nil {
+		return nil
+	}
+	_ = syscall.Flock(int(lock.file.Fd()), syscall.LOCK_UN)
+	return lock.file.Close()
+}
 
 // maximumIndexedBodyRuneCount is well above the longest real email. Text past
 // it cannot be found, and nothing tells the reader so.
@@ -29,6 +76,11 @@ func OpenUnifiedIndexReadWrite(ctx context.Context, stateRoot string) (*store.St
 	// before another connection tries to initialise it.
 	indexWriteMutex.Lock()
 	defer indexWriteMutex.Unlock()
+	writeLock, err := acquireUnifiedIndexWriteLock(ctx, stateRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = writeLock.Close() }()
 	indexPath := ResolveIndexDatabasePath(stateRoot)
 	if err := os.MkdirAll(filepath.Dir(indexPath), 0o700); err != nil {
 		return nil, fmt.Errorf("create unified index directory: %w", err)
@@ -96,6 +148,11 @@ func EnsureTrawlerShortReferencesMigratedVerbatim(
 
 	indexWriteMutex.Lock()
 	defer indexWriteMutex.Unlock()
+	writeLock, err := acquireUnifiedIndexWriteLock(ctx, stateRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = writeLock.Close() }()
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -283,6 +340,11 @@ func CommitTrawlerIndexChangeBatches(
 
 	indexWriteMutex.Lock()
 	defer indexWriteMutex.Unlock()
+	writeLock, err := acquireUnifiedIndexWriteLock(ctx, stateRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = writeLock.Close() }()
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

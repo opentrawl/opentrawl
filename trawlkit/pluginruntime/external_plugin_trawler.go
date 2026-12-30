@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -551,7 +552,7 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginSyncArchiveIndex(
 	if !p.manifest.GetDeclaredCapabilities().GetSupportsArchiveIndexChangeExport() {
 		return false, nil
 	}
-	paths, _, err := p.archivePaths(stateRoot)
+	paths, baseDir, err := p.archivePaths(stateRoot)
 	if err != nil {
 		return false, err
 	}
@@ -560,6 +561,19 @@ func (p *ExternalPluginTrawler) ExecuteExternalPluginSyncArchiveIndex(
 	} else if statErr != nil {
 		return false, fmt.Errorf("stat %s archive: %w", p.pluginIdentifier, statErr)
 	}
+	var (
+		runLock io.Closer
+		lockErr error
+	)
+	if forceFullRebuild {
+		runLock, lockErr = trawlkit.AcquireExternalPluginRunLockWait(ctx, baseDir)
+	} else {
+		runLock, lockErr = trawlkit.AcquireExternalPluginRunLock(baseDir)
+	}
+	if lockErr != nil {
+		return false, lockErr
+	}
+	defer func() { _ = runLock.Close() }()
 	sinceCursor := ""
 	if !forceFullRebuild {
 		sinceCursor = trawlkit.ReadExternalPluginIndexCursor(ctx, stateRoot, p.pluginIdentifier)

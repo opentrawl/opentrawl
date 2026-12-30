@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/netip"
 	"os/exec"
 	"sort"
@@ -215,37 +214,11 @@ func (service *agentArchiveService) runIngestUpdateBatchWithRetries(
 			failureAttempts = 0
 		}
 
-		ctx, cancel := context.WithTimeout(parentCtx, 10*time.Minute)
-		operation, resolvedTrawlers, runErr := service.executeIngestUpdateBatch(ctx, pendingBatch)
-		cancel()
-
-		if parentCtx.Err() != nil {
-			return
-		}
-		if runErr == nil {
-			lockRetryDelay = remoteIngestUpdateLockInitialRetryDelay
-			lockWaitStarted = time.Time{}
-			if semanticTrawlers := semanticSyncTrawlersForUpdateOperation(operation, resolvedTrawlers); len(semanticTrawlers) > 0 {
-				service.scheduleCoalescedSemanticSync(semanticTrawlers)
-			}
-			failedForRetry := service.failedIngestTrawlersNeedingReplay(parentCtx, operation)
-			if len(failedForRetry) == 0 {
-				return
-			}
-			if failureAttempts >= remoteIngestUpdateFailureMaxRetryCount {
-				return
-			}
-			failureAttempts++
-			pendingBatch = failedForRetry
-			if !waitForBackgroundRetry(parentCtx, failureRetryDelay) {
-				return
-			}
-			failureRetryDelay = min(failureRetryDelay*2, remoteIngestUpdateFailureMaximumRetryDelay)
-			continue
-		}
-
-		var alreadyRunning updateAlreadyRunningError
-		if errors.As(runErr, &alreadyRunning) {
+		// Partition by each source's own run.lock rather than waiting on global
+		// update.lock, so mobile batches become searchable immediately even while
+		// a scheduled __app update is busy updating unrelated desktop sources.
+		readyBatch, busyBatch := service.partitionIngestTrawlersByRunLock(pendingBatch)
+		if len(readyBatch) == 0 {
 			if lockWaitStarted.IsZero() {
 				lockWaitStarted = time.Now()
 			}
@@ -259,17 +232,137 @@ func (service *agentArchiveService) runIngestUpdateBatchWithRetries(
 			continue
 		}
 
-		replayNeeded := service.filterIngestTrawlersNeedingReplay(parentCtx, pendingBatch)
-		if len(replayNeeded) == 0 || failureAttempts >= remoteIngestUpdateFailureMaxRetryCount {
+		ctx, cancel := context.WithTimeout(parentCtx, 10*time.Minute)
+		operation, resolvedTrawlers, toctouBusy, runErr := service.executeIngestUpdateBatch(ctx, readyBatch)
+		cancel()
+
+		if parentCtx.Err() != nil {
 			return
 		}
-		failureAttempts++
-		pendingBatch = replayNeeded
-		if !waitForBackgroundRetry(parentCtx, failureRetryDelay) {
+		if runErr == nil {
+			if semanticTrawlers := semanticSyncTrawlersForUpdateOperation(operation, resolvedTrawlers); len(semanticTrawlers) > 0 {
+				service.scheduleCoalescedSemanticSync(semanticTrawlers)
+			}
+			allBusy := mergeUniqueSortedStrings(busyBatch, toctouBusy)
+			failedForRetry := service.failedIngestTrawlersNeedingReplay(parentCtx, operation)
+			if len(allBusy) == 0 && len(failedForRetry) == 0 {
+				return
+			}
+			if len(allBusy) == 0 {
+				lockRetryDelay = remoteIngestUpdateLockInitialRetryDelay
+				lockWaitStarted = time.Time{}
+			} else if len(resolvedTrawlers) > len(toctouBusy) {
+				lockRetryDelay = remoteIngestUpdateLockInitialRetryDelay
+			}
+			if len(failedForRetry) > 0 {
+				if failureAttempts >= remoteIngestUpdateFailureMaxRetryCount {
+					failedForRetry = nil
+				} else {
+					failureAttempts++
+				}
+			}
+			if len(allBusy) > 0 {
+				if lockWaitStarted.IsZero() {
+					lockWaitStarted = time.Now()
+				}
+				if time.Since(lockWaitStarted) >= remoteIngestUpdateLockMaximumWaitDuration {
+					allBusy = nil
+				}
+			}
+			pendingBatch = mergeUniqueSortedStrings(allBusy, failedForRetry)
+			if len(pendingBatch) == 0 {
+				return
+			}
+			retryDelay := failureRetryDelay
+			if len(allBusy) > 0 {
+				retryDelay = lockRetryDelay
+				if len(failedForRetry) > 0 {
+					retryDelay = min(lockRetryDelay, failureRetryDelay)
+				}
+				lockRetryDelay = min(lockRetryDelay*2, remoteIngestUpdateLockMaximumRetryDelay)
+			}
+			if len(failedForRetry) > 0 {
+				failureRetryDelay = min(failureRetryDelay*2, remoteIngestUpdateFailureMaximumRetryDelay)
+			}
+			if !waitForBackgroundRetry(parentCtx, retryDelay) {
+				return
+			}
+			continue
+		}
+
+		replayNeeded := service.filterIngestTrawlersNeedingReplay(parentCtx, readyBatch)
+		if len(replayNeeded) > 0 {
+			if failureAttempts >= remoteIngestUpdateFailureMaxRetryCount {
+				replayNeeded = nil
+			} else {
+				failureAttempts++
+			}
+		}
+		if len(busyBatch) > 0 {
+			if lockWaitStarted.IsZero() {
+				lockWaitStarted = time.Now()
+			}
+			if time.Since(lockWaitStarted) >= remoteIngestUpdateLockMaximumWaitDuration {
+				busyBatch = nil
+			}
+		}
+		pendingBatch = mergeUniqueSortedStrings(busyBatch, replayNeeded)
+		if len(pendingBatch) == 0 {
 			return
 		}
-		failureRetryDelay = min(failureRetryDelay*2, remoteIngestUpdateFailureMaximumRetryDelay)
+		retryDelay := failureRetryDelay
+		if len(busyBatch) > 0 {
+			retryDelay = lockRetryDelay
+			if len(replayNeeded) > 0 {
+				retryDelay = min(lockRetryDelay, failureRetryDelay)
+			}
+			lockRetryDelay = min(lockRetryDelay*2, remoteIngestUpdateLockMaximumRetryDelay)
+		}
+		if len(replayNeeded) > 0 {
+			failureRetryDelay = min(failureRetryDelay*2, remoteIngestUpdateFailureMaximumRetryDelay)
+		}
+		if !waitForBackgroundRetry(parentCtx, retryDelay) {
+			return
+		}
 	}
+}
+
+func (service *agentArchiveService) partitionIngestTrawlersByRunLock(trawlerIdentities []string) (ready []string, busy []string) {
+	resolvedStateRoot, err := trawlkit.ResolveStateRoot(service.stateRoot)
+	if err != nil {
+		return trawlerIdentities, nil
+	}
+	for _, id := range trawlerIdentities {
+		if trawlkit.IsTrawlerRunLockHeld(resolvedStateRoot, trawlkit.NewRegisteredTrawlerIdentity(id)) {
+			busy = append(busy, id)
+			continue
+		}
+		ready = append(ready, id)
+	}
+	return ready, busy
+}
+
+func mergeUniqueSortedStrings(a, b []string) []string {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(a)+len(b))
+	for _, value := range a {
+		if value != "" {
+			seen[value] = struct{}{}
+		}
+	}
+	for _, value := range b {
+		if value != "" {
+			seen[value] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for value := range seen {
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (service *agentArchiveService) mergeNewlyPendingIngestTrawlers(current []string) ([]string, bool) {
@@ -301,18 +394,10 @@ func (service *agentArchiveService) mergeNewlyPendingIngestTrawlers(current []st
 func (service *agentArchiveService) executeIngestUpdateBatch(
 	ctx context.Context,
 	trawlerIdentities []string,
-) (*federationcontract.FederatedTrawlerArchiveUpdateOperation, []InstalledTrawler, error) {
+) (*federationcontract.FederatedTrawlerArchiveUpdateOperation, []InstalledTrawler, []string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	// Acquire update.lock before opening a trawl.log run or discovering trawlers
-	// so lock contention polls never flood trawl.log with synthetic errors or scan
-	// installed plugins repeatedly.
-	lock, err := acquireUpdateBatchLock(service.stateRoot)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = lock.Close() }()
 
 	updateRuntime := &Runtime{
 		ctx:       ctx,
@@ -327,7 +412,7 @@ func (service *agentArchiveService) executeIngestUpdateBatch(
 	installed := discoverInstalledTrawlers(ctx)
 	trawlers, err := updateRuntime.selectInstalledTrawlers(installed, trawlerIdentities)
 	if err != nil {
-		return nil, nil, updateRuntime.finishLogRun(err)
+		return nil, nil, nil, updateRuntime.finishLogRun(err)
 	}
 	trawlers, err = trawlersForSharedOperation(
 		trawlers,
@@ -335,26 +420,27 @@ func (service *agentArchiveService) executeIngestUpdateBatch(
 		true,
 	)
 	if err != nil {
-		return nil, nil, updateRuntime.finishLogRun(err)
+		return nil, nil, nil, updateRuntime.finishLogRun(err)
 	}
 	trawlers = canonicalUpdateTrawlers(trawlers)
 	if len(trawlers) == 0 {
-		return nil, nil, updateRuntime.finishLogRun(render.NoTrawlersAreAvailable())
+		return nil, nil, nil, updateRuntime.finishLogRun(render.NoTrawlersAreAvailable())
 	}
 
-	operation, err := updateRuntime.runUpdateBatchWithLock(
+	operation, busyTrawlers, err := updateRuntime.runUpdateBatchUnlocked(
 		trawlers,
 		nil,
 		installed,
 		nil,
 		nil,
+		false,
 	)
 	if err != nil {
-		return nil, trawlers, updateRuntime.finishLogRun(err)
+		return nil, trawlers, busyTrawlers, updateRuntime.finishLogRun(err)
 	}
 	updateRuntime.logTrawlerFailures(operation.GetOperationFailures())
 	_ = updateRuntime.finishLogRun(outcomeExit(operation.GetOutcome()))
-	return operation, trawlers, nil
+	return operation, trawlers, busyTrawlers, nil
 }
 
 func (service *agentArchiveService) failedIngestTrawlersNeedingReplay(
