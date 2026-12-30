@@ -106,12 +106,9 @@ struct MobileIngestLog: Sendable {
 
     func saveLocationObservations(_ observations: Trawl_Location_LocationExportBatch) throws {
         guard source == .location else { throw TrawlClientError.invalidProtobuf }
-        let database = try open()
-        let archive = OpenTrawlSharedContainer.pairedArchiveURL()
-        try database.transaction {
-            try database.bind(to: archive)
-            try database.saveLocationObservations(observations)
-        }
+        // Capture works without a connection or a writer position. Remember
+        // the intended destination so a later pairing cannot redirect this row.
+        try open().saveLocationObservations(observations, archive: OpenTrawlSharedContainer.pairedArchiveURL())
     }
 
     // Mark the current tail, even when another upload is outstanding. A
@@ -131,7 +128,7 @@ struct MobileIngestLog: Sendable {
                 try database.bind(to: archive)
                 if let pending = try database.next(historical: historical) { return pending }
                 guard source == .location, !historical else { return nil }
-                return try database.publishLocationObservations()
+                return try database.publishLocationObservations(archive: archive)
             }
         } catch MobileLogError.differentArchive {
             if let head = try database.next(historical: historical) {
@@ -213,7 +210,9 @@ struct MobileIngestLog: Sendable {
                    (SELECT coalesce(sum(items),0) FROM location_observations),
                    w.live + w.historical - count(p.items),
                    w.uploaded_items, w.workouts, w.sleep, w.ecgs, w.last_upload,
-                   max(p.failure), max(p.denied), w.archive
+                   max(p.failure), max(p.denied),
+                   CASE WHEN count(p.items)>0 THEN w.archive ELSE
+                       (SELECT archive FROM location_observations ORDER BY id LIMIT 1) END
             FROM writer w LEFT JOIN pending p ON true
             """) { row in
             let archive = sqlite3_column_text(row, 10).map { String(cString: $0) }
@@ -273,7 +272,7 @@ private final class MobileLogDatabase {
             );
             CREATE TABLE IF NOT EXISTS location_observations (
                 id INTEGER PRIMARY KEY, payload BLOB NOT NULL, items INTEGER NOT NULL,
-                flush_through INTEGER NOT NULL DEFAULT 0
+                archive TEXT, flush_through INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS pending (
                 historical INTEGER NOT NULL, sequence_number INTEGER NOT NULL,
@@ -294,7 +293,7 @@ private final class MobileLogDatabase {
             try execute("UPDATE writer SET archive = ?", text: archive.absoluteString)
             return
         }
-        guard try next(historical: false) == nil, try next(historical: true) == nil, try waitingLocationItemCount() == 0 else {
+        guard try next(historical: false) == nil, try next(historical: true) == nil else {
             throw MobileLogError.differentArchive
         }
         try execute("INSERT OR REPLACE INTO writer(id, writer_id) VALUES(1, lower(hex(randomblob(16))))")
@@ -330,28 +329,27 @@ private final class MobileLogDatabase {
         try handle.synchronize()
     }
 
-    func waitingLocationItemCount() throws -> Int {
-        try read("SELECT coalesce(sum(items),0) FROM location_observations") { Int(sqlite3_column_int64($0, 0)) }
-    }
-
-    func saveLocationObservations(_ observations: Trawl_Location_LocationExportBatch) throws {
+    func saveLocationObservations(_ observations: Trawl_Location_LocationExportBatch, archive: URL?) throws {
         let payload = try observations.serializedData()
         let items = observations.points.count + observations.visits.count
         guard items > 0 else { return }
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
-        let insert = "INSERT INTO location_observations(payload,items) VALUES (?,?)"
-        try payload.withUnsafeBytes { bytes in
-            guard sqlite3_prepare_v2(connection, insert, -1, &statement, nil) == SQLITE_OK,
-                  sqlite3_bind_blob(statement, 1, bytes.baseAddress, Int32(bytes.count), nil) == SQLITE_OK,
-                  sqlite3_bind_int64(statement, 2, Int64(items)) == SQLITE_OK,
-                  sqlite3_step(statement) == SQLITE_DONE else { throw databaseError }
+        let insert = "INSERT INTO location_observations(payload,items,archive) VALUES (?,?,nullif(?,''))"
+        try (archive?.absoluteString ?? "").withCString { address in
+            try payload.withUnsafeBytes { bytes in
+                guard sqlite3_prepare_v2(connection, insert, -1, &statement, nil) == SQLITE_OK,
+                      sqlite3_bind_blob(statement, 1, bytes.baseAddress, Int32(bytes.count), nil) == SQLITE_OK,
+                      sqlite3_bind_int64(statement, 2, Int64(items)) == SQLITE_OK,
+                      sqlite3_bind_text(statement, 3, address, -1, nil) == SQLITE_OK,
+                      sqlite3_step(statement) == SQLITE_DONE else { throw databaseError }
+            }
         }
     }
 
     // Only the oldest, unacknowledged file may be in flight. Assign a position
     // when dispatching, so an offline backlog doesn't need a request per fix.
-    func publishLocationObservations() throws -> PendingMobileUpload? {
+    func publishLocationObservations(archive: URL) throws -> PendingMobileUpload? {
         var batch = Trawl_Location_LocationExportBatch()
         var lastID: Int64 = 0
         let writer = try cursor().writerID
@@ -359,7 +357,7 @@ private final class MobileLogDatabase {
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
             let select = """
-                SELECT id, payload FROM location_observations
+                SELECT id, payload, archive FROM location_observations
                 WHERE id <= (SELECT max(id) FROM location_observations WHERE flush_through=1)
                 ORDER BY id
                 """
@@ -369,6 +367,10 @@ private final class MobileLogDatabase {
                 let step = sqlite3_step(statement)
                 if step == SQLITE_DONE { break }
                 guard step == SQLITE_ROW, let bytes = sqlite3_column_blob(statement, 1) else { throw databaseError }
+                if let target = sqlite3_column_text(statement, 2), String(cString: target) != archive.absoluteString {
+                    if lastID == 0 { throw MobileLogError.differentArchive }
+                    break
+                }
                 let count = Int(sqlite3_column_bytes(statement, 1))
                 let observations = try Trawl_Location_LocationExportBatch(serializedBytes: Data(bytes: bytes, count: count))
                 if lastID != 0 && batch.deviceName != observations.deviceName { break }

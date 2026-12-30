@@ -146,7 +146,9 @@ enum MobileBackgroundSyncScheduler {
 
     private static func register(identifier: String, work: @escaping @MainActor @Sendable () async -> Void) {
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
-            let syncWork = Task { await work() }
+            let syncWork = Task {
+                await MobileLogUploads.$requiresSystemTransfer.withValue(true) { await work() }
+            }
             task.expirationHandler = { syncWork.cancel() }
             nonisolated(unsafe) let task = task
             Task {
