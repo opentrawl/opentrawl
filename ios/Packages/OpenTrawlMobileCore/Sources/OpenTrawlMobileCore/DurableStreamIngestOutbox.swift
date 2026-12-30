@@ -123,7 +123,9 @@ public actor DurableStreamIngestOutbox {
     public func drain(using transport: any RemoteArchiveHomeTransport) async -> StreamOutboxSummary {
         do {
             try commitLocationObservations()
+            try log.requestLocationFlush()
         } catch {
+            captureFailure = error.localizedDescription
             await diagnosticLog?.record(category: "location", message: "Local write still pending")
         }
         await MobileLogUploads.start(log, endpoint: transport.endpointConfiguration)

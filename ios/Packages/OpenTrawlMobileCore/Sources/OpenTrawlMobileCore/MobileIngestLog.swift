@@ -114,6 +114,16 @@ struct MobileIngestLog: Sendable {
         }
     }
 
+    // Mark the current tail, even when another upload is outstanding. A
+    // receipt may drain through this fix, never through an incidental new one.
+    func requestLocationFlush() throws {
+        guard source == .location else { return }
+        try open().execute("""
+            UPDATE location_observations SET flush_through=1
+            WHERE id=(SELECT max(id) FROM location_observations)
+            """)
+    }
+
     func pendingUpload(historical: Bool, archive: URL) async throws -> PendingMobileUpload? {
         let database = try open()
         do {
@@ -197,15 +207,19 @@ struct MobileIngestLog: Sendable {
 
     func summary() throws -> MobileDeliveryTotals {
         let database = try open()
+        let paired = OpenTrawlSharedContainer.pairedArchiveURL()?.absoluteString
         return try database.read("""
             SELECT count(p.items), coalesce(sum(p.items),0) +
                    (SELECT coalesce(sum(items),0) FROM location_observations),
                    w.live + w.historical - count(p.items),
                    w.uploaded_items, w.workouts, w.sleep, w.ecgs, w.last_upload,
-                   max(p.failure), max(p.denied)
+                   max(p.failure), max(p.denied), w.archive
             FROM writer w LEFT JOIN pending p ON true
             """) { row in
-            MobileDeliveryTotals(
+            let archive = sqlite3_column_text(row, 10).map { String(cString: $0) }
+            let mismatch = source == .location && sqlite3_column_int64(row, 1) > 0
+                && archive != nil && paired != nil && archive != paired
+            return MobileDeliveryTotals(
                 pendingBatches: Int(sqlite3_column_int64(row, 0)),
                 pendingItems: Int(sqlite3_column_int64(row, 1)),
                 uploadedBatches: Int(sqlite3_column_int64(row, 2)),
@@ -215,7 +229,7 @@ struct MobileIngestLog: Sendable {
                 electrocardiograms: Int(sqlite3_column_int64(row, 6)),
                 lastUpload: sqlite3_column_type(row, 7) == SQLITE_NULL
                     ? nil : Date(timeIntervalSince1970: sqlite3_column_double(row, 7)),
-                failure: sqlite3_column_text(row, 8).map { String(cString: $0) },
+                failure: mismatch ? MobileLogError.differentArchive.localizedDescription : sqlite3_column_text(row, 8).map { String(cString: $0) },
                 denied: sqlite3_column_int(row, 9) != 0
             )
         }
@@ -258,7 +272,8 @@ private final class MobileLogDatabase {
                 sleep INTEGER DEFAULT 0, ecgs INTEGER DEFAULT 0, last_upload REAL
             );
             CREATE TABLE IF NOT EXISTS location_observations (
-                id INTEGER PRIMARY KEY, payload BLOB NOT NULL, items INTEGER NOT NULL
+                id INTEGER PRIMARY KEY, payload BLOB NOT NULL, items INTEGER NOT NULL,
+                flush_through INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS pending (
                 historical INTEGER NOT NULL, sequence_number INTEGER NOT NULL,
@@ -343,7 +358,11 @@ private final class MobileLogDatabase {
         do {
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
-            let select = "SELECT id, payload FROM location_observations ORDER BY id"
+            let select = """
+                SELECT id, payload FROM location_observations
+                WHERE id <= (SELECT max(id) FROM location_observations WHERE flush_through=1)
+                ORDER BY id
+                """
             guard sqlite3_prepare_v2(connection, select, -1, &statement, nil) == SQLITE_OK else { throw databaseError }
             var size = 0
             while size < 256 * 1024 {

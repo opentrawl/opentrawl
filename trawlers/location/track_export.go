@@ -112,7 +112,12 @@ func buildLocationTrackExport(
 	var payload string
 	if opts.format == locationTrackExportFormatRawTSV {
 		stats.rawPointCount = len(rawPoints)
-		stats.exportedPointCount = len(rawPoints)
+		stats.describeObservations(rawPoints)
+		for _, point := range rawPoints {
+			if !point.horizontalAccuracyMeters.Valid {
+				stats.unknownAccuracyCount++
+			}
+		}
 		payload = renderLocationTrackTSV([]locationTrackSegment{rawPoints}, "Archived observations. Empty fields are unknown. Negative accuracy marks an invalid measurement.", true)
 	} else {
 		segments, trackStats := deriveLocationTrack(rawPoints, opts.accuracy)
@@ -258,7 +263,7 @@ func (coverage *locationTrackCoverage) addInterval(previous, next storedLocation
 type locationTrackSegment []storedLocationPoint
 
 func (pt *storedLocationPoint) omitInvalidTrackMeasurements() {
-	if pt.verticalAccuracyMeters.Valid && pt.verticalAccuracyMeters.Float64 < 0 {
+	if pt.verticalAccuracyMeters.Valid && pt.verticalAccuracyMeters.Float64 <= 0 {
 		pt.altitudeMeters = sql.NullFloat64{}
 		pt.ellipsoidalAltitudeMeters = sql.NullFloat64{}
 		pt.verticalAccuracyMeters = sql.NullFloat64{}
@@ -295,30 +300,16 @@ func deriveLocationTrack(raw []storedLocationPoint, filter locationTrackAccuracy
 	var segments []locationTrackSegment
 	segmentStart := 0
 	sourceSegments := make(locationSourceSegments)
-	stats := locationTrackStatistics{
-		locationTrackSelectionCounts: counts,
-		exportedPointCount:           len(points),
-		minLatitudeDegrees:           math.MaxFloat64,
-		maxLatitudeDegrees:           -math.MaxFloat64,
-		minLongitudeDegrees:          math.MaxFloat64,
-		maxLongitudeDegrees:          -math.MaxFloat64,
-	}
+	stats := locationTrackStatistics{locationTrackSelectionCounts: counts}
+	stats.describeObservations(points)
 	if len(points) == 0 {
 		return nil, stats
 	}
-
-	modeSet := map[locationCaptureModeKey]struct{}{}
 	intervals := make([]float64, 0, len(points)-1)
 	steps := make([]float64, 0, len(points)-1)
 
 	for idx, pt := range points {
 		points[idx].omitInvalidTrackMeasurements()
-		modeSet[pt.captureMode] = struct{}{}
-		stats.hasBounds = true
-		stats.minLatitudeDegrees = min(stats.minLatitudeDegrees, pt.latitudeDegrees)
-		stats.maxLatitudeDegrees = max(stats.maxLatitudeDegrees, pt.latitudeDegrees)
-		stats.minLongitudeDegrees = min(stats.minLongitudeDegrees, pt.longitudeDegrees)
-		stats.maxLongitudeDegrees = max(stats.maxLongitudeDegrees, pt.longitudeDegrees)
 		newSegment := sourceSegments.startsNewSegment(pt)
 		if idx > 0 {
 			interval, step, gap := stats.addInterval(points[idx-1], pt, newSegment)
@@ -333,15 +324,33 @@ func deriveLocationTrack(raw []storedLocationPoint, filter locationTrackAccuracy
 	}
 	segments = append(segments, points[segmentStart:])
 
-	stats.firstPointTimeUTC = points[0].recordedTimeUTC()
-	stats.lastPointTimeUTC = points[len(points)-1].recordedTimeUTC()
-	stats.duration = stats.lastPointTimeUTC.Sub(stats.firstPointTimeUTC)
 	stats.medianIntervalSeconds = percentileFloat64(intervals, 0.5)
 	stats.p90IntervalSeconds = percentileFloat64(intervals, 0.9)
 	stats.medianStepDistanceMeters = percentileFloat64(steps, 0.5)
 	stats.p90StepDistanceMeters = percentileFloat64(steps, 0.9)
-	stats.captureModes = sortedLocationCaptureModes(modeSet)
 	return segments, stats
+}
+
+func (stats *locationTrackStatistics) describeObservations(points []storedLocationPoint) {
+	stats.exportedPointCount = len(points)
+	if len(points) == 0 {
+		return
+	}
+	stats.minLatitudeDegrees, stats.maxLatitudeDegrees = math.MaxFloat64, -math.MaxFloat64
+	stats.minLongitudeDegrees, stats.maxLongitudeDegrees = math.MaxFloat64, -math.MaxFloat64
+	modeSet := map[locationCaptureModeKey]struct{}{}
+	for _, pt := range points {
+		modeSet[pt.captureMode] = struct{}{}
+		stats.hasBounds = true
+		stats.minLatitudeDegrees = min(stats.minLatitudeDegrees, pt.latitudeDegrees)
+		stats.maxLatitudeDegrees = max(stats.maxLatitudeDegrees, pt.latitudeDegrees)
+		stats.minLongitudeDegrees = min(stats.minLongitudeDegrees, pt.longitudeDegrees)
+		stats.maxLongitudeDegrees = max(stats.maxLongitudeDegrees, pt.longitudeDegrees)
+	}
+	stats.firstPointTimeUTC = points[0].recordedTimeUTC()
+	stats.lastPointTimeUTC = points[len(points)-1].recordedTimeUTC()
+	stats.duration = stats.lastPointTimeUTC.Sub(stats.firstPointTimeUTC)
+	stats.captureModes = sortedLocationCaptureModes(modeSet)
 }
 
 func renderLocationTrackPayload(

@@ -15,7 +15,9 @@ public enum MobileLogUploads {
     public static var onChange: (@MainActor (_ shareEvent: Bool) async -> Void)?
     public static var isInBackground = true {
         didSet {
-            if isInBackground {
+            if !isInBackground {
+                resumeDeferredUploads()
+            } else {
                 cancelRetries()
                 foregroundStreams.removeAll()
                 for (stream, upload) in directUploads where upload.end == nil {
@@ -34,6 +36,8 @@ public enum MobileLogUploads {
     private static var share: URLSession?
     private static var destinations: [MobileIngestSource: Destination] = [:]
     private static var foregroundStreams: Set<Stream> = []
+    private static var deferredStreams: Set<Stream> = []
+
     private static var directUploads: [Stream: DirectUpload] = [:]
     private static var scheduling: Set<Submission> = []
     private static var reschedule: Set<Submission> = []
@@ -82,6 +86,13 @@ public enum MobileLogUploads {
         delegate.completion = completionHandler
     }
 
+    // New observations do not make a failed connection usable again.
+    // Retry on a path change, app activation or scheduled background work.
+    static func resumeDeferredUploads() {
+        deferredStreams.removeAll()
+        cancelRetries()
+    }
+
     private static func cancelRetries() {
         for retry in retries.values { retry.cancel() }
         retries.removeAll()
@@ -90,6 +101,7 @@ public enum MobileLogUploads {
     public static func cancel() {
         cancelRetries()
         destinations.removeAll()
+        deferredStreams.removeAll()
         foregroundStreams.removeAll()
         for upload in directUploads.values { upload.end?() }
         directUploads.removeAll()
@@ -124,8 +136,9 @@ public enum MobileLogUploads {
         } while reschedule.remove(submission) != nil
     }
 
-    private static func submitHead(of stream: Stream) async {
-        guard directUploads[stream] == nil, let destination = destinations[stream.source] else { return }
+    private static func submitHead(of stream: Stream, handoff: Bool = false) async {
+        guard directUploads[stream] == nil, handoff || !deferredStreams.contains(stream),
+              retries[stream] == nil, let destination = destinations[stream.source] else { return }
         let log = destination.log
         do {
             guard let head = try await log.pendingUpload(
@@ -134,15 +147,15 @@ public enum MobileLogUploads {
             do {
                 let upload = Upload(stream: stream, batchIdentifier: head.batchIdentifier)
                 let description = String(decoding: try JSONEncoder().encode(upload), as: UTF8.self)
-                if !inExtension, !isInBackground || stream.source == .location || stream.source == .reminders,
-                   try startDirectUpload(stream, destination: destination, head: head, description: description) {
+                if !inExtension && !isInBackground {
+                    _ = try startDirectUpload(stream, destination: destination, head: head, description: description)
                     return
                 }
                 let session = session(identifier: inExtension ? shareIdentifier : appIdentifier)
                 let tasks = await session.allTasks
                 guard destinations[stream.source]?.endpoint == destination.endpoint,
                       session === background || session === share, directUploads[stream] == nil,
-                      isInBackground || inExtension else { return }
+                      handoff == deferredStreams.contains(stream), isInBackground || inExtension else { return }
                 if inExtension {
                     guard stream.source == .inbox, let credential = InboxUploadCredential.load(),
                           credential.writerID == head.writerID,
@@ -155,6 +168,10 @@ public enum MobileLogUploads {
                     guard let prior = try? Upload.read(from: task), prior.stream == stream,
                           prior.batchIdentifier == head.batchIdentifier, task.originalRequest?.url == request.url else { continue }
                     if task.state == .suspended { task.resume() }
+                    return
+                }
+                if !handoff, !inExtension, stream.source == .location || stream.source == .reminders,
+                   try startDirectUpload(stream, destination: destination, head: head, description: description) {
                     return
                 }
                 uploadTask(session, request: request, file: head.fileURL, description: description, stream: stream).resume()
@@ -171,23 +188,24 @@ public enum MobileLogUploads {
         _ stream: Stream, destination: Destination, head: PendingMobileUpload, description: String
     ) throws -> Bool {
         let session = session(identifier: nil)
-        let request = try HTTPTrawlClient(configuration: destination.endpoint, session: session)
-            .mobileUploadRequest(source: stream.source)
+        let client = HTTPTrawlClient(configuration: destination.endpoint, session: session)
+        // Leave time in a short background execution window to commit the receipt.
+        let request = try isInBackground
+            ? client.mobileUploadRequest(source: stream.source, timeout: 8)
+            : client.mobileUploadRequest(source: stream.source)
         let task = uploadTask(session, request: request, file: head.fileURL, description: description, stream: stream)
         let end = beginUploadTime? {
             guard directUploads[stream]?.task === task, task.state == .running else { return }
-            // UIKit is about to suspend the app. Hand the same immutable
-            // head to the system before relinquishing execution time.
             directUploads.removeValue(forKey: stream)
             task.cancel()
-            let background = Self.session(identifier: appIdentifier)
-            do {
-                let request = try HTTPTrawlClient(configuration: destination.endpoint, session: background)
-                    .mobileUploadRequest(source: stream.source)
-                uploadTask(background, request: request, file: head.fileURL, description: description, stream: stream).resume()
-            } catch {
-                Logger.mobileUpload.error("Could not hand off \(stream.source.rawValue, privacy: .public) upload: \(error)")
-                Task { await retryIfTransient(error, stream: stream) }
+            deferredStreams.insert(stream)
+            // The daemon may already own this batch. Reuse its task or
+            // schedule a single transfer, even if capture continues offline.
+            Task {
+                await requestBackgroundRetry()
+                if deferredStreams.contains(stream) && isInBackground {
+                    await submitHead(of: stream, handoff: true)
+                }
             }
         }
         guard end != nil || !isInBackground else {
@@ -197,7 +215,7 @@ public enum MobileLogUploads {
         directUploads[stream] = DirectUpload(task: task, end: end)
         task.resume()
         if !isInBackground, foregroundStreams.insert(stream).inserted {
-            takeOverBackgroundUpload(stream, batchIdentifier: head.batchIdentifier)
+            takeOverBackgroundUpload(stream)
         }
         return true
     }
@@ -214,15 +232,14 @@ public enum MobileLogUploads {
 
     // Only retire a daemon transfer once the app has dispatched its
     // replacement. Never wait for the daemon on the direct upload path.
-    private static func takeOverBackgroundUpload(_ stream: Stream, batchIdentifier: String) {
+    private static func takeOverBackgroundUpload(_ stream: Stream) {
         let session = session(identifier: appIdentifier)
         Task {
             let tasks = await session.allTasks
             guard session === background, !isInBackground else { return }
             for task in tasks where task.state == .running || task.state == .suspended {
                 guard task.response == nil,
-                      let upload = try? Upload.read(from: task), upload.stream == stream,
-                      upload.batchIdentifier == batchIdentifier else { continue }
+                      let upload = try? Upload.read(from: task), upload.stream == stream else { continue }
                 task.cancel()
             }
         }
@@ -238,6 +255,7 @@ public enum MobileLogUploads {
             return
         }
         if isInBackground || inExtension {
+            if !inExtension { deferredStreams.insert(stream) }
             await requestBackgroundRetry()
         } else if retries[stream] == nil {
             retries[stream] = Task {
@@ -327,6 +345,7 @@ public enum MobileLogUploads {
                 throw error
             }
             guard session === direct || session === background || session === share else { return }
+            deferredStreams.remove(stream)
             // On a cold Share Sheet wake the app owns the next upload. Never
             // construct a request with the app token on the extension session.
             if session === share && !inExtension {

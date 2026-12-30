@@ -1185,6 +1185,10 @@ func streamGPXPoints(reader io.Reader, defaultSource string, writer *locationPoi
 				inMetadata = false
 			case "trk", "rte":
 				inTrack = false
+				trackName = ""
+				trackSegmentIdentifier = ""
+			case "trkseg":
+				trackSegmentIdentifier = ""
 			case "trkpt", "rtept", "wpt":
 				if current == nil || current.RecordedAt == nil {
 					writer.stats.pointsSkipped++

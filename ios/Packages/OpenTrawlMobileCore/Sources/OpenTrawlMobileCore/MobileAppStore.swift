@@ -224,6 +224,8 @@ public final class MobileAppStore {
     private var pathMonitor: NWPathMonitor?
     private var lastNetworkPathSatisfied = false
     private var lastTailscaleTunnelUp = false
+    private var lastNetworkInterfaces = Set<NWInterface.InterfaceType>()
+    private var lastNetworkWasExpensive = false
     public private(set) var mobileLogProgress: [MobileIngestSource: Trawl_App_MobileLogProgress] = [:]
     private var progressTask: Task<Void, Never>?
     private var healthCollectionRequested = false
@@ -727,6 +729,7 @@ public final class MobileAppStore {
     #endif
 
     public func flushAllPendingOutboxes() async {
+        MobileLogUploads.resumeDeferredUploads()
         await flushPendingInboxBatches()
         await flushPendingRemindersBatches()
         await flushPendingLocationBatches()
@@ -989,14 +992,19 @@ public final class MobileAppStore {
         monitor.pathUpdateHandler = { [weak self] path in
             let isSatisfied = path.status == .satisfied
             let isTailscaleUp = HTTPTrawlClient.hasActiveTailscaleTunnel()
+            let interfaces = Set(path.availableInterfaces.map(\.type).filter { path.usesInterfaceType($0) })
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                // A VPN can keep the same tunnel interface across a cellular/Wi-Fi handoff.
+                let changedInterfaces = interfaces != self.lastNetworkInterfaces || path.isExpensive != self.lastNetworkWasExpensive
+                self.lastNetworkInterfaces = interfaces
+                self.lastNetworkWasExpensive = path.isExpensive
                 let wasSatisfied = self.lastNetworkPathSatisfied
                 let wasTailscaleUp = self.lastTailscaleTunnelUp
                 self.lastNetworkPathSatisfied = isSatisfied
                 self.lastTailscaleTunnelUp = isTailscaleUp
                 guard isSatisfied, self.isConnectedToHome else { return }
-                guard !wasSatisfied || (!wasTailscaleUp && isTailscaleUp) else { return }
+                guard !wasSatisfied || changedInterfaces || (!wasTailscaleUp && isTailscaleUp) else { return }
                 self.followMobileLogProgress()
                 Task { await self.ensureInboxUploadAccess() }
                 await self.flushAllPendingOutboxes()
