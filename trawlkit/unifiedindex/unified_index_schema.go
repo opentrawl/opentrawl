@@ -145,10 +145,26 @@ CREATE TABLE IF NOT EXISTS indexed_trawler_history_summary (
 	undated_record_count INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS indexed_archive_record_changes (
+	change_revision  INTEGER PRIMARY KEY AUTOINCREMENT,
+	trawler          TEXT NOT NULL,
+	canonical_ref    TEXT NOT NULL,
+	record_kind      TEXT NOT NULL DEFAULT '',
+	conversation_key TEXT NOT NULL DEFAULT '',
+	UNIQUE(trawler, canonical_ref, record_kind, conversation_key)
+);
+
+CREATE TABLE IF NOT EXISTS indexed_trawler_change_state (
+	trawler                     TEXT PRIMARY KEY,
+	latest_change_revision      INTEGER NOT NULL DEFAULT 0,
+	last_full_snapshot_revision INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE INDEX IF NOT EXISTS idx_records_trawler_time ON indexed_archive_records(trawler, occurred_unix DESC);
 CREATE INDEX IF NOT EXISTS idx_records_time ON indexed_archive_records(occurred_unix DESC);
 CREATE INDEX IF NOT EXISTS idx_records_conversation ON indexed_archive_records(trawler, conversation_key);
 CREATE INDEX IF NOT EXISTS idx_records_resolved_ref ON indexed_archive_records(trawler, resolved_ref);
+CREATE INDEX IF NOT EXISTS idx_indexed_archive_record_changes_trawler_revision ON indexed_archive_record_changes(trawler, change_revision);
 CREATE INDEX IF NOT EXISTS idx_anchors_kind_value ON indexed_record_anchors(anchor_kind, anchor_value);
 CREATE INDEX IF NOT EXISTS idx_anchors_doc ON indexed_record_anchors(doc_id);
 CREATE INDEX IF NOT EXISTS idx_money_time ON indexed_money_movements(occurred_unix DESC);
@@ -162,6 +178,12 @@ func EnsureUnifiedIndexSchema(ctx context.Context, db *sql.DB) error {
 	}
 	if _, err := db.ExecContext(ctx, unifiedIndexSchemaSQL); err != nil {
 		return fmt.Errorf("ensure unified index schema: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+insert or ignore into indexed_archive_metadata(key, value)
+values ('index_origin', lower(hex(randomblob(16))))
+`); err != nil {
+		return fmt.Errorf("ensure unified index origin metadata: %w", err)
 	}
 	return nil
 }

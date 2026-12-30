@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 const (
 	chatSessionGapSeconds          = int64(2 * 3600)
 	chatSessionMaximumMessages     = 24
+	chatSessionMaximumSpanSeconds  = int64(chatSessionMaximumMessages-1) * chatSessionGapSeconds
 	chatSessionMaximumChars        = 1800
 	singleRecordMaximumChars       = 1600
 	embedBatchSizeForIndexBuilder  = 32
@@ -82,10 +84,72 @@ type semanticChunkCandidate struct {
 	memberRefs       []string
 }
 
+type semanticTrawlerSyncState struct {
+	trawler              string
+	indexOrigin          string
+	syncedChangeRevision unifiedindex.UnifiedIndexChangeRevision
+	syncedWindowSeconds  int64
+}
+
+type semanticChunkRecordSelection int
+
+const (
+	semanticChunkRecordSelectionAll semanticChunkRecordSelection = iota
+	semanticChunkRecordSelectionSessionOnly
+	semanticChunkRecordSelectionDocumentOnly
+)
+
+type semanticBuildPlan struct {
+	toEmbed          []semanticChunkCandidate
+	embedKeySet      map[string]struct{}
+	staleKeys        []string
+	staleKeySet      map[string]struct{}
+	removedTrawlers  []string
+	removedChunkCnt  int64
+	unchanged        int64
+	syncStateUpdates []semanticTrawlerSyncState
+}
+
+func (p *semanticBuildPlan) addToEmbed(candidate semanticChunkCandidate) {
+	if candidate.chunkKey == "" {
+		return
+	}
+	if p.embedKeySet == nil {
+		p.embedKeySet = make(map[string]struct{})
+	}
+	if _, exists := p.embedKeySet[candidate.chunkKey]; exists {
+		return
+	}
+	p.embedKeySet[candidate.chunkKey] = struct{}{}
+	p.toEmbed = append(p.toEmbed, candidate)
+}
+
+func (p *semanticBuildPlan) addStaleKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	if _, plannedEmbed := p.embedKeySet[key]; plannedEmbed {
+		return false
+	}
+	if p.staleKeySet == nil {
+		p.staleKeySet = make(map[string]struct{})
+	}
+	if _, exists := p.staleKeySet[key]; exists {
+		return false
+	}
+	p.staleKeySet[key] = struct{}{}
+	p.staleKeys = append(p.staleKeys, key)
+	return true
+}
+
 // BuildOrUpdateSemanticIndex reads observed source records exclusively from
 // <stateRoot>/index.db, forms 2-hour chat sessions and document chunks, embeds
 // only new or changed chunks through the native Swift/MLX helper, and commits
 // the disposable results into <stateRoot>/semantic.db.
+//
+// When a trawler has a recorded sync watermark matching index.db's origin,
+// window, and snapshot revision, only records and conversations mutated after
+// that watermark are scanned instead of the whole archive.
 func BuildOrUpdateSemanticIndex(
 	ctx context.Context,
 	stateRoot string,
@@ -106,17 +170,14 @@ func BuildOrUpdateSemanticIndex(
 		return SemanticBuildReport{}, err
 	}
 
-	historyWindow, err := ReadSemanticHistoryWindow(ctx, stateRoot)
-	if err != nil {
-		return SemanticBuildReport{}, err
-	}
-	candidates, err := collectSemanticChunksFromUnifiedIndex(ctx, indexStore.DB(), opts.Trawlers, historyWindow)
-	if err != nil {
-		return SemanticBuildReport{}, err
-	}
-
 	semanticWriteMutex.Lock()
 	defer semanticWriteMutex.Unlock()
+
+	buildLock, err := acquireSemanticIndexBuildLock(ctx, stateRoot)
+	if err != nil {
+		return SemanticBuildReport{}, err
+	}
+	defer func() { _ = buildLock.Close() }()
 
 	semStore, err := OpenSemanticIndexReadWrite(ctx, stateRoot)
 	if err != nil {
@@ -128,63 +189,92 @@ func BuildOrUpdateSemanticIndex(
 	if err != nil {
 		return SemanticBuildReport{}, err
 	}
+	historyWindow, err := parseSemanticHistoryWindowFromMetadata(existingMeta)
+	if err != nil {
+		return SemanticBuildReport{}, err
+	}
+	windowSeconds := int64(historyWindow / time.Second)
+	cutoffUnix := int64(0)
+	if historyWindow > 0 {
+		cutoffUnix = time.Now().Add(-historyWindow).Unix()
+	}
+
+	explicitTrawlerFilter := len(opts.Trawlers) > 0
+	requestedTrawlers := normalizeSemanticTrawlerIdentities(opts.Trawlers)
+
 	modelChanged := existingMeta["model_identifier"] != DefaultSemanticEmbeddingModelIdentifier ||
 		existingMeta["chunker_schema"] != DefaultSemanticChunkerSchemaName ||
 		existingMeta["embedding_dimensions"] != strconv.Itoa(DefaultSemanticEmbeddingDimensions)
 	switch {
 	case modelChanged:
 		err = clearSemanticChunks(ctx, semStore, nil)
-	case opts.ForceFullRehash:
-		err = clearSemanticChunks(ctx, semStore, opts.Trawlers)
+	case opts.ForceFullRehash && (!explicitTrawlerFilter || len(requestedTrawlers) > 0):
+		err = clearSemanticChunks(ctx, semStore, requestedTrawlers)
 	}
 	if err != nil {
 		return SemanticBuildReport{}, err
 	}
 
-	existingHashes, err := loadExistingChunkHashes(ctx, semStore.DB())
+	if explicitTrawlerFilter && len(requestedTrawlers) == 0 && !modelChanged {
+		return buildSemanticReportFromOpenStore(ctx, stateRoot, semStore, existingMeta, 0, 0, 0, started, false)
+	}
+
+	plan, err := planSemanticIndexChanges(
+		ctx,
+		indexStore.DB(),
+		semStore.DB(),
+		explicitTrawlerFilter,
+		requestedTrawlers,
+		windowSeconds,
+		cutoffUnix,
+		modelChanged,
+		opts.ForceFullRehash,
+	)
 	if err != nil {
 		return SemanticBuildReport{}, err
 	}
+	_ = indexStore.Close()
 
-	desiredKeys := make(map[string]struct{}, len(candidates))
-	var toEmbed []semanticChunkCandidate
-	var unchanged int64
-	for _, cand := range candidates {
-		desiredKeys[cand.chunkKey] = struct{}{}
-		if prevHash, ok := existingHashes[cand.chunkKey]; ok && prevHash == cand.sourceRecordHash {
-			unchanged++
-			continue
-		}
-		toEmbed = append(toEmbed, cand)
-	}
+	chunksMutated := modelChanged || opts.ForceFullRehash ||
+		len(plan.toEmbed) > 0 || len(plan.staleKeys) > 0 || len(plan.removedTrawlers) > 0
+	metaMissing := existingMeta["model_identifier"] != DefaultSemanticEmbeddingModelIdentifier ||
+		existingMeta["chunker_schema"] != DefaultSemanticChunkerSchemaName ||
+		existingMeta["embedding_dimensions"] != strconv.Itoa(DefaultSemanticEmbeddingDimensions) ||
+		existingMeta["updated_at_utc"] == ""
+	dbMutated := chunksMutated || len(plan.syncStateUpdates) > 0 || metaMissing
 
-	var staleKeys []string
-	if len(opts.Trawlers) == 0 {
-		for existingKey := range existingHashes {
-			if _, keep := desiredKeys[existingKey]; !keep {
-				staleKeys = append(staleKeys, existingKey)
-			}
-		}
+	if !dbMutated {
+		return buildSemanticReportFromOpenStore(
+			ctx,
+			stateRoot,
+			semStore,
+			existingMeta,
+			0,
+			plan.unchanged,
+			0,
+			started,
+			false,
+		)
 	}
 
 	// Embed newest chunks first and commit in checkpoints so recent history
 	// becomes searchable within seconds and an interrupted backfill resumes
 	// without losing prior work.
-	sort.Slice(toEmbed, func(i, j int) bool {
-		if toEmbed[i].occurredUnix != toEmbed[j].occurredUnix {
-			return toEmbed[i].occurredUnix > toEmbed[j].occurredUnix
+	sort.Slice(plan.toEmbed, func(i, j int) bool {
+		if plan.toEmbed[i].occurredUnix != plan.toEmbed[j].occurredUnix {
+			return plan.toEmbed[i].occurredUnix > plan.toEmbed[j].occurredUnix
 		}
-		return toEmbed[i].chunkKey < toEmbed[j].chunkKey
+		return plan.toEmbed[i].chunkKey < plan.toEmbed[j].chunkKey
 	})
 
 	helper := NewSemanticHelperClient(stateRoot)
 	pendingCandidates := make([]semanticChunkCandidate, 0, commitBatchSizeForIndexBuilder)
 	pendingVectors := make([][]byte, 0, commitBatchSizeForIndexBuilder)
-	for start := 0; start < len(toEmbed); start += embedBatchSizeForIndexBuilder {
-		end := min(start+embedBatchSizeForIndexBuilder, len(toEmbed))
+	for start := 0; start < len(plan.toEmbed); start += embedBatchSizeForIndexBuilder {
+		end := min(start+embedBatchSizeForIndexBuilder, len(plan.toEmbed))
 		batchTexts := make([]string, 0, end-start)
 		for i := start; i < end; i++ {
-			batchTexts = append(batchTexts, toEmbed[i].embedText)
+			batchTexts = append(batchTexts, plan.toEmbed[i].embedText)
 		}
 		vecs, _, embedErr := helper.EmbedTexts(
 			ctx,
@@ -199,11 +289,20 @@ func BuildOrUpdateSemanticIndex(
 			return SemanticBuildReport{}, embedErr
 		}
 		for i := range vecs {
-			pendingCandidates = append(pendingCandidates, toEmbed[start+i])
+			pendingCandidates = append(pendingCandidates, plan.toEmbed[start+i])
 			pendingVectors = append(pendingVectors, vecs[i])
 		}
 		if len(pendingCandidates) >= commitBatchSizeForIndexBuilder {
-			if err := commitSemanticChunkChanges(ctx, semStore.DB(), pendingCandidates, pendingVectors, nil); err != nil {
+			if err := commitSemanticChunkChanges(
+				ctx,
+				semStore.DB(),
+				pendingCandidates,
+				pendingVectors,
+				nil,
+				nil,
+				nil,
+				true,
+			); err != nil {
 				return SemanticBuildReport{}, err
 			}
 			pendingCandidates = pendingCandidates[:0]
@@ -211,79 +310,872 @@ func BuildOrUpdateSemanticIndex(
 		}
 	}
 
-	if err := commitSemanticChunkChanges(ctx, semStore.DB(), pendingCandidates, pendingVectors, staleKeys); err != nil {
+	if err := commitSemanticChunkChanges(
+		ctx,
+		semStore.DB(),
+		pendingCandidates,
+		pendingVectors,
+		plan.staleKeys,
+		plan.removedTrawlers,
+		plan.syncStateUpdates,
+		chunksMutated || existingMeta["updated_at_utc"] == "",
+	); err != nil {
 		return SemanticBuildReport{}, err
 	}
-	_ = semStore.Close()
-	_ = RebuildSemanticVectorCache(ctx, stateRoot)
 
-	status, err := ReadSemanticIndexStatus(ctx, stateRoot)
+	totalRemoved := int64(len(plan.staleKeys)) + plan.removedChunkCnt
+	return buildSemanticReportFromOpenStore(
+		ctx,
+		stateRoot,
+		semStore,
+		existingMeta,
+		int64(len(plan.toEmbed)),
+		plan.unchanged,
+		totalRemoved,
+		started,
+		true,
+	)
+}
+
+func buildSemanticReportFromOpenStore(
+	ctx context.Context,
+	stateRoot string,
+	semStore *store.Store,
+	existingMeta map[string]string,
+	newlyEmbedded int64,
+	unchanged int64,
+	removed int64,
+	started time.Time,
+	forceRebuildVectorCache bool,
+) (SemanticBuildReport, error) {
+	trawlers, totalChunks, err := readSemanticTrawlerCounts(ctx, semStore.DB())
 	if err != nil {
 		return SemanticBuildReport{}, err
 	}
+	if err := semStore.Close(); err != nil {
+		return SemanticBuildReport{}, err
+	}
+	rebuildVectorCache := forceRebuildVectorCache
+	if !rebuildVectorCache && totalChunks > 0 {
+		rebuildVectorCache = true
+		if stamp, stampErr := readSemanticDatabaseFileStamp(stateRoot); stampErr == nil {
+			if cache, ok := openValidatedSemanticVectorCache(
+				ResolveSemanticVectorCachePath(stateRoot),
+				stamp,
+				existingMeta["updated_at_utc"],
+				DefaultSemanticEmbeddingDimensions,
+			); ok {
+				_ = cache.Close()
+				rebuildVectorCache = false
+			}
+		}
+	}
+	if rebuildVectorCache && totalChunks > 0 {
+		_ = RebuildSemanticVectorCache(ctx, stateRoot)
+	} else if rebuildVectorCache && totalChunks == 0 {
+		_ = removeSemanticVectorCacheFiles(stateRoot)
+	}
+
+	var dbByteCount uint64
+	if info, statErr := os.Stat(ResolveSemanticDatabasePath(stateRoot)); statErr == nil {
+		dbByteCount = uint64(info.Size())
+	}
+	modelID := DefaultSemanticEmbeddingModelIdentifier
+	if v := existingMeta["model_identifier"]; v != "" && !forceRebuildVectorCache {
+		modelID = v
+	}
 	return SemanticBuildReport{
-		ModelIdentifier:     status.ModelIdentifier,
-		TotalChunksInIndex:  status.TotalChunkCount,
-		ChunksNewlyEmbedded: int64(len(toEmbed)),
+		ModelIdentifier:     modelID,
+		TotalChunksInIndex:  totalChunks,
+		ChunksNewlyEmbedded: newlyEmbedded,
 		ChunksUnchanged:     unchanged,
-		ChunksRemoved:       int64(len(staleKeys)),
+		ChunksRemoved:       removed,
 		Elapsed:             time.Since(started),
-		DatabaseByteCount:   status.DatabaseByteCount,
-		Trawlers:            status.Trawlers,
+		DatabaseByteCount:   dbByteCount,
+		Trawlers:            trawlers,
 	}, nil
 }
 
-func collectSemanticChunksFromUnifiedIndex(
+func normalizeSemanticTrawlerIdentities(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, value := range raw {
+		normalized := strings.ToLower(strings.TrimSpace(value))
+		if normalized == "" || normalized == "money" {
+			continue
+		}
+		if _, exists := seen[normalized]; exists {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		out = append(out, normalized)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func planSemanticIndexChanges(
 	ctx context.Context,
 	indexDB *sql.DB,
-	trawlerIdentities []string,
-	historyWindow time.Duration,
-) ([]semanticChunkCandidate, error) {
-	cutoffUnix := int64(0)
-	if historyWindow > 0 {
-		cutoffUnix = time.Now().Add(-historyWindow).Unix()
+	semDB *sql.DB,
+	explicitTrawlerFilter bool,
+	requestedTrawlers []string,
+	windowSeconds int64,
+	cutoffUnix int64,
+	modelChanged bool,
+	forceFullRehash bool,
+) (*semanticBuildPlan, error) {
+	indexTx, err := indexDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin read-only snapshot on index.db: %w", err)
+	}
+	defer func() { _ = indexTx.Rollback() }()
+
+	indexOrigin, err := unifiedindex.ReadUnifiedIndexChangeOrigin(ctx, indexTx)
+	if err != nil {
+		return nil, err
+	}
+
+	targetTrawlers := requestedTrawlers
+	plan := &semanticBuildPlan{}
+	if !explicitTrawlerFilter {
+		targetTrawlers, err = listEligibleIndexTrawlers(ctx, indexTx)
+		if err != nil {
+			return nil, err
+		}
+		targetSet := make(map[string]struct{}, len(targetTrawlers))
+		for _, trawler := range targetTrawlers {
+			targetSet[trawler] = struct{}{}
+		}
+		removedTrawlers, removedCount, err := findSemanticTrawlersAbsentFromIndex(ctx, semDB, targetSet)
+		if err != nil {
+			return nil, err
+		}
+		plan.removedTrawlers = removedTrawlers
+		plan.removedChunkCnt = removedCount
+	}
+
+	changeStates, err := unifiedindex.ReadUnifiedIndexTrawlerChangeStates(ctx, indexTx, targetTrawlers)
+	if err != nil {
+		return nil, err
+	}
+	syncStates, err := readSemanticTrawlerSyncStates(ctx, semDB)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, trawler := range targetTrawlers {
+		changeState := changeStates[trawler]
+		syncState, hasSyncState := syncStates[trawler]
+		canUseIncremental := !modelChanged && !forceFullRehash &&
+			indexOrigin != "" &&
+			hasSyncState &&
+			syncState.indexOrigin == string(indexOrigin) &&
+			syncState.syncedWindowSeconds == windowSeconds &&
+			changeState.LastCompleteSnapshotRevision <= syncState.syncedChangeRevision &&
+			syncState.syncedChangeRevision <= changeState.LatestChangeRevision
+
+		switch {
+		case canUseIncremental && syncState.syncedChangeRevision == changeState.LatestChangeRevision:
+			if err := planUnchangedTrawler(ctx, indexTx, semDB, trawler, cutoffUnix, plan); err != nil {
+				return nil, err
+			}
+		case canUseIncremental:
+			if err := planIncrementalTrawlerDelta(
+				ctx,
+				indexTx,
+				semDB,
+				trawler,
+				indexOrigin,
+				syncState.syncedChangeRevision,
+				changeState.LatestChangeRevision,
+				windowSeconds,
+				cutoffUnix,
+				plan,
+			); err != nil {
+				return nil, err
+			}
+		default:
+			if err := planFullTrawlerReconciliation(
+				ctx,
+				indexTx,
+				semDB,
+				trawler,
+				indexOrigin,
+				changeState.LatestChangeRevision,
+				windowSeconds,
+				cutoffUnix,
+				plan,
+			); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	return plan, nil
+}
+
+func listEligibleIndexTrawlers(ctx context.Context, indexTx *sql.Tx) ([]string, error) {
+	rows, err := indexTx.QueryContext(
+		ctx,
+		`select trawler from indexed_trawler_state where trawler <> 'money' order by trawler asc`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list indexed trawlers: %w", err)
+	}
+	var trawlers []string
+	for rows.Next() {
+		var trawler string
+		if scanErr := rows.Scan(&trawler); scanErr != nil {
+			_ = rows.Close()
+			return nil, scanErr
+		}
+		if normalized := strings.ToLower(strings.TrimSpace(trawler)); normalized != "" && normalized != "money" {
+			trawlers = append(trawlers, normalized)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if len(trawlers) > 0 {
+		return trawlers, nil
+	}
+	fallbackRows, err := indexTx.QueryContext(
+		ctx,
+		`select distinct trawler from indexed_archive_records where trawler <> 'money' order by trawler asc`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list indexed archive record trawlers: %w", err)
+	}
+	defer func() { _ = fallbackRows.Close() }()
+	for fallbackRows.Next() {
+		var trawler string
+		if scanErr := fallbackRows.Scan(&trawler); scanErr != nil {
+			return nil, scanErr
+		}
+		if normalized := strings.ToLower(strings.TrimSpace(trawler)); normalized != "" && normalized != "money" {
+			trawlers = append(trawlers, normalized)
+		}
+	}
+	return trawlers, fallbackRows.Err()
+}
+
+func findSemanticTrawlersAbsentFromIndex(
+	ctx context.Context,
+	semDB *sql.DB,
+	activeTrawlers map[string]struct{},
+) ([]string, int64, error) {
+	trawlers, _, err := readSemanticTrawlerCounts(ctx, semDB)
+	if err != nil {
+		return nil, 0, err
+	}
+	var (
+		removed      []string
+		removedCount int64
+		seen         = make(map[string]struct{})
+	)
+	for _, row := range trawlers {
+		if _, active := activeTrawlers[row.TrawlerIdentity]; !active {
+			removed = append(removed, row.TrawlerIdentity)
+			removedCount += row.ChunkCount
+			seen[row.TrawlerIdentity] = struct{}{}
+		}
+	}
+	rows, err := semDB.QueryContext(ctx, `select trawler from semantic_trawler_sync_state`)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var trawler string
+		if scanErr := rows.Scan(&trawler); scanErr != nil {
+			return nil, 0, scanErr
+		}
+		if _, active := activeTrawlers[trawler]; !active {
+			if _, dup := seen[trawler]; !dup {
+				removed = append(removed, trawler)
+				seen[trawler] = struct{}{}
+			}
+		}
+	}
+	return removed, removedCount, rows.Err()
+}
+
+func planUnchangedTrawler(
+	ctx context.Context,
+	indexTx *sql.Tx,
+	semDB *sql.DB,
+	trawler string,
+	cutoffUnix int64,
+	plan *semanticBuildPlan,
+) error {
+	existingCount, err := countSemanticChunksForTrawler(ctx, semDB, trawler)
+	if err != nil {
+		return err
+	}
+	if cutoffUnix <= 0 || trawler == "notes" {
+		plan.unchanged += existingCount
+		return nil
+	}
+
+	dirtyConversationSet := make(map[string]struct{})
+	spanningConversations, err := findCutoffSpanningSessionConversations(
+		ctx,
+		indexTx,
+		semDB,
+		trawler,
+		cutoffUnix,
+		dirtyConversationSet,
+	)
+	if err != nil {
+		return err
+	}
+	for _, convKey := range spanningConversations {
+		dirtyConversationSet[convKey] = struct{}{}
+	}
+
+	checkedExisting, deltaMatched, err := diffDirtyConversations(
+		ctx,
+		indexTx,
+		semDB,
+		trawler,
+		dirtyConversationSet,
+		cutoffUnix,
+		plan,
+	)
+	if err != nil {
+		return err
+	}
+	expiredCount, err := markExpiredChunksStaleForTrawler(ctx, semDB, trawler, cutoffUnix, plan)
+	if err != nil {
+		return err
+	}
+	checkedExisting += expiredCount
+
+	if existingCount > checkedExisting {
+		plan.unchanged += existingCount - checkedExisting
+	}
+	plan.unchanged += deltaMatched
+	return nil
+}
+
+func planIncrementalTrawlerDelta(
+	ctx context.Context,
+	indexTx *sql.Tx,
+	semDB *sql.DB,
+	trawler string,
+	indexOrigin unifiedindex.UnifiedIndexChangeOrigin,
+	afterRevision unifiedindex.UnifiedIndexChangeRevision,
+	throughRevision unifiedindex.UnifiedIndexChangeRevision,
+	windowSeconds int64,
+	cutoffUnix int64,
+	plan *semanticBuildPlan,
+) error {
+	existingCount, err := countSemanticChunksForTrawler(ctx, semDB, trawler)
+	if err != nil {
+		return err
+	}
+	changes, err := unifiedindex.ReadUnifiedIndexRecordChangesAfterRevision(
+		ctx,
+		indexTx,
+		trawler,
+		afterRevision,
+		throughRevision,
+	)
+	if err != nil {
+		return err
+	}
+
+	dirtyConversationSet := make(map[string]struct{})
+	dirtyDocRefSet := make(map[string]struct{})
+	dirtyDocRefs := make([]string, 0, len(changes))
+	for _, change := range changes {
+		if isSessionChunkedTrawlerRecord(trawler, change.RecordKind) {
+			dirtyConversationSet[change.ConversationKey] = struct{}{}
+			continue
+		}
+		if _, seen := dirtyDocRefSet[change.CanonicalRecordReference]; !seen {
+			dirtyDocRefSet[change.CanonicalRecordReference] = struct{}{}
+			dirtyDocRefs = append(dirtyDocRefs, change.CanonicalRecordReference)
+		}
+	}
+
+	if cutoffUnix > 0 && trawler != "notes" {
+		spanningConversations, err := findCutoffSpanningSessionConversations(
+			ctx,
+			indexTx,
+			semDB,
+			trawler,
+			cutoffUnix,
+			dirtyConversationSet,
+		)
+		if err != nil {
+			return err
+		}
+		for _, convKey := range spanningConversations {
+			dirtyConversationSet[convKey] = struct{}{}
+		}
+	}
+
+	checkedExisting, deltaMatched, err := diffDirtyConversations(
+		ctx,
+		indexTx,
+		semDB,
+		trawler,
+		dirtyConversationSet,
+		cutoffUnix,
+		plan,
+	)
+	if err != nil {
+		return err
+	}
+
+	if len(dirtyDocRefs) > 0 {
+		docChecked, docMatched, err := diffChangedDocumentRecords(ctx, indexTx, semDB, trawler, dirtyDocRefs, cutoffUnix, plan)
+		if err != nil {
+			return err
+		}
+		checkedExisting += docChecked
+		deltaMatched += docMatched
+	}
+
+	if cutoffUnix > 0 && trawler != "notes" {
+		expiredCount, err := markExpiredChunksStaleForTrawler(ctx, semDB, trawler, cutoffUnix, plan)
+		if err != nil {
+			return err
+		}
+		checkedExisting += expiredCount
+	}
+
+	if existingCount > checkedExisting {
+		plan.unchanged += existingCount - checkedExisting
+	}
+	plan.unchanged += deltaMatched
+	plan.syncStateUpdates = append(plan.syncStateUpdates, semanticTrawlerSyncState{
+		trawler:              trawler,
+		indexOrigin:          string(indexOrigin),
+		syncedChangeRevision: throughRevision,
+		syncedWindowSeconds:  windowSeconds,
+	})
+	return nil
+}
+
+func diffDirtyConversations(
+	ctx context.Context,
+	indexTx *sql.Tx,
+	semDB *sql.DB,
+	trawler string,
+	dirtyConversationSet map[string]struct{},
+	cutoffUnix int64,
+	plan *semanticBuildPlan,
+) (checkedExisting int64, matched int64, err error) {
+	if len(dirtyConversationSet) == 0 {
+		return 0, 0, nil
+	}
+	dirtyConversations := make([]string, 0, len(dirtyConversationSet))
+	for convKey := range dirtyConversationSet {
+		dirtyConversations = append(dirtyConversations, convKey)
+	}
+	sort.Strings(dirtyConversations)
+	for _, convKey := range dirtyConversations {
+		convHashes, loadErr := loadExistingSessionChunkHashesForConversation(ctx, semDB, trawler, convKey)
+		if loadErr != nil {
+			return checkedExisting, matched, loadErr
+		}
+		checkedExisting += int64(len(convHashes))
+		convMatched, diffErr := streamAndDiffConversationChunks(ctx, indexTx, trawler, convKey, cutoffUnix, convHashes, plan)
+		if diffErr != nil {
+			return checkedExisting, matched, diffErr
+		}
+		matched += convMatched
+		for staleKey := range convHashes {
+			plan.addStaleKey(staleKey)
+		}
+	}
+	return checkedExisting, matched, nil
+}
+
+func markExpiredChunksStaleForTrawler(
+	ctx context.Context,
+	semDB *sql.DB,
+	trawler string,
+	cutoffUnix int64,
+	plan *semanticBuildPlan,
+) (int64, error) {
+	expiredKeys, err := listExpiredChunkKeysForTrawler(ctx, semDB, trawler, cutoffUnix)
+	if err != nil {
+		return 0, err
+	}
+	var marked int64
+	for _, key := range expiredKeys {
+		if plan.addStaleKey(key) {
+			marked++
+		}
+	}
+	return marked, nil
+}
+
+type cutoffBoundarySessionChunk struct {
+	chunkID         int64
+	conversationKey string
+}
+
+// findCutoffSpanningSessionConversations returns conversations with a
+// multi-message session chunk whose final message is still inside the rolling
+// window (occurred_unix >= cutoffUnix) while at least one earlier member record
+// has aged past cutoffUnix.
+func findCutoffSpanningSessionConversations(
+	ctx context.Context,
+	indexTx *sql.Tx,
+	semDB *sql.DB,
+	trawler string,
+	cutoffUnix int64,
+	alreadyDirty map[string]struct{},
+) ([]string, error) {
+	rows, err := semDB.QueryContext(
+		ctx,
+		`select chunk_id, conversation_key
+		 from semantic_chunks
+		 where trawler = ?
+		   and occurred_unix >= ?
+		   and occurred_unix <= ?
+		   and message_count > 1
+		   and chunk_key like 'session:%'`,
+		trawler,
+		cutoffUnix,
+		cutoffUnix+chatSessionMaximumSpanSeconds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []cutoffBoundarySessionChunk
+	for rows.Next() {
+		var candidate cutoffBoundarySessionChunk
+		if scanErr := rows.Scan(&candidate.chunkID, &candidate.conversationKey); scanErr != nil {
+			_ = rows.Close()
+			return nil, scanErr
+		}
+		if _, dirty := alreadyDirty[candidate.conversationKey]; dirty {
+			continue
+		}
+		candidates = append(candidates, candidate)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+
+	spanningSet := make(map[string]struct{})
+	var spanningConversations []string
+	for _, candidate := range candidates {
+		if _, found := spanningSet[candidate.conversationKey]; found {
+			continue
+		}
+		memberRefs, err := readSemanticChunkMemberReferences(ctx, semDB, candidate.chunkID)
+		if err != nil {
+			return nil, err
+		}
+		if len(memberRefs) == 0 {
+			continue
+		}
+		hasExpiredMember, err := sessionChunkHasMemberOutsideCutoff(ctx, indexTx, trawler, memberRefs, cutoffUnix)
+		if err != nil {
+			return nil, err
+		}
+		if hasExpiredMember {
+			spanningSet[candidate.conversationKey] = struct{}{}
+			spanningConversations = append(spanningConversations, candidate.conversationKey)
+		}
+	}
+	return spanningConversations, nil
+}
+
+func readSemanticChunkMemberReferences(ctx context.Context, semDB *sql.DB, chunkID int64) ([]string, error) {
+	rows, err := semDB.QueryContext(
+		ctx,
+		`select distinct canonical_ref from semantic_chunk_members where chunk_id = ?`,
+		chunkID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var refs []string
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		refs = append(refs, ref)
+	}
+	return refs, rows.Err()
+}
+
+func sessionChunkHasMemberOutsideCutoff(
+	ctx context.Context,
+	indexTx *sql.Tx,
+	trawler string,
+	memberRefs []string,
+	cutoffUnix int64,
+) (bool, error) {
+	const batchSize = 450
+	for start := 0; start < len(memberRefs); start += batchSize {
+		end := min(start+batchSize, len(memberRefs))
+		batch := memberRefs[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		args := make([]any, 0, len(batch)+2)
+		args = append(args, trawler)
+		for _, ref := range batch {
+			args = append(args, ref)
+		}
+		args = append(args, cutoffUnix)
+		var eligibleCount int
+		if err := indexTx.QueryRowContext(
+			ctx,
+			`select count(*)
+			 from indexed_archive_records
+			 where trawler = ?
+			   and canonical_ref in (`+placeholders+`)
+			   and coalesce(occurred_unix, 0) >= ?`,
+			args...,
+		).Scan(&eligibleCount); err != nil {
+			return false, err
+		}
+		if eligibleCount < len(batch) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func planFullTrawlerReconciliation(
+	ctx context.Context,
+	indexTx *sql.Tx,
+	semDB *sql.DB,
+	trawler string,
+	indexOrigin unifiedindex.UnifiedIndexChangeOrigin,
+	latestRevision unifiedindex.UnifiedIndexChangeRevision,
+	windowSeconds int64,
+	cutoffUnix int64,
+	plan *semanticBuildPlan,
+) error {
+	existingHashes, err := loadExistingChunkHashesForTrawler(ctx, semDB, trawler)
+	if err != nil {
+		return err
+	}
+
+	needsConversationOrder, err := trawlerHasSessionChunkedRecords(ctx, indexTx, trawler)
+	if err != nil {
+		return err
 	}
 
 	whereParts := []string{
-		`trawler <> 'money'`,
+		`trawler = ?`,
 		`source_role not in ('like', 'other')`,
 	}
-	var args []any
-	if len(trawlerIdentities) > 0 {
-		ph := strings.TrimSuffix(strings.Repeat("?,", len(trawlerIdentities)), ",")
-		whereParts = append(whereParts, `trawler in (`+ph+`)`)
-		for _, trawlerIdentity := range trawlerIdentities {
-			args = append(args, strings.ToLower(strings.TrimSpace(trawlerIdentity)))
-		}
-	}
-	if cutoffUnix > 0 {
-		// Always retain all Notes alongside the requested recent window.
-		whereParts = append(whereParts, `(trawler = 'notes' OR coalesce(occurred_unix, 0) >= ?)`)
+	args := []any{trawler}
+	if cutoffUnix > 0 && trawler != "notes" {
+		whereParts = append(whereParts, `coalesce(occurred_unix, 0) >= ?`)
 		args = append(args, cutoffUnix)
 	}
+	orderClause := ""
+	if needsConversationOrder {
+		orderClause = ` order by conversation_key, coalesce(occurred_unix, 0) asc, canonical_ref asc`
+	}
 
-	rows, err := indexDB.QueryContext(ctx, `
-		select trawler, trawler_display_name, record_kind, source_role,
-		       canonical_ref, resolved_ref, conversation_key, display_context,
-		       coalesce(occurred_unix, 0), has_time_of_day, utc_offset_seconds,
-		       title, people_text, body_text, meta_text
-		from indexed_archive_records
-		where `+strings.Join(whereParts, " AND ")+`
-		order by trawler, conversation_key, coalesce(occurred_unix, 0) asc, canonical_ref asc
-	`, args...)
+	matched, err := streamAndDiffIndexQuery(
+		ctx,
+		indexTx,
+		`select trawler, trawler_display_name, record_kind, source_role,
+		        canonical_ref, resolved_ref, conversation_key, display_context,
+		        coalesce(occurred_unix, 0), has_time_of_day, utc_offset_seconds,
+		        title, people_text, body_text, meta_text
+		 from indexed_archive_records
+		 where `+strings.Join(whereParts, " AND ")+orderClause,
+		args,
+		semanticChunkRecordSelectionAll,
+		existingHashes,
+		plan,
+	)
 	if err != nil {
-		return nil, fmt.Errorf("read records from index.db for semantic chunking: %w", err)
+		return err
+	}
+	plan.unchanged += matched
+	for staleKey := range existingHashes {
+		plan.addStaleKey(staleKey)
+	}
+	if indexOrigin != "" {
+		plan.syncStateUpdates = append(plan.syncStateUpdates, semanticTrawlerSyncState{
+			trawler:              trawler,
+			indexOrigin:          string(indexOrigin),
+			syncedChangeRevision: latestRevision,
+			syncedWindowSeconds:  windowSeconds,
+		})
+	}
+	return nil
+}
+
+func trawlerHasSessionChunkedRecords(ctx context.Context, indexTx *sql.Tx, trawler string) (bool, error) {
+	if isSessionChunkedTrawlerRecord(trawler, "") {
+		return true, nil
+	}
+	var hasMessages bool
+	err := indexTx.QueryRowContext(
+		ctx,
+		`select exists (select 1 from indexed_archive_records where trawler = ? and record_kind = 'message')`,
+		trawler,
+	).Scan(&hasMessages)
+	return hasMessages, err
+}
+
+func streamAndDiffConversationChunks(
+	ctx context.Context,
+	indexTx *sql.Tx,
+	trawler string,
+	conversationKey string,
+	cutoffUnix int64,
+	existingHashes map[string]string,
+	plan *semanticBuildPlan,
+) (int64, error) {
+	whereParts := []string{
+		`trawler = ?`,
+		`conversation_key = ?`,
+		`source_role not in ('like', 'other')`,
+	}
+	args := []any{trawler, conversationKey}
+	if cutoffUnix > 0 && trawler != "notes" {
+		whereParts = append(whereParts, `coalesce(occurred_unix, 0) >= ?`)
+		args = append(args, cutoffUnix)
+	}
+	return streamAndDiffIndexQuery(
+		ctx,
+		indexTx,
+		`select trawler, trawler_display_name, record_kind, source_role,
+		        canonical_ref, resolved_ref, conversation_key, display_context,
+		        coalesce(occurred_unix, 0), has_time_of_day, utc_offset_seconds,
+		        title, people_text, body_text, meta_text
+		 from indexed_archive_records
+		 where `+strings.Join(whereParts, " AND ")+`
+		 order by coalesce(occurred_unix, 0) asc, canonical_ref asc`,
+		args,
+		semanticChunkRecordSelectionSessionOnly,
+		existingHashes,
+		plan,
+	)
+}
+
+func diffChangedDocumentRecords(
+	ctx context.Context,
+	indexTx *sql.Tx,
+	semDB *sql.DB,
+	trawler string,
+	canonicalRefs []string,
+	cutoffUnix int64,
+	plan *semanticBuildPlan,
+) (checkedExisting int64, matched int64, err error) {
+	const batchSize = 450
+	for start := 0; start < len(canonicalRefs); start += batchSize {
+		end := min(start+batchSize, len(canonicalRefs))
+		refBatch := canonicalRefs[start:end]
+
+		chunkKeys := make([]string, len(refBatch))
+		for i, ref := range refBatch {
+			chunkKeys[i] = "doc:" + trawler + ":" + ref
+		}
+		existingHashes, loadErr := loadExistingChunkHashesByKeys(ctx, semDB, chunkKeys)
+		if loadErr != nil {
+			return checkedExisting, matched, loadErr
+		}
+		checkedExisting += int64(len(existingHashes))
+
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(refBatch)), ",")
+		whereParts := []string{
+			`trawler = ?`,
+			`canonical_ref in (` + placeholders + `)`,
+			`source_role not in ('like', 'other')`,
+		}
+		args := make([]any, 0, len(refBatch)+2)
+		args = append(args, trawler)
+		for _, ref := range refBatch {
+			args = append(args, ref)
+		}
+		if cutoffUnix > 0 && trawler != "notes" {
+			whereParts = append(whereParts, `coalesce(occurred_unix, 0) >= ?`)
+			args = append(args, cutoffUnix)
+		}
+
+		batchMatched, diffErr := streamAndDiffIndexQuery(
+			ctx,
+			indexTx,
+			`select trawler, trawler_display_name, record_kind, source_role,
+			        canonical_ref, resolved_ref, conversation_key, display_context,
+			        coalesce(occurred_unix, 0), has_time_of_day, utc_offset_seconds,
+			        title, people_text, body_text, meta_text
+			 from indexed_archive_records
+			 where `+strings.Join(whereParts, " AND "),
+			args,
+			semanticChunkRecordSelectionDocumentOnly,
+			existingHashes,
+			plan,
+		)
+		if diffErr != nil {
+			return checkedExisting, matched, diffErr
+		}
+		matched += batchMatched
+		for staleKey := range existingHashes {
+			plan.addStaleKey(staleKey)
+		}
+	}
+	return checkedExisting, matched, nil
+}
+
+func streamAndDiffIndexQuery(
+	ctx context.Context,
+	indexTx *sql.Tx,
+	query string,
+	args []any,
+	selection semanticChunkRecordSelection,
+	existingHashes map[string]string,
+	plan *semanticBuildPlan,
+) (int64, error) {
+	rows, err := indexTx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return 0, fmt.Errorf("read records from index.db for semantic chunking: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	var chunks []semanticChunkCandidate
-	var activeSession []sourceRecordForChunking
+	var (
+		matched       int64
+		activeSession []sourceRecordForChunking
+	)
+	recordCandidate := func(chunk semanticChunkCandidate) {
+		prevHash, existed := existingHashes[chunk.chunkKey]
+		delete(existingHashes, chunk.chunkKey)
+		if existed && prevHash == chunk.sourceRecordHash {
+			matched++
+			return
+		}
+		plan.addToEmbed(chunk)
+	}
 	flushSession := func() {
 		if len(activeSession) == 0 {
 			return
 		}
 		if chunk, ok := buildChatSessionChunk(activeSession); ok {
-			chunks = append(chunks, chunk)
+			recordCandidate(chunk)
 		}
 		activeSession = activeSession[:0]
 	}
@@ -296,22 +1188,27 @@ func collectSemanticChunksFromUnifiedIndex(
 			&r.occurredUnix, &r.hasTimeOfDay, &r.utcOffsetSeconds,
 			&r.title, &r.peopleText, &r.bodyText, &r.metaText,
 		); err != nil {
-			return nil, fmt.Errorf("scan record for semantic chunking: %w", err)
+			return matched, fmt.Errorf("scan record for semantic chunking: %w", err)
 		}
 		if isSessionChunkedRecord(r) {
+			if selection == semanticChunkRecordSelectionDocumentOnly {
+				continue
+			}
 			if shouldBreakChatSession(activeSession, r) {
 				flushSession()
 			}
 			activeSession = append(activeSession, r)
 			continue
 		}
-		flushSession()
+		if selection == semanticChunkRecordSelectionSessionOnly {
+			continue
+		}
 		if chunk, ok := buildDocumentChunk(r); ok {
-			chunks = append(chunks, chunk)
+			recordCandidate(chunk)
 		}
 	}
 	flushSession()
-	return chunks, rows.Err()
+	return matched, rows.Err()
 }
 
 func isSessionChunkedRecord(r sourceRecordForChunking) bool {
@@ -463,33 +1360,142 @@ func firstNonEmptySemantic(values ...string) string {
 	return ""
 }
 
-// clearSemanticChunks deletes the chunks of the given trawlers, or of every
-// trawler when none is given.
+// clearSemanticChunks deletes the chunks and sync watermarks of the given
+// trawlers, or of every trawler when none is given.
 func clearSemanticChunks(ctx context.Context, semanticStore *store.Store, trawlerIdentities []string) error {
-	clearedChunksSQL := `select chunk_id from semantic_chunks`
-	args := make([]any, 0, len(trawlerIdentities))
-	if len(trawlerIdentities) > 0 {
-		clearedChunksSQL += ` where trawler in (` + strings.TrimSuffix(strings.Repeat("?,", len(trawlerIdentities)), ",") + `)`
-		for _, trawlerIdentity := range trawlerIdentities {
-			args = append(args, strings.ToLower(strings.TrimSpace(trawlerIdentity)))
-		}
-	}
 	return semanticStore.WithTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `delete from semantic_chunk_members where chunk_id in (`+clearedChunksSQL+`)`, args...); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `delete from semantic_chunks where chunk_id in (`+clearedChunksSQL+`)`, args...)
-		return err
+		return clearSemanticChunksTx(ctx, tx, trawlerIdentities)
 	})
 }
 
-func loadExistingChunkHashes(ctx context.Context, db *sql.DB) (map[string]string, error) {
-	rows, err := db.QueryContext(ctx, `select chunk_key, source_record_hash from semantic_chunks`)
+func clearSemanticChunksTx(ctx context.Context, tx *sql.Tx, trawlerIdentities []string) error {
+	clearedChunksSQL := `select chunk_id from semantic_chunks`
+	var syncDeleteSQL string
+	args := make([]any, 0, len(trawlerIdentities))
+	if len(trawlerIdentities) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(trawlerIdentities)), ",")
+		clearedChunksSQL += ` where trawler in (` + placeholders + `)`
+		syncDeleteSQL = `delete from semantic_trawler_sync_state where trawler in (` + placeholders + `)`
+		for _, trawlerIdentity := range trawlerIdentities {
+			args = append(args, strings.ToLower(strings.TrimSpace(trawlerIdentity)))
+		}
+	} else {
+		syncDeleteSQL = `delete from semantic_trawler_sync_state`
+	}
+	if _, err := tx.ExecContext(ctx, `delete from semantic_chunk_members where chunk_id in (`+clearedChunksSQL+`)`, args...); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `delete from semantic_chunks where chunk_id in (`+clearedChunksSQL+`)`, args...); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, syncDeleteSQL, args...)
+	return err
+}
+
+func readSemanticTrawlerSyncStates(ctx context.Context, db *sql.DB) (map[string]semanticTrawlerSyncState, error) {
+	rows, err := db.QueryContext(
+		ctx,
+		`select trawler, index_origin, synced_change_revision, synced_window_seconds from semantic_trawler_sync_state`,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	out := make(map[string]string, 1024)
+	out := make(map[string]semanticTrawlerSyncState, 16)
+	for rows.Next() {
+		var row semanticTrawlerSyncState
+		if err := rows.Scan(&row.trawler, &row.indexOrigin, &row.syncedChangeRevision, &row.syncedWindowSeconds); err != nil {
+			return nil, err
+		}
+		out[row.trawler] = row
+	}
+	return out, rows.Err()
+}
+
+func countSemanticChunksForTrawler(ctx context.Context, db *sql.DB, trawler string) (int64, error) {
+	var count int64
+	err := db.QueryRowContext(ctx, `select count(*) from semantic_chunks where trawler = ?`, trawler).Scan(&count)
+	return count, err
+}
+
+func listExpiredChunkKeysForTrawler(ctx context.Context, db *sql.DB, trawler string, cutoffUnix int64) ([]string, error) {
+	rows, err := db.QueryContext(
+		ctx,
+		`select chunk_key from semantic_chunks where trawler = ? and occurred_unix < ?`,
+		trawler,
+		cutoffUnix,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, rows.Err()
+}
+
+func loadExistingChunkHashesForTrawler(ctx context.Context, db *sql.DB, trawler string) (map[string]string, error) {
+	rows, err := db.QueryContext(ctx, `select chunk_key, source_record_hash from semantic_chunks where trawler = ?`, trawler)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	return scanChunkHashMap(rows)
+}
+
+func loadExistingSessionChunkHashesForConversation(ctx context.Context, db *sql.DB, trawler, conversationKey string) (map[string]string, error) {
+	rows, err := db.QueryContext(
+		ctx,
+		`select chunk_key, source_record_hash from semantic_chunks where trawler = ? and conversation_key = ?`,
+		trawler,
+		conversationKey,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]string)
+	for rows.Next() {
+		var key, hash string
+		if err := rows.Scan(&key, &hash); err != nil {
+			return nil, err
+		}
+		if strings.HasPrefix(key, "session:") {
+			out[key] = hash
+		}
+	}
+	return out, rows.Err()
+}
+
+func loadExistingChunkHashesByKeys(ctx context.Context, db *sql.DB, chunkKeys []string) (map[string]string, error) {
+	if len(chunkKeys) == 0 {
+		return make(map[string]string), nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunkKeys)), ",")
+	args := make([]any, 0, len(chunkKeys))
+	for _, key := range chunkKeys {
+		args = append(args, key)
+	}
+	rows, err := db.QueryContext(
+		ctx,
+		`select chunk_key, source_record_hash from semantic_chunks where chunk_key in (`+placeholders+`)`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	return scanChunkHashMap(rows)
+}
+
+func scanChunkHashMap(rows *sql.Rows) (map[string]string, error) {
+	out := make(map[string]string)
 	for rows.Next() {
 		var key, hash string
 		if err := rows.Scan(&key, &hash); err != nil {
@@ -506,6 +1512,9 @@ func commitSemanticChunkChanges(
 	upserts []semanticChunkCandidate,
 	vectors [][]byte,
 	staleKeys []string,
+	removedTrawlers []string,
+	syncStateUpdates []semanticTrawlerSyncState,
+	updateTimestamp bool,
 ) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -513,6 +1522,11 @@ func commitSemanticChunkChanges(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if len(removedTrawlers) > 0 {
+		if err := clearSemanticChunksTx(ctx, tx, removedTrawlers); err != nil {
+			return err
+		}
+	}
 	if len(staleKeys) > 0 {
 		if err := deleteStaleChunksTx(ctx, tx, staleKeys); err != nil {
 			return err
@@ -523,13 +1537,26 @@ func commitSemanticChunkChanges(
 			return err
 		}
 	}
+	for _, syncState := range syncStateUpdates {
+		if _, err := tx.ExecContext(ctx, `
+			insert into semantic_trawler_sync_state(trawler, index_origin, synced_change_revision, synced_window_seconds)
+			values (?, ?, ?, ?)
+			on conflict(trawler) do update set
+				index_origin = excluded.index_origin,
+				synced_change_revision = excluded.synced_change_revision,
+				synced_window_seconds = excluded.synced_window_seconds
+		`, syncState.trawler, syncState.indexOrigin, syncState.syncedChangeRevision, syncState.syncedWindowSeconds); err != nil {
+			return err
+		}
+	}
 
-	nowUTC := time.Now().UTC().Format(time.RFC3339)
 	metaPairs := [][2]string{
 		{"model_identifier", DefaultSemanticEmbeddingModelIdentifier},
 		{"chunker_schema", DefaultSemanticChunkerSchemaName},
 		{"embedding_dimensions", strconv.Itoa(DefaultSemanticEmbeddingDimensions)},
-		{"updated_at_utc", nowUTC},
+	}
+	if updateTimestamp {
+		metaPairs = append(metaPairs, [2]string{"updated_at_utc", time.Now().UTC().Format(time.RFC3339)})
 	}
 	for _, pair := range metaPairs {
 		if _, err := tx.ExecContext(ctx, `

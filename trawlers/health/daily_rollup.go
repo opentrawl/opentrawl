@@ -319,7 +319,10 @@ func readDailyAggregatesForMetricTypes(
         SELECT utc_offset_seconds FROM health_samples s
         WHERE s.healthkit_type=health_daily_samples.healthkit_type
           AND s.start_unix=health_daily_samples.newest_start_unix
-          AND s.calendar_date=health_daily_samples.calendar_date LIMIT 1
+          -- Unary + prevents SQLite from choosing idx_health_samples_type_date
+          -- and scanning every heart-rate sample on the day instead of seeking
+          -- idx_health_samples_type_start directly.
+          AND +s.calendar_date=health_daily_samples.calendar_date LIMIT 1
       ) END, `+healthStatisticsCoverDailySamples+`
     FROM health_daily_samples WHERE `+predicate, args...)
 	if err != nil {

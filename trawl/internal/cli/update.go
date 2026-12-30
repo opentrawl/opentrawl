@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/opentrawl/opentrawl/trawl/internal/federation"
@@ -65,13 +67,62 @@ func (c *UpdateCmd) Run(r *Runtime) error {
 	if err := r.output.WriteArchiveUpdate(operation); err != nil {
 		return err
 	}
-	if len(operation.GetTrawlerArchiveUpdateResults()) > 0 {
-		r.syncSemanticIndexIncrementallyIfEnabled(r.ctx)
+	if semanticTrawlers := semanticSyncTrawlersForUpdateOperation(operation, trawlers); len(semanticTrawlers) > 0 {
+		r.syncSemanticIndexIncrementallyIfEnabled(r.ctx, semanticTrawlers)
 	}
 	return outcomeExit(operation.GetOutcome())
 }
 
-func (r *Runtime) syncSemanticIndexIncrementallyIfEnabled(ctx context.Context) {
+func semanticSyncTrawlersForUpdateOperation(
+	operation *federationcontract.FederatedTrawlerArchiveUpdateOperation,
+	requestedTrawlers []InstalledTrawler,
+) []string {
+	if operation == nil {
+		return nil
+	}
+	requestedByIdentity := make(map[string]InstalledTrawler, len(requestedTrawlers))
+	for _, trawler := range requestedTrawlers {
+		if id := installedTrawlerIdentityText(trawler); id != "" {
+			requestedByIdentity[id] = trawler
+		}
+	}
+	seen := make(map[string]struct{}, len(requestedTrawlers)+1)
+	addIdentity := func(raw string) {
+		id := strings.ToLower(strings.TrimSpace(raw))
+		if id == "" || id == "money" {
+			return
+		}
+		seen[id] = struct{}{}
+	}
+	for _, result := range operation.GetTrawlerArchiveUpdateResults() {
+		id := trawlkit.RegisteredTrawlerIdentityText(result.GetRegisteredTrawler())
+		addIdentity(id)
+		if trawler, ok := requestedByIdentity[id]; ok && id != "contacts" && trawlkit.TrawlerSupportsPeopleSnapshot(trawler.Trawler) {
+			addIdentity("contacts")
+		}
+	}
+	for _, failure := range operation.GetOperationFailures() {
+		id := trawlkit.RegisteredTrawlerIdentityText(failure.GetFailedTrawler())
+		if _, wasRequested := requestedByIdentity[id]; wasRequested {
+			// A failed update may still have committed partial records to index.db.
+			addIdentity(id)
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (r *Runtime) syncSemanticIndexIncrementallyIfEnabled(ctx context.Context, trawlerIdentities []string) {
+	if len(trawlerIdentities) == 0 {
+		return
+	}
 	stateRoot, err := trawlkit.ResolveStateRoot(r.stateRoot)
 	if err != nil {
 		return
@@ -80,9 +131,19 @@ func (r *Runtime) syncSemanticIndexIncrementallyIfEnabled(ctx context.Context) {
 	if err != nil || !ready {
 		return
 	}
-	if _, buildErr := semantic.BuildOrUpdateSemanticIndex(ctx, stateRoot, semantic.SemanticBuildOptions{}); buildErr != nil {
+	report, buildErr := semantic.BuildOrUpdateSemanticIndex(ctx, stateRoot, semantic.SemanticBuildOptions{
+		Trawlers: trawlerIdentities,
+	})
+	if buildErr != nil {
 		r.logInfo("semantic_incremental_sync_failed", "error="+logQuote(buildErr.Error()))
+		return
 	}
+	r.logInfo("semantic_incremental_sync_done", strings.Join([]string{
+		"trawlers=" + logQuote(strings.Join(trawlerIdentities, ",")),
+		"embedded=" + strconv.FormatInt(report.ChunksNewlyEmbedded, 10),
+		"removed=" + strconv.FormatInt(report.ChunksRemoved, 10),
+		"elapsed_ms=" + strconv.FormatInt(report.Elapsed.Milliseconds(), 10),
+	}, " "))
 }
 
 func (r *Runtime) updateTrawler(

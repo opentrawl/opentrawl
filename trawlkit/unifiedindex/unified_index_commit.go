@@ -358,18 +358,32 @@ func CommitTrawlerIndexChangeBatches(
 		return fmt.Errorf("commit short refs for %s: %w", trawler, err)
 	}
 
+	var incrementalChanges []recordedArchiveRecordChangeKey
 	if completeSnapshot {
 		if err := clearTrawlerIndexedRows(ctx, tx, trawler); err != nil {
 			return err
 		}
 	} else if len(allDeletedRefs) > 0 {
-		if err := deleteTrawlerIndexedRecords(ctx, tx, trawler, allDeletedRefs); err != nil {
+		deletedChanges, err := deleteTrawlerIndexedRecords(ctx, tx, trawler, allDeletedRefs)
+		if err != nil {
 			return err
 		}
+		incrementalChanges = append(incrementalChanges, deletedChanges...)
 	}
 
-	if err := applyUpsertsAndWindowsInsideTx(ctx, tx, trawler, trawlerDisplayName, batches); err != nil {
+	upsertedChanges, err := applyUpsertsAndWindowsInsideTx(ctx, tx, trawler, trawlerDisplayName, batches, !completeSnapshot)
+	if err != nil {
 		return err
+	}
+	if completeSnapshot {
+		if err := recordCompleteSnapshotChangeInsideTx(ctx, tx, trawler); err != nil {
+			return err
+		}
+	} else {
+		incrementalChanges = append(incrementalChanges, upsertedChanges...)
+		if err := recordIncrementalRecordChangesInsideTx(ctx, tx, trawler, incrementalChanges); err != nil {
+			return err
+		}
 	}
 
 	var count int64
@@ -423,7 +437,8 @@ func clearTrawlerIndexedRows(ctx context.Context, tx *sql.Tx, trawler string) er
 	return nil
 }
 
-func deleteTrawlerIndexedRecords(ctx context.Context, tx *sql.Tx, trawler string, refs []string) error {
+func deleteTrawlerIndexedRecords(ctx context.Context, tx *sql.Tx, trawler string, refs []string) ([]recordedArchiveRecordChangeKey, error) {
+	var deleted []recordedArchiveRecordChangeKey
 	for start := 0; start < len(refs); start += 450 {
 		end := min(start+450, len(refs))
 		chunk := refs[start:end]
@@ -433,25 +448,48 @@ func deleteTrawlerIndexedRecords(ctx context.Context, tx *sql.Tx, trawler string
 		for _, r := range chunk {
 			args = append(args, r)
 		}
+		rows, err := tx.QueryContext(ctx, `
+select canonical_ref, record_kind, conversation_key
+from indexed_archive_records
+where trawler = ? and canonical_ref in (`+ph+`)
+`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var entry recordedArchiveRecordChangeKey
+			if scanErr := rows.Scan(&entry.canonicalRef, &entry.recordKind, &entry.conversationKey); scanErr != nil {
+				_ = rows.Close()
+				return nil, scanErr
+			}
+			deleted = append(deleted, entry)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
 		if _, err := tx.ExecContext(ctx, `
 delete from indexed_record_anchors
 where doc_id in (
   select doc_id from indexed_archive_records where trawler = ? and canonical_ref in (`+ph+`)
 )`, args...); err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, `
 delete from indexed_money_movements where trawler = ? and canonical_ref in (`+ph+`)
 `, args...); err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, `
 delete from indexed_archive_records where trawler = ? and canonical_ref in (`+ph+`)
 `, args...); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return deleted, nil
 }
 
 func applyUpsertsAndWindowsInsideTx(
@@ -460,7 +498,22 @@ func applyUpsertsAndWindowsInsideTx(
 	trawler string,
 	trawlerDisplayName string,
 	batches []*indexcontract.ArchiveIndexChangeBatch,
-) error {
+	trackRecordChanges bool,
+) ([]recordedArchiveRecordChangeKey, error) {
+	var existingMetaStmt *sql.Stmt
+	if trackRecordChanges {
+		var err error
+		existingMetaStmt, err = tx.PrepareContext(ctx, `
+select record_kind, conversation_key
+from indexed_archive_records
+where trawler = ? and canonical_ref = ?
+`)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = existingMetaStmt.Close() }()
+	}
+
 	upsertStmt, err := tx.PrepareContext(ctx, `
 insert into indexed_archive_records(
   trawler, trawler_display_name, record_kind, source_role,
@@ -493,19 +546,19 @@ on conflict(trawler, canonical_ref) do update set
 returning doc_id
 `)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = upsertStmt.Close() }()
 
 	delAnchorsStmt, err := tx.PrepareContext(ctx, `delete from indexed_record_anchors where doc_id = ?`)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = delAnchorsStmt.Close() }()
 
 	insAnchorStmt, err := tx.PrepareContext(ctx, `insert into indexed_record_anchors(doc_id, anchor_kind, anchor_value) values (?,?,?)`)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = insAnchorStmt.Close() }()
 
@@ -531,7 +584,7 @@ on conflict(doc_id) do update set
   pending = excluded.pending
 `)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = insMoneyStmt.Close() }()
 
@@ -547,18 +600,21 @@ on conflict(window_id) do update set
   related_canonical_ref = excluded.related_canonical_ref
 `)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = insWindowStmt.Close() }()
 
+	var recordedChanges []recordedArchiveRecordChangeKey
 	for _, batch := range batches {
 		if batch == nil {
 			continue
 		}
 		for _, upsert := range batch.GetUpserts() {
-			if err := applySingleUpsert(ctx, trawler, trawlerDisplayName, upsert, upsertStmt, delAnchorsStmt, insAnchorStmt, insMoneyStmt); err != nil {
-				return err
+			changes, err := applySingleUpsert(ctx, trawler, trawlerDisplayName, upsert, existingMetaStmt, upsertStmt, delAnchorsStmt, insAnchorStmt, insMoneyStmt)
+			if err != nil {
+				return nil, err
 			}
+			recordedChanges = append(recordedChanges, changes...)
 		}
 		for _, win := range batch.GetTimeWindows() {
 			if win == nil || strings.TrimSpace(win.GetTimeWindowIdentifier()) == "" {
@@ -575,11 +631,11 @@ on conflict(window_id) do update set
 				win.GetEndUnixSeconds(),
 				canonicalRefString(win.GetRelatedRecordReference()),
 			); err != nil {
-				return fmt.Errorf("upsert time window %s: %w", win.GetTimeWindowIdentifier(), err)
+				return nil, fmt.Errorf("upsert time window %s: %w", win.GetTimeWindowIdentifier(), err)
 			}
 		}
 	}
-	return nil
+	return recordedChanges, nil
 }
 
 func applySingleUpsert(
@@ -587,18 +643,42 @@ func applySingleUpsert(
 	trawler string,
 	trawlerDisplayName string,
 	upsert *indexcontract.IndexedArchiveRecordUpsert,
+	existingMetaStmt *sql.Stmt,
 	upsertStmt *sql.Stmt,
 	delAnchorsStmt *sql.Stmt,
 	insAnchorStmt *sql.Stmt,
 	insMoneyStmt *sql.Stmt,
-) error {
+) ([]recordedArchiveRecordChangeKey, error) {
 	stable := canonicalRefString(upsert.GetStableRecordReference())
 	if stable == "" {
-		return nil
+		return nil, nil
 	}
 	resolved := canonicalRefString(upsert.GetResolvedRecordReference())
 	if resolved == "" {
 		resolved = stable
+	}
+	recordKind := recordKindString(upsert.GetRecordKind())
+	conversationKey := strings.TrimSpace(upsert.GetConversationOrThreadIdentifier())
+	var changes []recordedArchiveRecordChangeKey
+	if existingMetaStmt != nil {
+		var oldKind, oldConversationKey string
+		err := existingMetaStmt.QueryRowContext(ctx, trawler, stable).Scan(&oldKind, &oldConversationKey)
+		if err == nil {
+			if oldKind != recordKind || oldConversationKey != conversationKey {
+				changes = append(changes, recordedArchiveRecordChangeKey{
+					canonicalRef:    stable,
+					recordKind:      oldKind,
+					conversationKey: oldConversationKey,
+				})
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("read previous indexed record %s/%s: %w", trawler, stable, err)
+		}
+		changes = append(changes, recordedArchiveRecordChangeKey{
+			canonicalRef:    stable,
+			recordKind:      recordKind,
+			conversationKey: conversationKey,
+		})
 	}
 	var occurred sql.NullInt64
 	if upsert.GetHasOccurredTime() {
@@ -636,12 +716,12 @@ func applySingleUpsert(
 		ctx,
 		trawler,
 		trawlerDisplayName,
-		recordKindString(upsert.GetRecordKind()),
+		recordKind,
 		observedRoleString(upsert.GetObservedSourceRole()),
 		stable,
 		resolved,
 		recordAnchorString(upsert.GetRecordAnchor()),
-		strings.TrimSpace(upsert.GetConversationOrThreadIdentifier()),
+		conversationKey,
 		strings.TrimSpace(upsert.GetDisplayContextTitle()),
 		occurred,
 		hasTimeOfDay,
@@ -657,11 +737,11 @@ func applySingleUpsert(
 		moneyCurrency,
 		moneyPending,
 	).Scan(&docID); err != nil {
-		return fmt.Errorf("upsert indexed record %s/%s: %w", trawler, stable, err)
+		return nil, fmt.Errorf("upsert indexed record %s/%s: %w", trawler, stable, err)
 	}
 
 	if _, err := delAnchorsStmt.ExecContext(ctx, docID); err != nil {
-		return err
+		return nil, err
 	}
 	for _, anchor := range upsert.GetMechanicalJoinAnchors() {
 		kind := anchorKindString(anchor.GetAnchorKind())
@@ -670,7 +750,7 @@ func applySingleUpsert(
 			continue
 		}
 		if _, err := insAnchorStmt.ExecContext(ctx, docID, kind, val); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if fin := upsert.GetFinancialMovementFacts(); fin != nil {
@@ -702,10 +782,10 @@ func applySingleUpsert(
 			fin.GetMerchantCountryName(),
 			moneyPending,
 		); err != nil {
-			return fmt.Errorf("upsert money movement %s: %w", stable, err)
+			return nil, fmt.Errorf("upsert money movement %s: %w", stable, err)
 		}
 	}
-	return nil
+	return changes, nil
 }
 
 // formatParticipantDisplayNamesForIndex keeps only the names a person reads.
