@@ -86,11 +86,30 @@ func (service *agentArchiveService) stopBackgroundUpdates() {
 }
 
 func (service *agentArchiveService) resumeMobileLogs() {
+	scheduledForUpdate := make(map[string]struct{}, len(supportedRemoteIngestSourceIdentities))
 	for _, source := range supportedRemoteIngestSourceIdentities {
 		pending, err := trawlkit.MobileLogNeedsReplay(service.coalescedUpdateCtx, service.stateRoot, trawlkit.NewRegisteredTrawlerIdentity(source))
 		if pending || err != nil {
+			scheduledForUpdate[source] = struct{}{}
 			service.scheduleCoalescedTrawlerUpdate(source)
 		}
+	}
+	var semanticCandidates []string
+	for _, source := range supportedRemoteIngestSourceIdentities {
+		if _, updating := scheduledForUpdate[source]; !updating {
+			semanticCandidates = append(semanticCandidates, source)
+		}
+	}
+	if len(semanticCandidates) == 0 {
+		return
+	}
+	resolvedStateRoot, err := trawlkit.ResolveStateRoot(service.stateRoot)
+	if err != nil {
+		return
+	}
+	lagging, err := semantic.TrawlersNeedingSemanticSync(service.coalescedUpdateCtx, resolvedStateRoot, semanticCandidates)
+	if err == nil && len(lagging) > 0 {
+		service.scheduleCoalescedSemanticSync(lagging)
 	}
 }
 
@@ -184,8 +203,17 @@ func (service *agentArchiveService) runIngestUpdateBatchWithRetries(
 
 	pendingBatch := append([]string(nil), trawlerIdentities...)
 	for len(pendingBatch) > 0 && parentCtx.Err() == nil {
-		// Merge any sources that arrived while waiting for a retry.
-		pendingBatch = service.mergeNewlyPendingIngestTrawlers(pendingBatch)
+		// Merge any sources that arrived while waiting for a retry. If a brand-new
+		// source joined, give it a fresh retry budget so an earlier failing source's
+		// cap cannot drop the newly arrived upload.
+		var addedNewSource bool
+		pendingBatch, addedNewSource = service.mergeNewlyPendingIngestTrawlers(pendingBatch)
+		if addedNewSource {
+			lockRetryDelay = remoteIngestUpdateLockInitialRetryDelay
+			lockWaitStarted = time.Time{}
+			failureRetryDelay = remoteIngestUpdateFailureInitialRetryDelay
+			failureAttempts = 0
+		}
 
 		ctx, cancel := context.WithTimeout(parentCtx, 10*time.Minute)
 		operation, resolvedTrawlers, runErr := service.executeIngestUpdateBatch(ctx, pendingBatch)
@@ -195,6 +223,8 @@ func (service *agentArchiveService) runIngestUpdateBatchWithRetries(
 			return
 		}
 		if runErr == nil {
+			lockRetryDelay = remoteIngestUpdateLockInitialRetryDelay
+			lockWaitStarted = time.Time{}
 			if semanticTrawlers := semanticSyncTrawlersForUpdateOperation(operation, resolvedTrawlers); len(semanticTrawlers) > 0 {
 				service.scheduleCoalescedSemanticSync(semanticTrawlers)
 			}
@@ -242,17 +272,21 @@ func (service *agentArchiveService) runIngestUpdateBatchWithRetries(
 	}
 }
 
-func (service *agentArchiveService) mergeNewlyPendingIngestTrawlers(current []string) []string {
+func (service *agentArchiveService) mergeNewlyPendingIngestTrawlers(current []string) ([]string, bool) {
 	service.coalescedUpdateMutex.Lock()
 	defer service.coalescedUpdateMutex.Unlock()
 	if len(service.pendingIngestUpdateTrawlers) == 0 {
-		return current
+		return current, false
 	}
 	merged := make(map[string]struct{}, len(current)+len(service.pendingIngestUpdateTrawlers))
 	for _, id := range current {
 		merged[id] = struct{}{}
 	}
+	addedNew := false
 	for id := range service.pendingIngestUpdateTrawlers {
+		if _, existed := merged[id]; !existed {
+			addedNew = true
+		}
 		merged[id] = struct{}{}
 	}
 	clear(service.pendingIngestUpdateTrawlers)
@@ -261,13 +295,25 @@ func (service *agentArchiveService) mergeNewlyPendingIngestTrawlers(current []st
 		out = append(out, id)
 	}
 	sort.Strings(out)
-	return out
+	return out, addedNew
 }
 
 func (service *agentArchiveService) executeIngestUpdateBatch(
 	ctx context.Context,
 	trawlerIdentities []string,
 ) (*federationcontract.FederatedTrawlerArchiveUpdateOperation, []InstalledTrawler, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	// Acquire update.lock before opening a trawl.log run or discovering trawlers
+	// so lock contention polls never flood trawl.log with synthetic errors or scan
+	// installed plugins repeatedly.
+	lock, err := acquireUpdateBatchLock(service.stateRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = lock.Close() }()
+
 	updateRuntime := &Runtime{
 		ctx:       ctx,
 		output:    render.NewTrawlCommandOutput(&bytes.Buffer{}, &bytes.Buffer{}, "trawl"),
@@ -278,7 +324,8 @@ func (service *agentArchiveService) executeIngestUpdateBatch(
 	}
 	_ = updateRuntime.startLogRun("ingest-update")
 
-	trawlers, err := updateRuntime.selectedTrawlerArguments(trawlerIdentities)
+	installed := discoverInstalledTrawlers(ctx)
+	trawlers, err := updateRuntime.selectInstalledTrawlers(installed, trawlerIdentities)
 	if err != nil {
 		return nil, nil, updateRuntime.finishLogRun(err)
 	}
@@ -295,10 +342,10 @@ func (service *agentArchiveService) executeIngestUpdateBatch(
 		return nil, nil, updateRuntime.finishLogRun(render.NoTrawlersAreAvailable())
 	}
 
-	operation, err := updateRuntime.runUpdateBatch(
+	operation, err := updateRuntime.runUpdateBatchWithLock(
 		trawlers,
 		nil,
-		discoverInstalledTrawlers(ctx),
+		installed,
 		nil,
 		nil,
 	)
@@ -421,8 +468,11 @@ func (service *agentArchiveService) runCoalescedSemanticSync() {
 					stateRoot: service.stateRoot,
 				}
 				_ = syncRuntime.startLogRun("ingest-semantic")
-				syncRuntime.syncSemanticIndexIncrementallyIfEnabled(ctx, trawlers)
-				_ = syncRuntime.finishLogRun(ctx.Err())
+				syncErr := syncRuntime.syncSemanticIndexIncrementallyIfEnabled(ctx, trawlers)
+				if syncErr == nil {
+					syncErr = ctx.Err()
+				}
+				_ = syncRuntime.finishLogRun(syncErr)
 			}
 		}
 		cancel()

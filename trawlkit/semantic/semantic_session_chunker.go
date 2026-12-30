@@ -202,11 +202,26 @@ func BuildOrUpdateSemanticIndex(
 	explicitTrawlerFilter := len(opts.Trawlers) > 0
 	requestedTrawlers := normalizeSemanticTrawlerIdentities(opts.Trawlers)
 
-	modelChanged := existingMeta["model_identifier"] != DefaultSemanticEmbeddingModelIdentifier ||
-		existingMeta["chunker_schema"] != DefaultSemanticChunkerSchemaName ||
-		existingMeta["embedding_dimensions"] != strconv.Itoa(DefaultSemanticEmbeddingDimensions)
+	existingTrawlers, existingTotalChunks, err := readSemanticTrawlerCounts(ctx, semStore.DB())
+	if err != nil {
+		return SemanticBuildReport{}, err
+	}
+	modelChanged := semanticModelOrSchemaChanged(existingMeta)
+	var rebuildPreservedTrawlers []string
 	switch {
 	case modelChanged:
+		// If semantic.db already holds indexed trawlers, clearing incompatible
+		// vectors must rebuild those trawlers too so a scoped update or mobile
+		// ingest after an upgrade never wipes unrelated sources. An empty fresh
+		// semantic.db preserves the caller's explicit --trawler scope.
+		if existingTotalChunks > 0 {
+			rebuildPreservedTrawlers = make([]string, 0, len(existingTrawlers))
+			for _, row := range existingTrawlers {
+				if row.TrawlerIdentity != "" && row.TrawlerIdentity != "money" {
+					rebuildPreservedTrawlers = append(rebuildPreservedTrawlers, row.TrawlerIdentity)
+				}
+			}
+		}
 		err = clearSemanticChunks(ctx, semStore, nil)
 	case opts.ForceFullRehash && (!explicitTrawlerFilter || len(requestedTrawlers) > 0):
 		err = clearSemanticChunks(ctx, semStore, requestedTrawlers)
@@ -225,6 +240,7 @@ func BuildOrUpdateSemanticIndex(
 		semStore.DB(),
 		explicitTrawlerFilter,
 		requestedTrawlers,
+		rebuildPreservedTrawlers,
 		windowSeconds,
 		cutoffUnix,
 		modelChanged,
@@ -417,12 +433,117 @@ func normalizeSemanticTrawlerIdentities(raw []string) []string {
 	return out
 }
 
+func semanticModelOrSchemaChanged(meta map[string]string) bool {
+	return meta["model_identifier"] != DefaultSemanticEmbeddingModelIdentifier ||
+		meta["chunker_schema"] != DefaultSemanticChunkerSchemaName ||
+		meta["embedding_dimensions"] != strconv.Itoa(DefaultSemanticEmbeddingDimensions)
+}
+
+// TrawlersNeedingSemanticSync inspects index.db and semantic.db read-only and
+// returns the subset of candidateTrawlers whose semantic sync watermark lags
+// behind index.db (for example after a receiver restarts between keyword
+// indexing and background semantic embedding).
+func TrawlersNeedingSemanticSync(
+	ctx context.Context,
+	stateRoot string,
+	candidateTrawlers []string,
+) ([]string, error) {
+	candidates := normalizeSemanticTrawlerIdentities(candidateTrawlers)
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	ready, err := IsSemanticSearchEnabledAndReady(ctx, stateRoot)
+	if err != nil || !ready {
+		return nil, err
+	}
+	indexStore, err := unifiedindex.OpenUnifiedIndexReadOnly(ctx, stateRoot, false)
+	if err != nil || indexStore == nil {
+		return nil, err
+	}
+	defer func() { _ = indexStore.Close() }()
+
+	semStore, err := OpenSemanticIndexReadOnly(ctx, stateRoot)
+	if err != nil || semStore == nil {
+		return nil, err
+	}
+	defer func() { _ = semStore.Close() }()
+
+	semMeta, err := readSemanticMetadataMap(ctx, semStore.DB())
+	if err != nil {
+		return nil, err
+	}
+	historyWindow, err := parseSemanticHistoryWindowFromMetadata(semMeta)
+	if err != nil {
+		return nil, err
+	}
+	windowSeconds := int64(historyWindow / time.Second)
+	modelChanged := semanticModelOrSchemaChanged(semMeta)
+
+	indexTx, err := indexStore.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = indexTx.Rollback() }()
+
+	indexOrigin, err := unifiedindex.ReadUnifiedIndexChangeOrigin(ctx, indexTx)
+	if err != nil {
+		return nil, err
+	}
+	changeStates, err := unifiedindex.ReadUnifiedIndexTrawlerChangeStates(ctx, indexTx, candidates)
+	if err != nil {
+		return nil, err
+	}
+	syncStates, err := readSemanticTrawlerSyncStates(ctx, semStore.DB())
+	if err != nil {
+		return nil, err
+	}
+
+	var lagging []string
+	for _, trawler := range candidates {
+		changeState := changeStates[trawler]
+		syncState, hasSyncState := syncStates[trawler]
+		if modelChanged {
+			chunkCount, countErr := countSemanticChunksForTrawler(ctx, semStore.DB(), trawler)
+			if countErr != nil {
+				return nil, countErr
+			}
+			if hasSyncState || changeState.LatestChangeRevision > 0 || chunkCount > 0 {
+				lagging = append(lagging, trawler)
+			}
+			continue
+		}
+		if hasSyncState {
+			if indexOrigin == "" ||
+				syncState.indexOrigin != string(indexOrigin) ||
+				syncState.syncedWindowSeconds != windowSeconds ||
+				changeState.LastCompleteSnapshotRevision > syncState.syncedChangeRevision ||
+				syncState.syncedChangeRevision != changeState.LatestChangeRevision {
+				lagging = append(lagging, trawler)
+			}
+			continue
+		}
+		if changeState.LatestChangeRevision > 0 {
+			lagging = append(lagging, trawler)
+			continue
+		}
+		chunkCount, countErr := countSemanticChunksForTrawler(ctx, semStore.DB(), trawler)
+		if countErr != nil {
+			return nil, countErr
+		}
+		if chunkCount > 0 {
+			lagging = append(lagging, trawler)
+		}
+	}
+	return lagging, nil
+}
+
 func planSemanticIndexChanges(
 	ctx context.Context,
 	indexDB *sql.DB,
 	semDB *sql.DB,
 	explicitTrawlerFilter bool,
 	requestedTrawlers []string,
+	rebuildPreservedTrawlers []string,
 	windowSeconds int64,
 	cutoffUnix int64,
 	modelChanged bool,
@@ -456,6 +577,29 @@ func planSemanticIndexChanges(
 		}
 		plan.removedTrawlers = removedTrawlers
 		plan.removedChunkCnt = removedCount
+	} else if len(rebuildPreservedTrawlers) > 0 {
+		eligibleTrawlers, err := listEligibleIndexTrawlers(ctx, indexTx)
+		if err != nil {
+			return nil, err
+		}
+		eligibleSet := make(map[string]struct{}, len(eligibleTrawlers))
+		for _, trawler := range eligibleTrawlers {
+			eligibleSet[trawler] = struct{}{}
+		}
+		merged := make(map[string]struct{}, len(requestedTrawlers)+len(rebuildPreservedTrawlers))
+		for _, trawler := range requestedTrawlers {
+			merged[trawler] = struct{}{}
+		}
+		for _, trawler := range rebuildPreservedTrawlers {
+			if _, exists := eligibleSet[trawler]; exists {
+				merged[trawler] = struct{}{}
+			}
+		}
+		targetTrawlers = make([]string, 0, len(merged))
+		for trawler := range merged {
+			targetTrawlers = append(targetTrawlers, trawler)
+		}
+		sort.Strings(targetTrawlers)
 	}
 
 	changeStates, err := unifiedindex.ReadUnifiedIndexTrawlerChangeStates(ctx, indexTx, targetTrawlers)
@@ -977,7 +1121,7 @@ func planFullTrawlerReconciliation(
 		return err
 	}
 
-	needsConversationOrder, err := trawlerHasSessionChunkedRecords(ctx, indexTx, trawler)
+	needsConversationOrder, err := trawlerHasSessionChunkedRecords(ctx, indexTx, trawler, cutoffUnix)
 	if err != nil {
 		return err
 	}
@@ -988,7 +1132,9 @@ func planFullTrawlerReconciliation(
 	}
 	args := []any{trawler}
 	if cutoffUnix > 0 && trawler != "notes" {
-		whereParts = append(whereParts, `coalesce(occurred_unix, 0) >= ?`)
+		// cutoffUnix > 0 implies occurred_unix >= cutoffUnix is identical to
+		// coalesce(occurred_unix, 0) >= cutoffUnix and lets SQLite seek idx_records_trawler_time.
+		whereParts = append(whereParts, `occurred_unix >= ?`)
 		args = append(args, cutoffUnix)
 	}
 	orderClause := ""
@@ -1028,16 +1174,18 @@ func planFullTrawlerReconciliation(
 	return nil
 }
 
-func trawlerHasSessionChunkedRecords(ctx context.Context, indexTx *sql.Tx, trawler string) (bool, error) {
+func trawlerHasSessionChunkedRecords(ctx context.Context, indexTx *sql.Tx, trawler string, cutoffUnix int64) (bool, error) {
 	if isSessionChunkedTrawlerRecord(trawler, "") {
 		return true, nil
 	}
+	query := `select exists (select 1 from indexed_archive_records where trawler = ? and record_kind = 'message')`
+	args := []any{trawler}
+	if cutoffUnix > 0 && trawler != "notes" {
+		query = `select exists (select 1 from indexed_archive_records where trawler = ? and occurred_unix >= ? and record_kind = 'message')`
+		args = append(args, cutoffUnix)
+	}
 	var hasMessages bool
-	err := indexTx.QueryRowContext(
-		ctx,
-		`select exists (select 1 from indexed_archive_records where trawler = ? and record_kind = 'message')`,
-		trawler,
-	).Scan(&hasMessages)
+	err := indexTx.QueryRowContext(ctx, query, args...).Scan(&hasMessages)
 	return hasMessages, err
 }
 
@@ -1393,6 +1541,17 @@ func clearSemanticChunksTx(ctx context.Context, tx *sql.Tx, trawlerIdentities []
 }
 
 func readSemanticTrawlerSyncStates(ctx context.Context, db *sql.DB) (map[string]semanticTrawlerSyncState, error) {
+	var exists bool
+	if err := db.QueryRowContext(
+		ctx,
+		`select exists (select 1 from sqlite_schema where name = 'semantic_trawler_sync_state')`,
+	).Scan(&exists); err != nil {
+		return nil, err
+	}
+	out := make(map[string]semanticTrawlerSyncState, 16)
+	if !exists {
+		return out, nil
+	}
 	rows, err := db.QueryContext(
 		ctx,
 		`select trawler, index_origin, synced_change_revision, synced_window_seconds from semantic_trawler_sync_state`,
@@ -1401,7 +1560,6 @@ func readSemanticTrawlerSyncStates(ctx context.Context, db *sql.DB) (map[string]
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	out := make(map[string]semanticTrawlerSyncState, 16)
 	for rows.Next() {
 		var row semanticTrawlerSyncState
 		if err := rows.Scan(&row.trawler, &row.indexOrigin, &row.syncedChangeRevision, &row.syncedWindowSeconds); err != nil {

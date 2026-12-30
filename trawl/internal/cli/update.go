@@ -8,6 +8,7 @@ import (
 
 	"github.com/opentrawl/opentrawl/trawl/internal/federation"
 	"github.com/opentrawl/opentrawl/trawlkit"
+	cklog "github.com/opentrawl/opentrawl/trawlkit/log"
 	federationcontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/federation"
 	updatecontract "github.com/opentrawl/opentrawl/trawlkit/proto/trawl/update"
 	"github.com/opentrawl/opentrawl/trawlkit/render"
@@ -68,7 +69,7 @@ func (c *UpdateCmd) Run(r *Runtime) error {
 		return err
 	}
 	if semanticTrawlers := semanticSyncTrawlersForUpdateOperation(operation, trawlers); len(semanticTrawlers) > 0 {
-		r.syncSemanticIndexIncrementallyIfEnabled(r.ctx, semanticTrawlers)
+		_ = r.syncSemanticIndexIncrementallyIfEnabled(r.ctx, semanticTrawlers)
 	}
 	return outcomeExit(operation.GetOutcome())
 }
@@ -119,24 +120,28 @@ func semanticSyncTrawlersForUpdateOperation(
 	return out
 }
 
-func (r *Runtime) syncSemanticIndexIncrementallyIfEnabled(ctx context.Context, trawlerIdentities []string) {
+func (r *Runtime) syncSemanticIndexIncrementallyIfEnabled(ctx context.Context, trawlerIdentities []string) error {
 	if len(trawlerIdentities) == 0 {
-		return
+		return nil
 	}
 	stateRoot, err := trawlkit.ResolveStateRoot(r.stateRoot)
 	if err != nil {
-		return
+		return err
 	}
 	ready, err := semantic.IsSemanticSearchEnabledAndReady(ctx, stateRoot)
-	if err != nil || !ready {
-		return
+	if err != nil {
+		r.logInfo("semantic_incremental_sync_failed", "error="+logQuote(cklog.InternalErrorLogMessage(err)))
+		return err
+	}
+	if !ready {
+		return nil
 	}
 	report, buildErr := semantic.BuildOrUpdateSemanticIndex(ctx, stateRoot, semantic.SemanticBuildOptions{
 		Trawlers: trawlerIdentities,
 	})
 	if buildErr != nil {
-		r.logInfo("semantic_incremental_sync_failed", "error="+logQuote(buildErr.Error()))
-		return
+		r.logInfo("semantic_incremental_sync_failed", "error="+logQuote(cklog.InternalErrorLogMessage(buildErr)))
+		return buildErr
 	}
 	r.logInfo("semantic_incremental_sync_done", strings.Join([]string{
 		"trawlers=" + logQuote(strings.Join(trawlerIdentities, ",")),
@@ -144,6 +149,7 @@ func (r *Runtime) syncSemanticIndexIncrementallyIfEnabled(ctx context.Context, t
 		"removed=" + strconv.FormatInt(report.ChunksRemoved, 10),
 		"elapsed_ms=" + strconv.FormatInt(report.Elapsed.Milliseconds(), 10),
 	}, " "))
+	return nil
 }
 
 func (r *Runtime) updateTrawler(

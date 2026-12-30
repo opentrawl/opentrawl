@@ -44,6 +44,19 @@ func (r *Runtime) runUpdateBatch(
 		return nil, err
 	}
 	defer func() { _ = lock.Close() }()
+	return r.runUpdateBatchWithLock(trawlers, trawlerArguments, allInstalledTrawlers, started, progress)
+}
+
+func (r *Runtime) runUpdateBatchWithLock(
+	trawlers []InstalledTrawler,
+	trawlerArguments []string,
+	allInstalledTrawlers []InstalledTrawler,
+	started func([]InstalledTrawler),
+	progress func(InstalledTrawler, updatePhase),
+) (*federationcontract.FederatedTrawlerArchiveUpdateOperation, error) {
+	if err := r.ctx.Err(); err != nil {
+		return nil, err
+	}
 	if started != nil {
 		started(trawlers)
 	}
