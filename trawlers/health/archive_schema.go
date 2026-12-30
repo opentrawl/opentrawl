@@ -631,6 +631,61 @@ func upsertStoredHealthRecord(
 	return added, changed, nil
 }
 
+// Titles are derived from the archived workout. A change to their wording
+// also changes the daily summaries in the unified index, even on a quiet day.
+func refreshWorkoutSearchText(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, `
+        SELECT r.rowid, r.record, s.body FROM health_records r
+        JOIN health_search s ON s.rowid=r.rowid WHERE r.record_kind='workout'
+    `)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	type workoutSearchChange struct {
+		rowID int64
+		body  string
+	}
+	var changes []workoutSearchChange
+	for rows.Next() {
+		var rowID int64
+		var encoded []byte
+		var body string
+		if err := rows.Scan(&rowID, &encoded, &body); err != nil {
+			return err
+		}
+		var workout contract.HealthWorkout
+		if err := proto.Unmarshal(encoded, &workout); err != nil {
+			return err
+		}
+		if text := healthRecordSearchableText(&workout); text != body {
+			changes = append(changes, workoutSearchChange{rowID, text})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	for _, change := range changes {
+		if _, err := tx.ExecContext(ctx, "UPDATE health_search SET body=? WHERE rowid=?", change.body, change.rowID); err != nil {
+			return err
+		}
+	}
+	// Regenerate the search projection once. The sample archive and mobile
+	// positions are unchanged.
+	if _, err := tx.ExecContext(ctx, "UPDATE archive_index_origin SET identifier=hex(randomblob(16))"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func insertHealthSampleRow(ctx context.Context, stmt *sql.Stmt, sample *contract.HealthSample, importOrigin string) (bool, error) {
 	if sample == nil || strings.TrimSpace(sample.GetHealthkitTypeIdentifier()) == "" {
 		return false, nil

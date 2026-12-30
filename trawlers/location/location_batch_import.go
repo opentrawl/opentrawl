@@ -179,10 +179,14 @@ func (app *App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutio
 		}
 	}
 
+	merged, err := reconcileLocationVisits(ctx, db)
+	if err != nil {
+		return nil, err
+	}
 	return &update.TrawlerArchiveUpdateReport{
 		ArchiveRecordCountAddedByThisUpdate:   proto.Uint64(totalStats.totalAdded()),
-		ArchiveRecordCountUpdatedByThisUpdate: proto.Uint64(totalStats.totalUpdated()),
-		ArchiveRecordCountRemovedByThisUpdate: proto.Uint64(0),
+		ArchiveRecordCountUpdatedByThisUpdate: proto.Uint64(totalStats.totalUpdated() + merged),
+		ArchiveRecordCountRemovedByThisUpdate: proto.Uint64(merged),
 	}, errors.Join(failures...)
 }
 

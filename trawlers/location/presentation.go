@@ -200,14 +200,18 @@ func locationVisitRegionText(visit storedLocationVisit) string {
 	return strings.Join(parts, ", ")
 }
 
-func locationVisitSummaryFacts(visit storedLocationVisit) []string {
-	var facts []string
-	if visit.hasCompletedDeparture() {
-		dur := time.Duration(visit.departureUnix-visit.arrivalUnix) * time.Second
-		facts = append(facts, formatLocationDuration(dur))
-	} else {
-		facts = append(facts, "ongoing")
+func locationVisitDurationText(visit storedLocationVisit) string {
+	if visit.departureOnly() {
+		return "arrival unknown"
 	}
+	if !visit.hasCompletedDeparture() {
+		return "departure unknown"
+	}
+	return formatLocationDuration(time.Duration(visit.departureUnix-visit.arrivalUnix) * time.Second)
+}
+
+func locationVisitSummaryFacts(visit storedLocationVisit) []string {
+	facts := []string{locationVisitDurationText(visit)}
 	if region := locationVisitRegionText(visit); region != "" {
 		facts = append(facts, region)
 	}
@@ -266,9 +270,9 @@ func locationDetailPresentation(
 	nextCommands []*presentation.DeclarativeTrawlCommand,
 ) *presentation.TrawlerSpecificCommandDetailPresentation {
 	detail := &presentation.TrawlerSpecificCommandDetailPresentation{
-		DetailDisplayName:        title,
-		DetailDisplayNameAnchor:  trawlkit.NewRecordAnchorIdentifier(locationDetailAnchorIdentifier),
-		FieldsInDisplayOrder:     fields,
+		DetailDisplayName:          title,
+		DetailDisplayNameAnchor:    trawlkit.NewRecordAnchorIdentifier(locationDetailAnchorIdentifier),
+		FieldsInDisplayOrder:       fields,
 		NextCommandsInDisplayOrder: nextCommands,
 	}
 	if strings.TrimSpace(bodyText) != "" {
@@ -324,17 +328,29 @@ func buildLocationDaysPresentation(days []locationDailyRollup) *command.TrawlerC
 	)
 }
 
+func locationVisitTimes(visit storedLocationVisit) (arrival, departure *presentation.TrawlerSpecificCommandPresentationValue) {
+	arrival, departure = locationTextValue("Unknown"), locationTextValue("Unknown")
+	if !visit.departureOnly() {
+		arrival = locationExactTimeValue(visit.arrivalUnix)
+	}
+	if visit.departureUnix > 0 {
+		departure = locationExactTimeValue(visit.departureUnix)
+	}
+	return arrival, departure
+}
+
 func buildLocationVisitsPresentation(visits []storedLocationVisit) *command.TrawlerCommandResponse {
 	rows := make([]*presentation.TrawlerSpecificCommandListPresentationRow, 0, len(visits))
 	for _, visit := range visits {
-		durText := "ongoing"
+		arrival, departure := locationVisitTimes(visit)
+		duration := "Unknown"
 		if visit.hasCompletedDeparture() {
-			durText = formatLocationDuration(time.Duration(visit.departureUnix-visit.arrivalUnix) * time.Second)
+			duration = locationVisitDurationText(visit)
 		}
 		rows = append(rows, &presentation.TrawlerSpecificCommandListPresentationRow{
 			ColumnValuesInDisplayOrder: []*presentation.TrawlerSpecificCommandPresentationValue{
-				locationExactTimeValue(visit.arrivalUnix),
-				locationTextValue(durText),
+				arrival, departure,
+				locationTextValue(duration),
 				locationTextValue(locationVisitTitle(visit)),
 				locationTextValue(locationVisitRegionText(visit)),
 				locationTextValue(visit.sourceName),
@@ -344,7 +360,7 @@ func buildLocationVisitsPresentation(visits []storedLocationVisit) *command.Traw
 	}
 	return locationListResponse(
 		"No location visits are archived yet.",
-		[]string{"arrived", "duration", "place", "region", "source", "link"},
+		[]string{"arrived", "departed", "duration", "place", "region", "source", "link"},
 		rows,
 		nil,
 	)
@@ -550,8 +566,10 @@ func buildOpenedLocationDayPresentation(day locationDailyRollup) *open.TrawlerSp
 		bodyLines = append(bodyLines, "Visits:")
 		for _, visit := range day.visits {
 			arrTime := time.Unix(visit.arrivalUnix, 0).In(time.Local).Format("15:04")
-			window := arrTime + "–ongoing"
-			if visit.hasCompletedDeparture() {
+			window := arrTime + " (departure unknown)"
+			if visit.departureOnly() {
+				window = "Departed " + arrTime + " (arrival unknown)"
+			} else if visit.hasCompletedDeparture() {
 				depTime := time.Unix(visit.departureUnix, 0).In(time.Local).Format("15:04")
 				dur := formatLocationDuration(time.Duration(visit.departureUnix-visit.arrivalUnix) * time.Second)
 				window = arrTime + "–" + depTime + " (" + dur + ")"
@@ -590,24 +608,15 @@ func buildOpenedLocationDayPresentation(day locationDailyRollup) *open.TrawlerSp
 }
 
 func buildOpenedLocationVisitPresentation(visit storedLocationVisit) *open.TrawlerSpecificOpenedRecordPresentation {
+	arrival, departure := locationVisitTimes(visit)
 	fields := []*presentation.TrawlerSpecificCommandDetailPresentationField{
-		{FieldDisplayName: "Arrived", FieldValue: locationExactTimeValue(visit.arrivalUnix)},
+		{FieldDisplayName: "Arrived", FieldValue: arrival},
+		{FieldDisplayName: "Departed", FieldValue: departure},
 	}
 	if visit.hasCompletedDeparture() {
-		fields = append(fields,
-			&presentation.TrawlerSpecificCommandDetailPresentationField{
-				FieldDisplayName: "Departed",
-				FieldValue:       locationExactTimeValue(visit.departureUnix),
-			},
-			&presentation.TrawlerSpecificCommandDetailPresentationField{
-				FieldDisplayName: "Duration",
-				FieldValue:       locationTextValue(formatLocationDuration(time.Duration(visit.departureUnix-visit.arrivalUnix) * time.Second)),
-			},
-		)
-	} else {
 		fields = append(fields, &presentation.TrawlerSpecificCommandDetailPresentationField{
-			FieldDisplayName: "Status",
-			FieldValue:       locationTextValue("Ongoing (departure not yet recorded)"),
+			FieldDisplayName: "Duration",
+			FieldValue:       locationTextValue(locationVisitDurationText(visit)),
 		})
 	}
 	if visit.placeName != "" {

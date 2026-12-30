@@ -154,7 +154,7 @@ public enum MobileLogUploads {
             return
         }
         if isInBackground || inExtension {
-            if stream.source == .inbox { await requestInboxRetry() }
+            await requestBackgroundRetry()
         } else if retries[stream] == nil {
             retries[stream] = Task {
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
@@ -164,7 +164,7 @@ public enum MobileLogUploads {
         }
     }
 
-    nonisolated static func requestInboxRetry() async {
+    nonisolated static func requestBackgroundRetry() async {
         #if os(iOS)
         let request = BGProcessingTaskRequest(identifier: "org.opentrawl.ios.sync")
         request.requiresNetworkConnectivity = true
@@ -175,7 +175,7 @@ public enum MobileLogUploads {
                 try BGTaskScheduler.shared.submit(request)
             }
         } catch {
-            Logger.mobileUpload.error("Inbox background retry unavailable: \(error)")
+            Logger.mobileUpload.error("Background upload retry unavailable: \(error)")
         }
         #endif
     }
@@ -229,7 +229,7 @@ public enum MobileLogUploads {
                            sent == nil || sent == "Bearer \(current.token)" {
                             InboxUploadCredential.clear()
                         }
-                        if inExtension { await requestInboxRetry() }
+                        if inExtension { await requestBackgroundRetry() }
                     default:
                         break
                     }

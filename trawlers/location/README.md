@@ -11,16 +11,22 @@ The trawler makes no network requests and reads only batches staged in
 
 ## Unified multi-source schema
 
-All sources write into the same `location_points` and `location_visits` tables
-with deterministic content hashing (`recorded_unix`, 6-decimal rounded
-coordinates, `capture_mode`, `source_name`), so re-importing Dawarich history
-or replaying iOS batches is idempotent:
+Points use a content hash of the recording time, coordinates, capture mode
+and source. Visits have their own identity because Core Location can revise
+a coordinate when it supplies the departure time.
 
 1. **iPhone passive CoreLocation (`passive`)** and **Filming Walk (`filming_walk`)**
    - Immutable binary `LocationExportBatch` protobufs staged into
      `<stateRoot>/location/imports/` via `StageLocationExportBatchBinaryImport`
      (see [proto/trawl/location/location.proto](proto/trawl/location/location.proto)).
-   - `CLVisit` arrivals update cleanly when departure timestamps arrive.
+   - The phone identifies a `CLVisit` by the writer and precise arrival time.
+     A departure with no known arrival uses its own timestamp. An absent
+     departure means the end time is unknown.
+   - On update, the archive also pairs separate arrival and completion
+     reports from the same source when each has just one match, their
+     arrival times agree within about a second and their accuracy circles
+     overlap. Both links open the completed visit. The original reports
+     remain in the immutable batches.
 2. **Dawarich exports (`dawarich`)**
    - `trawl location import-dawarich PATH` auto-detects Dawarich GeoJSON
      `FeatureCollection`, flat JSON arrays / NDJSON, or CSV exports with a

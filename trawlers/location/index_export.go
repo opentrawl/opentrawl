@@ -110,6 +110,25 @@ func (*App) ExportArchiveIndexChanges(
 		})
 	}
 
+	// Keep links to both observations usable after the visit is completed.
+	reports, err := tx.QueryContext(ctx, "SELECT report_key, visit_key FROM location_visit_reports "+visitFilter, args...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = reports.Close() }()
+	for reports.Next() {
+		var reportKey, visitKey string
+		if err := reports.Scan(&reportKey, &visitKey); err != nil {
+			return err
+		}
+		batch.ShortReferenceOnlyEntries = append(batch.ShortReferenceOnlyEntries, &indexcontract.ShortReferenceOnlyRegistrationEntry{
+			StableRecordReference:   trawlkit.NewCanonicalArchiveRecordReference(locationVisitReference(reportKey)),
+			ResolvedRecordReference: trawlkit.NewCanonicalArchiveRecordReference(locationVisitReference(visitKey)),
+		})
+	}
+	if err := reports.Err(); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}

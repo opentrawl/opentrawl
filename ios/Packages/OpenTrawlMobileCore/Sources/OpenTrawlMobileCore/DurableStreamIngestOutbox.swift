@@ -76,6 +76,10 @@ public actor DurableStreamIngestOutbox {
         }
     }
 
+    func writerID() throws -> String {
+        try log.cursor().writerID
+    }
+
     func writerID(boundTo archive: URL) throws -> String {
         try log.writerID(boundTo: archive)
     }

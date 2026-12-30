@@ -132,7 +132,7 @@ public enum InboxDropSubmissionService {
         let config: RemoteArchiveEndpointConfiguration
         if OpenTrawlSharedContainer.inShareExtension {
             guard let endpoint = try? await targetOutbox.shareEndpoint() else {
-                await MobileLogUploads.requestInboxRetry()
+                await MobileLogUploads.requestBackgroundRetry()
                 return .queued(itemCount: items.count)
             }
             config = endpoint

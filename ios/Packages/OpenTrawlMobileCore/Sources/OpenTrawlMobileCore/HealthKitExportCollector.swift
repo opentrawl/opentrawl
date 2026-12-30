@@ -73,7 +73,7 @@ public struct HealthKitExportCollector: Sendable {
     ]
 
     // Tier 2: high-volume raw sensor series (e.g. 5-second ActiveEnergyBurned,
-    // StepCount, HeartRate) streamed in bounded chunks after Tier 1 is already
+    // StepCount) streamed in bounded chunks after Tier 1 is already
     // live on the archive Mac.
     private static let secondaryQuantityIdentifiers = [
         "StepCount",
@@ -85,7 +85,6 @@ public struct HealthKitExportCollector: Sendable {
         "DistanceCycling",
         "DistanceSwimming",
         "FlightsClimbed",
-        "HeartRate",
         "BasalEnergyBurned",
         "BodyMassIndex",
         "Height",
@@ -260,11 +259,11 @@ public struct HealthKitExportCollector: Sendable {
         "Wheezing",
     ]
 
-    /// Priority-ordered sample types: Workouts, Sleep, ECGs, and core vitals
-    /// run FIRST before high-volume secondary series such as HeartRate.
+    /// Read the pulse series alongside workouts before other high-volume samples.
     public static var priorityOrderedSampleTypes: [HKSampleType] {
         var types: [HKSampleType] = [
             HKObjectType.workoutType(),
+            HKQuantityType(.heartRate),
             HKObjectType.electrocardiogramType(),
         ]
         types += priorityCategoryIdentifiers.compactMap {
@@ -368,17 +367,19 @@ public struct HealthKitExportCollector: Sendable {
         }
 
         await diagnosticLog?.record(category: "health", message: "collection started types=\(orderedTypes.count) backfilling=\(schedule.recentQueries.count)")
-        do {
-            let fullHistory = await fullHistoryDue("activity-summaries-full")
-            var snapshot = Trawl_Health_HealthKitExportBatch()
-            snapshot.activitySummaries = try await fetchActivitySummaries(fullHistory: fullHistory)
-            let key = fullHistory ? "activity-summaries-full" : "activity-summaries-recent"
-            try await spoolSnapshots(snapshot.activitySummaries.isEmpty ? [] : [snapshot], key: key, fullHistory: fullHistory)
-        } catch {
-            try await recordReadFailure(error, for: "activity summaries")
-        }
-        if !result.waitingForDeviceUnlock {
-            try await collectDailyMetrics(fullHistory: false)
+        func collectSnapshots() async throws {
+            do {
+                let fullHistory = await fullHistoryDue("activity-summaries-full")
+                var snapshot = Trawl_Health_HealthKitExportBatch()
+                snapshot.activitySummaries = try await fetchActivitySummaries(fullHistory: fullHistory)
+                let key = fullHistory ? "activity-summaries-full" : "activity-summaries-recent"
+                try await spoolSnapshots(snapshot.activitySummaries.isEmpty ? [] : [snapshot], key: key, fullHistory: fullHistory)
+            } catch {
+                try await recordReadFailure(error, for: "activity summaries")
+            }
+            if !result.waitingForDeviceUnlock {
+                try await collectDailyMetrics(fullHistory: false)
+            }
         }
 
         func collectPage(for type: HKSampleType, historical: Bool) async throws -> Bool {
@@ -431,8 +432,15 @@ public struct HealthKitExportCollector: Sendable {
         var liveQueue = Array(orderedTypes[start...] + orderedTypes[..<start])
         let previousStart = schedule.nextLiveTypeIdentifier
         schedule.nextLiveTypeIdentifier = nil
+        // On a fresh sweep, spool the workout and its first page of readings
+        // before statistics. Keep interrupted sweeps fair and snapshots current.
+        var snapshotsDue = true
         while let type = liveQueue.first {
             try Task.checkCancellation()
+            if snapshotsDue && (start != 0 || (type != HKObjectType.workoutType() && type != HKQuantityType(.heartRate))) {
+                snapshotsDue = false
+                try await collectSnapshots()
+            }
             if result.waitingForDeviceUnlock || timeBudget.map({ clock.now - started >= $0 * 4 / 5 }) == true {
                 schedule.nextLiveTypeIdentifier = type.identifier
                 result.moreHistoryRemaining = true
@@ -451,6 +459,10 @@ public struct HealthKitExportCollector: Sendable {
         }
         if previousStart != schedule.nextLiveTypeIdentifier {
             try await anchorStore.saveSchedule(schedule)
+        }
+
+        if snapshotsDue && !result.waitingForDeviceUnlock {
+            try await collectSnapshots()
         }
 
         // The ten-year statistics scan takes up to 20 seconds on device.

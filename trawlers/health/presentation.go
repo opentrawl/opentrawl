@@ -37,6 +37,39 @@ func healthWorkoutActivityDisplayName(caseName string) string {
 	return strings.ToUpper(text[:1]) + text[1:]
 }
 
+// HealthKit exports HKIndoorWorkout as a boolean or an NSNumber. Missing
+// metadata is common, including on workouts merged from other providers.
+func healthWorkoutTitle(workout *contract.HealthWorkout) string {
+	activity := healthWorkoutActivityDisplayName(workout.GetHealthkitWorkoutActivityTypeName())
+	if indoor, known := healthWorkoutIndoorFlag(workout); known {
+		environment := "Outdoor"
+		if indoor {
+			environment = "Indoor"
+		}
+		if !strings.HasPrefix(activity, environment+" ") {
+			activity = environment + " " + strings.ToLower(activity)
+		}
+	}
+	if sub := strings.TrimSpace(workout.GetSportSubType()); sub != "" {
+		return activity + " (" + strings.ReplaceAll(sub, "_", " ") + ")"
+	}
+	return activity + " workout"
+}
+
+func healthWorkoutIndoorFlag(workout *contract.HealthWorkout) (indoor, known bool) {
+	for _, entry := range workout.GetMetadataEntries() {
+		if entry.GetKey() != "HKIndoorWorkout" {
+			continue
+		}
+		flag, err := strconv.ParseBool(strings.TrimSpace(entry.GetValue()))
+		if err != nil || (known && indoor != flag) {
+			return false, false
+		}
+		indoor, known = flag, true
+	}
+	return indoor, known
+}
+
 func healthSleepStageDisplayName(stage contract.HealthSleepStage) string {
 	switch stage {
 	case contract.HealthSleepStage_HEALTH_SLEEP_STAGE_IN_BED:
@@ -333,11 +366,7 @@ func healthRecordTitleAndFacts(record proto.Message) (string, []string) {
 	}
 	switch typed := record.(type) {
 	case *contract.HealthWorkout:
-		title := healthWorkoutActivityDisplayName(typed.GetHealthkitWorkoutActivityTypeName()) + " workout"
-		if sub := strings.TrimSpace(typed.GetSportSubType()); sub != "" {
-			title = healthWorkoutActivityDisplayName(typed.GetHealthkitWorkoutActivityTypeName()) + " (" + strings.ReplaceAll(sub, "_", " ") + ")"
-		}
-		return title, facts
+		return healthWorkoutTitle(typed), facts
 	case *contract.HealthSleepSession:
 		return healthSleepStageDisplayName(typed.GetSleepStage()), facts
 	case *contract.HealthDailyMetrics:
@@ -507,7 +536,7 @@ func formatDailyRollupFacts(day dailyHealthDayRollup) (activityFacts []string, v
 		case "HKQuantityTypeIdentifierHeartRateVariabilitySDNN":
 			addFact(&vitalFacts, "Heart rate variability", formatted+" HRV")
 		case "HKQuantityTypeIdentifierHeartRate":
-			addFact(&vitalFacts, "Heart rate", "HR "+formatted)
+			addFact(&vitalFacts, "Heart rate", "HR samples "+formatted)
 		case "HKQuantityTypeIdentifierVO2Max":
 			addFact(&vitalFacts, "VO2 max", "VO2 max "+formatted)
 		case "HKQuantityTypeIdentifierBodyMass":

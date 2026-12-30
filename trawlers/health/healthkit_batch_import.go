@@ -209,6 +209,10 @@ func (app *App) Update(ctx context.Context, req *trawlkit.TrawlerCommandExecutio
 		}
 	}
 
+	if err := refreshWorkoutSearchText(ctx, db); err != nil {
+		return nil, fmt.Errorf("refresh workout search: %w", err)
+	}
+
 	var totalStats healthImportStatistics
 	// Publish live changes before starting history. Yield during long imports
 	// so newly arrived live entries are visible at the next index commit.

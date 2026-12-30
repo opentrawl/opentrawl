@@ -514,7 +514,7 @@ func (*App) OpenCanonicalRecord(
 	}
 
 	if visitKey, ok := strings.CutPrefix(ref, locationReferencePrefixVisit); ok && strings.TrimSpace(visitKey) != "" {
-		visits, err := readStoredLocationVisits(ctx, db, "WHERE visit_key=?", strings.ToLower(strings.TrimSpace(visitKey)))
+		visits, err := readStoredLocationVisits(ctx, db, locationVisitByReportKey, strings.ToLower(strings.TrimSpace(visitKey)))
 		if err != nil {
 			return nil, err
 		}

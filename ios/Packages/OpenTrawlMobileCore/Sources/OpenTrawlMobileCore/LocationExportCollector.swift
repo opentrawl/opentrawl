@@ -161,6 +161,12 @@ public final class LocationExportCollector: NSObject, CLLocationManagerDelegate 
         batch.visits = visitsToFlush
 
         do {
+            if !batch.visits.isEmpty {
+                let writer = try await outbox.writerID()
+                for index in batch.visits.indices {
+                    batch.visits[index].visitIdentifier += "-\(writer)"
+                }
+            }
             _ = try await outbox.enqueue(batch, batchIdentifier: batchID, itemCount: pointsToFlush.count + visitsToFlush.count)
             onBatchEnqueued()
         } catch {
@@ -256,18 +262,16 @@ public final class LocationExportCollector: NSObject, CLLocationManagerDelegate 
         Task { @MainActor in
             guard self.isEnabled else { return }
             var protoVisit = Trawl_Location_LocationVisit()
-            let arrivalUnix = arrivalDate == .distantPast ? 0 : Int64(arrivalDate.timeIntervalSince1970)
-            protoVisit.visitIdentifier = String(
-                format: "visit-%lld-%.5f-%.5f",
-                arrivalUnix,
-                lat,
-                lon
-            )
+            // Core Location can revise the coordinate when reporting departure.
             if arrivalDate != .distantPast {
                 protoVisit.arrivalAt = Google_Protobuf_Timestamp(date: arrivalDate)
+                protoVisit.visitIdentifier = "visit-\(protoVisit.arrivalAt.seconds)-\(protoVisit.arrivalAt.nanos)"
             }
             if departureDate != .distantFuture {
                 protoVisit.departureAt = Google_Protobuf_Timestamp(date: departureDate)
+                if !protoVisit.hasArrivalAt {
+                    protoVisit.visitIdentifier = "departure-\(protoVisit.departureAt.seconds)-\(protoVisit.departureAt.nanos)"
+                }
             }
             protoVisit.latitudeDegrees = lat
             protoVisit.longitudeDegrees = lon

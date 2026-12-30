@@ -70,6 +70,11 @@ CREATE TABLE IF NOT EXISTS location_visits (
 CREATE INDEX IF NOT EXISTS idx_location_visits_arrival ON location_visits(arrival_unix DESC);
 CREATE INDEX IF NOT EXISTS idx_location_visits_calendar_date ON location_visits(calendar_date DESC, arrival_unix DESC);
 
+CREATE TABLE IF NOT EXISTS location_visit_reports (
+  report_key TEXT PRIMARY KEY,
+  visit_key TEXT NOT NULL REFERENCES location_visits(visit_key)
+);
+
 CREATE TABLE IF NOT EXISTS location_day_counts AS
   SELECT calendar_date, sum(points) AS point_count, sum(visits) AS visit_count FROM (
     SELECT calendar_date, count(*) AS points, 0 AS visits FROM location_points GROUP BY calendar_date
@@ -201,6 +206,10 @@ func (v storedLocationVisit) canonicalReference() string {
 	return locationVisitReference(v.visitKey)
 }
 
+func (v storedLocationVisit) departureOnly() bool {
+	return validLocationUnix(v.visit.GetArrivalAt()) == 0 && v.departureUnix > 0
+}
+
 func (v storedLocationVisit) hasCompletedDeparture() bool {
 	return v.departureUnix > v.arrivalUnix && v.departureUnix < locationMaxReasonableUnixSeconds
 }
@@ -219,6 +228,10 @@ func ensureLocationArchiveSchema(ctx context.Context, db *sql.DB) error {
 func locationDayReference(calendarDate string) string {
 	return locationReferencePrefixDay + strings.TrimSpace(calendarDate)
 }
+
+const locationVisitByReportKey = `WHERE visit_key=coalesce(
+    (SELECT visit_key FROM location_visit_reports WHERE report_key=?1), ?1
+)`
 
 func locationVisitReference(visitKey string) string {
 	return locationReferencePrefixVisit + strings.ToLower(strings.TrimSpace(visitKey))
@@ -578,9 +591,9 @@ func upsertLocationVisitRow(
 	var previousEncoded []byte
 	var previousDevice, previousDate string
 	scanErr := runner.QueryRowContext(ctx,
-		"SELECT record, device_name, calendar_date FROM location_visits WHERE visit_key=?",
+		"SELECT record, device_name, calendar_date, visit_key FROM location_visits "+locationVisitByReportKey,
 		visitKey,
-	).Scan(&previousEncoded, &previousDevice, &previousDate)
+	).Scan(&previousEncoded, &previousDevice, &previousDate, &visitKey)
 
 	switch {
 	case errors.Is(scanErr, sql.ErrNoRows):

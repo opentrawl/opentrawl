@@ -43,6 +43,10 @@ or passed explicitly to `trawl health import`.
    - Daily metrics use Apple's activity rings where available, then HealthKit
      statistics, then raw samples. The activity date can differ from the
      calendar date used to calculate statistics when travelling.
+   - Indoor and outdoor labels come from the workout's `HKIndoorWorkout` flag.
+     The daily heart rate range and average use individual samples. The last
+     sample time shows how recent those readings are. A workout can arrive
+     with its own heart rate statistics before the individual samples sync.
 
 ## Commands
 

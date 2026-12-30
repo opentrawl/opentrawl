@@ -268,6 +268,7 @@ type dailySampleMetricAggregate struct {
 	minValue            sql.NullFloat64
 	maxValue            sql.NullFloat64
 	totalDuration       int64
+	lastSampleTime      time.Time
 	coveredByStatistics bool
 }
 
@@ -312,7 +313,14 @@ func readDailyAggregatesForMetricTypes(
 		}
 	}
 	rows, err := db.QueryContext(ctx, `
-    SELECT calendar_date, healthkit_type, unit, sample_count, sum_value, average_value, minimum_value, maximum_value, total_seconds, `+healthStatisticsCoverDailySamples+`
+    SELECT calendar_date, healthkit_type, unit, sample_count, sum_value, average_value, minimum_value, maximum_value, total_seconds,
+      newest_start_unix,
+      CASE WHEN healthkit_type='HKQuantityTypeIdentifierHeartRate' THEN (
+        SELECT utc_offset_seconds FROM health_samples s
+        WHERE s.healthkit_type=health_daily_samples.healthkit_type
+          AND s.start_unix=health_daily_samples.newest_start_unix
+          AND s.calendar_date=health_daily_samples.calendar_date LIMIT 1
+      ) END, `+healthStatisticsCoverDailySamples+`
     FROM health_daily_samples WHERE `+predicate, args...)
 	if err != nil {
 		return nil, err
@@ -321,6 +329,8 @@ func readDailyAggregatesForMetricTypes(
 	var out []dailySampleMetricAggregate
 	for rows.Next() {
 		var row dailySampleMetricAggregate
+		var newestStartUnix int64
+		var offsetSeconds sql.NullInt32
 		if err := rows.Scan(
 			&row.calendarDate,
 			&row.healthkitType,
@@ -331,9 +341,14 @@ func readDailyAggregatesForMetricTypes(
 			&row.minValue,
 			&row.maxValue,
 			&row.totalDuration,
+			&newestStartUnix,
+			&offsetSeconds,
 			&row.coveredByStatistics,
 		); err != nil {
 			return nil, err
+		}
+		if offsetSeconds.Valid {
+			row.lastSampleTime = time.Unix(newestStartUnix, 0).In(time.FixedZone("", int(offsetSeconds.Int32)))
 		}
 		out = append(out, row)
 	}
@@ -541,6 +556,14 @@ func readDailyAggregatesWithAuthoritativeMetrics(
 }
 
 func formatDailyMetricAggregateValue(agg dailySampleMetricAggregate) string {
+	text := formatDailyMetricMeasurement(agg)
+	if !agg.lastSampleTime.IsZero() {
+		text += " · last sample " + agg.lastSampleTime.Format("15:04 -07:00")
+	}
+	return text
+}
+
+func formatDailyMetricMeasurement(agg dailySampleMetricAggregate) string {
 	desc := describeHealthMetricType(agg.healthkitType)
 	unit := normalizeMetricDisplayUnit(agg.healthkitType, agg.unit)
 
