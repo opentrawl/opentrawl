@@ -227,11 +227,38 @@ public final class MobileAppStore {
     private var lastNetworkInterfaces = Set<NWInterface.InterfaceType>()
     private var lastNetworkWasExpensive = false
     public private(set) var mobileLogProgress: [MobileIngestSource: Trawl_App_MobileLogProgress] = [:]
+    private enum HealthSyncTimeBudget {
+        case bounded(Duration)
+        case unlimited
+
+        init(_ timeBudget: Duration?) {
+            if let timeBudget { self = .bounded(timeBudget) } else { self = .unlimited }
+        }
+
+        var duration: Duration? {
+            switch self {
+            case .bounded(let duration): duration
+            case .unlimited: nil
+            }
+        }
+
+        func isWider(than other: Self) -> Bool {
+            switch (self, other) {
+            case (_, .unlimited): false
+            case (.unlimited, .bounded): true
+            case let (.bounded(lhs), .bounded(rhs)): lhs > rhs
+            }
+        }
+
+        func merged(with other: Self) -> Self {
+            other.isWider(than: self) ? other : self
+        }
+    }
+
     private var progressTask: Task<Void, Never>?
-    private var healthCollectionRequested = false
-    private var activeHealthSyncBudget: Duration?
-    private var pendingHealthSyncBudget: Duration??
-    private var pendingHealthReconcileFullDailyHistory = false
+    private var activeHealthSyncBudget: HealthSyncTimeBudget?
+    private var queuedHealthSyncBudget: HealthSyncTimeBudget?
+    private var queuedHealthReconcileFullDailyHistory = false
     private var historyPausedForUpload = false
     private var healthObserverCompletions: [() -> Void] = []
 
@@ -896,10 +923,9 @@ public final class MobileAppStore {
         #endif
     }
 
-    private static func isWiderHealthSyncBudget(_ requested: Duration?, than current: Duration?) -> Bool {
-        guard let current else { return false }
-        guard let requested else { return true }
-        return requested > current
+    private func queueFollowUpHealthSync(_ budget: HealthSyncTimeBudget, reconcileFullDailyHistory: Bool) {
+        queuedHealthReconcileFullDailyHistory = queuedHealthReconcileFullDailyHistory || reconcileFullDailyHistory
+        queuedHealthSyncBudget = queuedHealthSyncBudget?.merged(with: budget) ?? budget
     }
 
     public func syncHealthToHome(
@@ -912,40 +938,28 @@ public final class MobileAppStore {
             return
         }
         guard isHealthPushEnabled else { return }
-        if isHealthSyncRunning {
-            if reconcileFullDailyHistory || Self.isWiderHealthSyncBudget(timeBudget, than: activeHealthSyncBudget) {
-                healthCollectionRequested = true
-                pendingHealthReconcileFullDailyHistory = pendingHealthReconcileFullDailyHistory || reconcileFullDailyHistory
-                if let queued = pendingHealthSyncBudget {
-                    if Self.isWiderHealthSyncBudget(timeBudget, than: queued) {
-                        pendingHealthSyncBudget = .some(timeBudget)
-                    }
-                } else {
-                    pendingHealthSyncBudget = .some(timeBudget)
-                }
+        let requestedBudget = HealthSyncTimeBudget(timeBudget)
+        if let activeHealthSyncBudget {
+            if reconcileFullDailyHistory || requestedBudget.isWider(than: activeHealthSyncBudget) {
+                queueFollowUpHealthSync(requestedBudget, reconcileFullDailyHistory: reconcileFullDailyHistory)
             }
             return
         }
 
         isHealthSyncRunning = true
-        activeHealthSyncBudget = timeBudget
+        activeHealthSyncBudget = requestedBudget
         historyPausedForUpload = false
         healthSyncError = nil
         setHealthWaitingForUnlock(false)
         defer {
             isHealthSyncRunning = false
             activeHealthSyncBudget = nil
-            if healthCollectionRequested {
-                healthCollectionRequested = false
-                let nextBudget = pendingHealthSyncBudget
-                let nextReconcile = pendingHealthReconcileFullDailyHistory
-                pendingHealthSyncBudget = nil
-                pendingHealthReconcileFullDailyHistory = false
+            if let nextBudget = queuedHealthSyncBudget {
+                let nextReconcile = queuedHealthReconcileFullDailyHistory
+                queuedHealthSyncBudget = nil
+                queuedHealthReconcileFullDailyHistory = false
                 Task {
-                    await self.processHealthChanges(
-                        requestedBudget: nextBudget,
-                        reconcileFullDailyHistory: nextReconcile
-                    )
+                    await self.runQueuedHealthSync(nextBudget, reconcileFullDailyHistory: nextReconcile)
                 }
             } else {
                 resumeHistoryIfReady()
@@ -988,35 +1002,23 @@ public final class MobileAppStore {
 
     // Coalesce notifications arriving during a read into one subsequent pass.
     // HealthKit completion refers to collection, independent of network delivery.
-    private func processHealthChanges(
-        requestedBudget: Duration?? = nil,
-        reconcileFullDailyHistory: Bool = false
-    ) async {
+    private func processHealthChanges() async {
+        let budget = HealthSyncTimeBudget(MobileLogUploads.isInBackground ? .seconds(20) : .seconds(30))
         if isHealthSyncRunning {
-            healthCollectionRequested = true
-            pendingHealthReconcileFullDailyHistory = pendingHealthReconcileFullDailyHistory || reconcileFullDailyHistory
-            if let requestedBudget {
-                if let queued = pendingHealthSyncBudget {
-                    if Self.isWiderHealthSyncBudget(requestedBudget, than: queued) {
-                        pendingHealthSyncBudget = .some(requestedBudget)
-                    }
-                } else {
-                    pendingHealthSyncBudget = .some(requestedBudget)
-                }
-            }
+            queueFollowUpHealthSync(budget, reconcileFullDailyHistory: false)
             return
         }
+        await runQueuedHealthSync(budget, reconcileFullDailyHistory: false)
+    }
+
+    private func runQueuedHealthSync(
+        _ budget: HealthSyncTimeBudget,
+        reconcileFullDailyHistory: Bool
+    ) async {
         let completions = healthObserverCompletions
         healthObserverCompletions.removeAll()
-        let defaultBudget: Duration = MobileLogUploads.isInBackground ? .seconds(20) : .seconds(30)
-        let effectiveBudget: Duration?
-        if let requestedBudget {
-            effectiveBudget = requestedBudget
-        } else {
-            effectiveBudget = defaultBudget
-        }
         await syncHealthToHome(
-            timeBudget: effectiveBudget,
+            timeBudget: budget.duration,
             reconcileFullDailyHistory: reconcileFullDailyHistory
         )
         for completion in completions { completion() }

@@ -42,8 +42,6 @@ public struct HealthKitExportCollector: Sendable {
     private static let dailyHistoryDays = 3650
     private static let maximumPendingBatchesForBackfill = 64
     public static let resumeHistoryBelowPendingBatchCount = maximumPendingBatchesForBackfill / 2
-    private static let maximumRecordsPerUploadedBatch = 4_000
-    private static let maximumEstimatedBytesPerUploadedBatch = 3_500_000
 
     public init(healthStore: HKHealthStore, deviceName: String) {
         self.healthStore = healthStore
@@ -349,16 +347,16 @@ public struct HealthKitExportCollector: Sendable {
                 historicalRecordsSinceFlush += records
                 historicalBytesSinceFlush += bytes
                 hasUnflushedHistorical = true
-                if historicalRecordsSinceFlush >= Self.maximumRecordsPerUploadedBatch
-                    || historicalBytesSinceFlush >= Self.maximumEstimatedBytesPerUploadedBatch {
+                if historicalRecordsSinceFlush >= MobileIngestLog.maximumHealthBatchRecordCount
+                    || historicalBytesSinceFlush >= MobileIngestLog.maximumHealthBatchByteCount {
                     try await flushStagedLane(true, notifyDrain: true)
                 }
             } else {
                 liveRecordsSinceFlush += records
                 liveBytesSinceFlush += bytes
                 hasUnflushedLive = true
-                if liveRecordsSinceFlush >= Self.maximumRecordsPerUploadedBatch
-                    || liveBytesSinceFlush >= Self.maximumEstimatedBytesPerUploadedBatch {
+                if liveRecordsSinceFlush >= MobileIngestLog.maximumHealthBatchRecordCount
+                    || liveBytesSinceFlush >= MobileIngestLog.maximumHealthBatchByteCount {
                     try await flushStagedLane(false, notifyDrain: true)
                 }
             }
@@ -466,7 +464,7 @@ public struct HealthKitExportCollector: Sendable {
             } else {
                 try await anchorStore.saveAnchorData(encoded, forTypeIdentifier: identifier)
             }
-            return page.addedSamples.count + page.deletedObjects.count >= Self.maximumRecordsPerUploadedBatch
+            return page.addedSamples.count + page.deletedObjects.count >= MobileIngestLog.maximumHealthBatchRecordCount
         }
 
         do {
@@ -576,7 +574,7 @@ public struct HealthKitExportCollector: Sendable {
         recent: HealthKitCollectionSchedule.RecentQuery?
     ) async throws -> (HKAnchoredObjectQueryDescriptor<HKSample>.Result, HealthKitCollectionSchedule.RecentQuery?) {
         func query(
-            anchorData: Data?, startDate: Date? = nil, limit: Int = Self.maximumRecordsPerUploadedBatch
+            anchorData: Data?, startDate: Date? = nil, limit: Int = MobileIngestLog.maximumHealthBatchRecordCount
         ) async throws -> HKAnchoredObjectQueryDescriptor<HKSample>.Result {
             let anchor = try anchorData.map(Self.decodeAnchor)
             let predicate = startDate.map { HKQuery.predicateForSamples(withStart: $0, end: nil) }
@@ -587,7 +585,7 @@ public struct HealthKitExportCollector: Sendable {
 
         if historical || recent == nil {
             let anchor = try await anchorStore.readAnchorData(forTypeIdentifier: type.identifier)
-            let limit = !historical && anchor == nil ? 1 : Self.maximumRecordsPerUploadedBatch
+            let limit = !historical && anchor == nil ? 1 : MobileIngestLog.maximumHealthBatchRecordCount
             let page = try await query(anchorData: anchor, limit: limit)
             if historical || page.addedSamples.count + page.deletedObjects.count < limit {
                 return (page, nil)
@@ -787,7 +785,8 @@ public struct HealthKitExportCollector: Sendable {
 
         func flushIfNeeded(force: Bool = false) {
             guard currentCount > 0 else { return }
-            if force || currentCount >= Self.maximumRecordsPerUploadedBatch || estimatedBytes >= Self.maximumEstimatedBytesPerUploadedBatch {
+            if force || currentCount >= MobileIngestLog.maximumHealthBatchRecordCount
+                || estimatedBytes >= MobileIngestLog.maximumHealthBatchByteCount {
                 result.append(current)
                 current = newEmptyBatch()
                 currentCount = 0

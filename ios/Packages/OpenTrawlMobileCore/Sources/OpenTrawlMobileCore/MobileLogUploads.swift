@@ -31,7 +31,7 @@ public enum MobileLogUploads {
 
     private static let appIdentifier = "org.opentrawl.ios.ingest"
     private static let shareIdentifier = "org.opentrawl.ios.share.ingest"
-    private static let maximumBackgroundDirectUploadBytes = 4 * 1024 * 1024
+    private static let maximumBackgroundDirectHealthUploadBytes = 4 * 1024 * 1024
     private static let inExtension = OpenTrawlSharedContainer.inShareExtension
     private static var direct: URLSession?
     private static var background: URLSession?
@@ -189,14 +189,15 @@ public enum MobileLogUploads {
                     if task.state == .suspended { task.resume() }
                     return
                 }
-                if !requiresSystemTransfer, !inExtension, canUploadDirectlyInBackground(head.fileURL),
+                let allowsDirect = allowsBackgroundDirectUpload(stream: stream, fileURL: head.fileURL)
+                if !requiresSystemTransfer, !inExtension, allowsDirect,
                    startDirectUpload(stream, head: head, description: description, daemon: session, request: request) {
                     return
                 }
-                if isInBackground, !inExtension {
+                if isInBackground, !inExtension, stream.source == .health || allowsDirect {
                     let reason = requiresSystemTransfer
                         ? "scheduled-task"
-                        : (canUploadDirectlyInBackground(head.fileURL) ? "no-bg-time" : "large-file")
+                        : (allowsDirect ? "no-bg-time" : "large-file")
                     onDiagnostic?(
                         stream.source.rawValue,
                         "queued background transfer seq=\(head.sequenceNumber) historical=\(stream.historical) reason=\(reason)"
@@ -212,9 +213,16 @@ public enum MobileLogUploads {
         }
     }
 
-    private static func canUploadDirectlyInBackground(_ fileURL: URL) -> Bool {
-        guard let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { return false }
-        return size <= maximumBackgroundDirectUploadBytes
+    private static func allowsBackgroundDirectUpload(stream: Stream, fileURL: URL) -> Bool {
+        switch stream.source {
+        case .location, .reminders:
+            return true
+        case .health:
+            guard let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { return false }
+            return size <= maximumBackgroundDirectHealthUploadBytes
+        case .inbox:
+            return false
+        }
     }
 
     // Called only after checking daemon ownership of this exact file.
@@ -223,7 +231,7 @@ public enum MobileLogUploads {
         _ stream: Stream, head: PendingMobileUpload, description: String, daemon: URLSession, request: URLRequest
     ) -> Bool {
         var directRequest = request
-        directRequest.timeoutInterval = 15
+        directRequest.timeoutInterval = stream.source == .health ? 15 : 8
         let task = uploadTask(session(identifier: nil), request: directRequest, file: head.fileURL,
                               description: description, stream: stream)
         guard let end = beginUploadTime?({

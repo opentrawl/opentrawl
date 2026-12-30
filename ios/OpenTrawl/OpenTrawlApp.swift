@@ -91,12 +91,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 expire()
                 end()
             }
-            guard identifier != .invalid else { return nil }
-            if application.applicationState == .background, application.backgroundTimeRemaining < 6 {
-                end()
-                return nil
-            }
-            return end
+            return identifier == .invalid ? nil : end
         }
         MobileLogUploads.onChange = { [weak self] shareEvent in
             await self?.store.mobileUploadFinished(shareEvent: shareEvent)

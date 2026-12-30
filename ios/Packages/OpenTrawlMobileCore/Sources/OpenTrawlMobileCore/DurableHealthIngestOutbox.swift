@@ -70,18 +70,12 @@ public actor DurableHealthIngestOutbox {
     }
 
     @discardableResult
-    public func enqueue(_ rawBatch: Trawl_Health_HealthKitExportBatch, historical: Bool = false) throws -> String {
-        var batch = rawBatch
-        if batch.clientBatchIdentifier.isEmpty {
-            batch.clientBatchIdentifier = "ios-\(UUID().uuidString.lowercased())"
-        }
-        _ = try log.stageHealthExportBatch(batch, historical: historical, readyForUpload: true)
-        return batch.clientBatchIdentifier
-    }
-
-    @discardableResult
-    public func stage(_ rawBatch: Trawl_Health_HealthKitExportBatch, historical: Bool = false) throws -> Int {
-        try log.stageHealthExportBatch(rawBatch, historical: historical, readyForUpload: false)
+    public func stage(
+        _ rawBatch: Trawl_Health_HealthKitExportBatch,
+        historical: Bool = false,
+        readyForUpload: Bool = false
+    ) throws -> Int {
+        try log.stageHealthExportBatch(rawBatch, historical: historical, readyForUpload: readyForUpload)
     }
 
     public func markReadyForUpload(historical: Bool? = nil) throws {
