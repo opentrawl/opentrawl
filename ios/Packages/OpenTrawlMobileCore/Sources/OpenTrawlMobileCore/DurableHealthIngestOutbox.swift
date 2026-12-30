@@ -75,12 +75,17 @@ public actor DurableHealthIngestOutbox {
         if batch.clientBatchIdentifier.isEmpty {
             batch.clientBatchIdentifier = "ios-\(UUID().uuidString.lowercased())"
         }
-        let count = batch.samples.count + batch.workouts.count + batch.sleepSessions.count
-            + batch.dailyMetrics.count + batch.activitySummaries.count + batch.electrocardiograms.count
-            + batch.correlations.count + batch.audiograms.count + batch.clinicalRecords.count
-            + batch.deletedHealthkitSampleUuids.count
-        try log.append(batch, itemCount: count, historical: historical)
+        _ = try log.stageHealthExportBatch(batch, historical: historical, readyForUpload: true)
         return batch.clientBatchIdentifier
+    }
+
+    @discardableResult
+    public func stage(_ rawBatch: Trawl_Health_HealthKitExportBatch, historical: Bool = false) throws -> Int {
+        try log.stageHealthExportBatch(rawBatch, historical: historical, readyForUpload: false)
+    }
+
+    public func markReadyForUpload(historical: Bool? = nil) throws {
+        try log.markStagedHealthExportBatchesReady(historical: historical)
     }
 
     public func currentSummary() -> HealthIngestDeliverySummary {

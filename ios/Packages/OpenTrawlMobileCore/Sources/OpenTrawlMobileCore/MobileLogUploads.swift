@@ -13,6 +13,7 @@ public enum MobileLogUploads {
     public typealias EndUploadTime = @MainActor () -> Void
     public static var beginUploadTime: (@MainActor (_ expire: @escaping @MainActor () -> Void) -> EndUploadTime?)?
     public static var onChange: (@MainActor (_ shareEvent: Bool) async -> Void)?
+    public static var onDiagnostic: (@MainActor (_ category: String, _ message: String) -> Void)?
     public static var isInBackground = true {
         didSet {
             if !isInBackground {
@@ -30,6 +31,7 @@ public enum MobileLogUploads {
 
     private static let appIdentifier = "org.opentrawl.ios.ingest"
     private static let shareIdentifier = "org.opentrawl.ios.share.ingest"
+    private static let maximumBackgroundDirectUploadBytes = 4 * 1024 * 1024
     private static let inExtension = OpenTrawlSharedContainer.inShareExtension
     private static var direct: URLSession?
     private static var background: URLSession?
@@ -187,9 +189,18 @@ public enum MobileLogUploads {
                     if task.state == .suspended { task.resume() }
                     return
                 }
-                if !requiresSystemTransfer, !inExtension, stream.source == .location || stream.source == .reminders,
+                if !requiresSystemTransfer, !inExtension, canUploadDirectlyInBackground(head.fileURL),
                    startDirectUpload(stream, head: head, description: description, daemon: session, request: request) {
                     return
+                }
+                if isInBackground, !inExtension {
+                    let reason = requiresSystemTransfer
+                        ? "scheduled-task"
+                        : (canUploadDirectlyInBackground(head.fileURL) ? "no-bg-time" : "large-file")
+                    onDiagnostic?(
+                        stream.source.rawValue,
+                        "queued background transfer seq=\(head.sequenceNumber) historical=\(stream.historical) reason=\(reason)"
+                    )
                 }
                 uploadTask(session, request: request, file: head.fileURL, description: description, stream: stream).resume()
             } catch {
@@ -201,19 +212,28 @@ public enum MobileLogUploads {
         }
     }
 
+    private static func canUploadDirectlyInBackground(_ fileURL: URL) -> Bool {
+        guard let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { return false }
+        return size <= maximumBackgroundDirectUploadBytes
+    }
+
     // Called only after checking daemon ownership of this exact file.
     // Expiration must submit the immutable head before UIKit ends our time.
     private static func startDirectUpload(
         _ stream: Stream, head: PendingMobileUpload, description: String, daemon: URLSession, request: URLRequest
     ) -> Bool {
         var directRequest = request
-        directRequest.timeoutInterval = 8
+        directRequest.timeoutInterval = 15
         let task = uploadTask(session(identifier: nil), request: directRequest, file: head.fileURL,
                               description: description, stream: stream)
         guard let end = beginUploadTime?({
             guard directUploads[stream]?.task === task, task.state == .running else { return }
             directUploads.removeValue(forKey: stream)
             task.cancel()
+            onDiagnostic?(
+                stream.source.rawValue,
+                "handed off upload seq=\(head.sequenceNumber) historical=\(stream.historical) to background session on expiration"
+            )
             uploadTask(daemon, request: request, file: head.fileURL, description: description, stream: stream).resume()
         }) else {
             task.cancel()
@@ -349,6 +369,12 @@ public enum MobileLogUploads {
                     }
                 }
                 await retryIfTransient(error, stream: stream)
+                let mode = session === direct ? "direct" : (session === share ? "share" : "background")
+                let nsError = error as NSError
+                onDiagnostic?(
+                    stream.source.rawValue,
+                    "upload failed mode=\(mode) historical=\(stream.historical) error=\(nsError.domain)#\(nsError.code)"
+                )
                 throw error
             }
             guard session === direct || session === background || session === share else { return }

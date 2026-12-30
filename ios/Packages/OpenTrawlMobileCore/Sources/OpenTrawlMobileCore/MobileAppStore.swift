@@ -229,6 +229,9 @@ public final class MobileAppStore {
     public private(set) var mobileLogProgress: [MobileIngestSource: Trawl_App_MobileLogProgress] = [:]
     private var progressTask: Task<Void, Never>?
     private var healthCollectionRequested = false
+    private var activeHealthSyncBudget: Duration?
+    private var pendingHealthSyncBudget: Duration??
+    private var pendingHealthReconcileFullDailyHistory = false
     private var historyPausedForUpload = false
     private var healthObserverCompletions: [() -> Void] = []
 
@@ -830,8 +833,14 @@ public final class MobileAppStore {
 
     public func resumeLocationTracking() {
         #if canImport(CoreLocation) && os(iOS)
-        if isLocationTrackingEnabled { locationCollector?.configure(enabled: true) }
+        if isLocationTrackingEnabled { locationCollector?.handleApplicationDidBecomeActive() }
         #endif
+    }
+
+    public func recordDiagnostic(category: String, message: String) {
+        guard !isSamplePreviewStore else { return }
+        let log = diagnosticLog
+        Task { await log.record(category: category, message: message) }
     }
 
     public func flushPendingLocationBatches() async {
@@ -862,6 +871,9 @@ public final class MobileAppStore {
             await refreshOutboxSummary()
             return
         }
+        if !isHealthSyncRunning {
+            try? await healthOutbox.markReadyForUpload()
+        }
         healthDeliverySummary = await healthOutbox.drain(using: transport)
     }
 
@@ -884,6 +896,12 @@ public final class MobileAppStore {
         #endif
     }
 
+    private static func isWiderHealthSyncBudget(_ requested: Duration?, than current: Duration?) -> Bool {
+        guard let current else { return false }
+        guard let requested else { return true }
+        return requested > current
+    }
+
     public func syncHealthToHome(
         timeBudget: Duration? = nil,
         reconcileFullDailyHistory: Bool = false
@@ -893,17 +911,42 @@ public final class MobileAppStore {
             healthSyncError = "Apple Health storage is unavailable."
             return
         }
-        guard isHealthPushEnabled, !isHealthSyncRunning else { return }
+        guard isHealthPushEnabled else { return }
+        if isHealthSyncRunning {
+            if reconcileFullDailyHistory || Self.isWiderHealthSyncBudget(timeBudget, than: activeHealthSyncBudget) {
+                healthCollectionRequested = true
+                pendingHealthReconcileFullDailyHistory = pendingHealthReconcileFullDailyHistory || reconcileFullDailyHistory
+                if let queued = pendingHealthSyncBudget {
+                    if Self.isWiderHealthSyncBudget(timeBudget, than: queued) {
+                        pendingHealthSyncBudget = .some(timeBudget)
+                    }
+                } else {
+                    pendingHealthSyncBudget = .some(timeBudget)
+                }
+            }
+            return
+        }
 
         isHealthSyncRunning = true
+        activeHealthSyncBudget = timeBudget
         historyPausedForUpload = false
         healthSyncError = nil
         setHealthWaitingForUnlock(false)
         defer {
             isHealthSyncRunning = false
+            activeHealthSyncBudget = nil
             if healthCollectionRequested {
                 healthCollectionRequested = false
-                Task { await self.processHealthChanges() }
+                let nextBudget = pendingHealthSyncBudget
+                let nextReconcile = pendingHealthReconcileFullDailyHistory
+                pendingHealthSyncBudget = nil
+                pendingHealthReconcileFullDailyHistory = false
+                Task {
+                    await self.processHealthChanges(
+                        requestedBudget: nextBudget,
+                        reconcileFullDailyHistory: nextReconcile
+                    )
+                }
             } else {
                 resumeHistoryIfReady()
             }
@@ -945,14 +988,37 @@ public final class MobileAppStore {
 
     // Coalesce notifications arriving during a read into one subsequent pass.
     // HealthKit completion refers to collection, independent of network delivery.
-    private func processHealthChanges() async {
+    private func processHealthChanges(
+        requestedBudget: Duration?? = nil,
+        reconcileFullDailyHistory: Bool = false
+    ) async {
         if isHealthSyncRunning {
             healthCollectionRequested = true
+            pendingHealthReconcileFullDailyHistory = pendingHealthReconcileFullDailyHistory || reconcileFullDailyHistory
+            if let requestedBudget {
+                if let queued = pendingHealthSyncBudget {
+                    if Self.isWiderHealthSyncBudget(requestedBudget, than: queued) {
+                        pendingHealthSyncBudget = .some(requestedBudget)
+                    }
+                } else {
+                    pendingHealthSyncBudget = .some(requestedBudget)
+                }
+            }
             return
         }
         let completions = healthObserverCompletions
         healthObserverCompletions.removeAll()
-        await syncHealthToHome(timeBudget: .seconds(20))
+        let defaultBudget: Duration = MobileLogUploads.isInBackground ? .seconds(20) : .seconds(30)
+        let effectiveBudget: Duration?
+        if let requestedBudget {
+            effectiveBudget = requestedBudget
+        } else {
+            effectiveBudget = defaultBudget
+        }
+        await syncHealthToHome(
+            timeBudget: effectiveBudget,
+            reconcileFullDailyHistory: reconcileFullDailyHistory
+        )
         for completion in completions { completion() }
     }
 

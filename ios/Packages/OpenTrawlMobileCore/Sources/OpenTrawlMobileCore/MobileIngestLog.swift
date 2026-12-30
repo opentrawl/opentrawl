@@ -42,12 +42,22 @@ struct PendingMobileUpload: Sendable {
 /// Each source has its own queue. SQLite serialises the app, Shortcuts and
 /// extension. A published file is immutable until its receipt commits.
 struct MobileIngestLog: Sendable {
+    static let maximumPackedHealthRecords = 4_000
+    static let maximumPackedHealthBytes = 3_500_000
+
     let source: MobileIngestSource
     let rootDirectory: URL?
 
     init(source: MobileIngestSource, rootDirectory: URL? = nil) {
         self.source = source
         self.rootDirectory = rootDirectory
+    }
+
+    static func healthRecordCount(in batch: Trawl_Health_HealthKitExportBatch) -> Int {
+        batch.samples.count + batch.workouts.count + batch.sleepSessions.count
+            + batch.dailyMetrics.count + batch.activitySummaries.count + batch.electrocardiograms.count
+            + batch.correlations.count + batch.audiograms.count + batch.clinicalRecords.count
+            + batch.deletedHealthkitSampleUuids.count
     }
 
     private func open() throws -> MobileLogDatabase {
@@ -121,14 +131,46 @@ struct MobileIngestLog: Sendable {
             """)
     }
 
+    func stageHealthExportBatch(
+        _ batch: Trawl_Health_HealthKitExportBatch,
+        historical: Bool,
+        readyForUpload: Bool = false
+    ) throws -> Int {
+        guard source == .health else { throw TrawlClientError.invalidProtobuf }
+        return try open().stageHealthExportBatch(
+            batch,
+            historical: historical,
+            archive: OpenTrawlSharedContainer.pairedArchiveURL(),
+            readyForUpload: readyForUpload
+        )
+    }
+
+    func markStagedHealthExportBatchesReady(historical: Bool? = nil) throws {
+        guard source == .health else { return }
+        let database = try open()
+        let lanes = historical.map { [$0] } ?? [false, true]
+        for lane in lanes {
+            let flag = lane ? 1 : 0
+            try database.execute("""
+                UPDATE staged_health_export_batches SET flush_through = 1
+                WHERE id = (SELECT max(id) FROM staged_health_export_batches WHERE historical = \(flag))
+                """)
+        }
+    }
+
     func pendingUpload(historical: Bool, archive: URL) async throws -> PendingMobileUpload? {
         let database = try open()
         do {
             return try database.transaction {
                 try database.bind(to: archive)
                 if let pending = try database.next(historical: historical) { return pending }
-                guard source == .location, !historical else { return nil }
-                return try database.publishLocationObservations(archive: archive)
+                if source == .location, !historical {
+                    return try database.publishLocationObservations(archive: archive)
+                }
+                if source == .health {
+                    return try database.publishStagedHealthExportBatches(historical: historical, archive: archive)
+                }
+                return nil
             }
         } catch MobileLogError.differentArchive {
             if let head = try database.next(historical: historical) {
@@ -205,6 +247,7 @@ struct MobileIngestLog: Sendable {
     func summary() throws -> MobileDeliveryTotals {
         let database = try open()
         let paired = OpenTrawlSharedContainer.pairedArchiveURL()?.absoluteString
+        let stagedHealth = try source == .health ? database.stagedHealthSummary() : (batches: 0, items: 0, archive: nil)
         return try database.read("""
             SELECT count(p.items), coalesce(sum(p.items),0) +
                    (SELECT coalesce(sum(items),0) FROM location_observations),
@@ -215,12 +258,19 @@ struct MobileIngestLog: Sendable {
                        (SELECT archive FROM location_observations ORDER BY id LIMIT 1) END
             FROM writer w LEFT JOIN pending p ON true
             """) { row in
-            let archive = sqlite3_column_text(row, 10).map { String(cString: $0) }
-            let mismatch = source == .location && sqlite3_column_int64(row, 1) > 0
+            let publishedPendingBatches = Int(sqlite3_column_int64(row, 0))
+            let pendingBatches = publishedPendingBatches + stagedHealth.batches
+            let pendingItems = Int(sqlite3_column_int64(row, 1)) + stagedHealth.items
+            let locationOrWriterArchive = sqlite3_column_text(row, 10).map { String(cString: $0) }
+            let archive = publishedPendingBatches > 0
+                ? locationOrWriterArchive
+                : (source == .health ? stagedHealth.archive : locationOrWriterArchive)
+            let hasStagedOrPending = pendingBatches > 0 || pendingItems > 0
+            let mismatch = (source == .location || source == .health) && hasStagedOrPending
                 && archive != nil && paired != nil && archive != paired
             return MobileDeliveryTotals(
-                pendingBatches: Int(sqlite3_column_int64(row, 0)),
-                pendingItems: Int(sqlite3_column_int64(row, 1)),
+                pendingBatches: pendingBatches,
+                pendingItems: pendingItems,
                 uploadedBatches: Int(sqlite3_column_int64(row, 2)),
                 uploadedItems: Int(sqlite3_column_int64(row, 3)),
                 workouts: Int(sqlite3_column_int64(row, 4)),
@@ -274,6 +324,10 @@ private final class MobileLogDatabase {
                 id INTEGER PRIMARY KEY, payload BLOB NOT NULL, items INTEGER NOT NULL,
                 archive TEXT, flush_through INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS staged_health_export_batches (
+                id INTEGER PRIMARY KEY, historical INTEGER NOT NULL, payload BLOB NOT NULL,
+                items INTEGER NOT NULL, archive TEXT, flush_through INTEGER NOT NULL DEFAULT 0
+            );
             CREATE TABLE IF NOT EXISTS pending (
                 historical INTEGER NOT NULL, sequence_number INTEGER NOT NULL,
                 batch_identifier TEXT NOT NULL UNIQUE, items INTEGER NOT NULL,
@@ -293,11 +347,38 @@ private final class MobileLogDatabase {
             try execute("UPDATE writer SET archive = ?", text: archive.absoluteString)
             return
         }
-        guard try next(historical: false) == nil, try next(historical: true) == nil else {
+        guard try next(historical: false) == nil,
+              try next(historical: true) == nil,
+              try !hasStagedRowsBoundToAnotherArchive(archive) else {
             throw MobileLogError.differentArchive
         }
         try execute("INSERT OR REPLACE INTO writer(id, writer_id) VALUES(1, lower(hex(randomblob(16))))")
         if let archive { try execute("UPDATE writer SET archive = ?", text: archive.absoluteString) }
+    }
+
+    private func hasStagedRowsBoundToAnotherArchive(_ target: URL?) throws -> Bool {
+        let targetString = target?.absoluteString
+        let sql: String
+        if targetString == nil {
+            sql = """
+                SELECT EXISTS(SELECT 1 FROM location_observations WHERE archive IS NOT NULL)
+                    OR EXISTS(SELECT 1 FROM staged_health_export_batches WHERE archive IS NOT NULL)
+                """
+            return try read(sql) { sqlite3_column_int($0, 0) != 0 }
+        }
+        sql = """
+            SELECT EXISTS(SELECT 1 FROM location_observations WHERE archive IS NOT NULL AND archive != ?)
+                OR EXISTS(SELECT 1 FROM staged_health_export_batches WHERE archive IS NOT NULL AND archive != ?)
+            """
+        return try (targetString ?? "").withCString { address in
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 1, address, -1, nil) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 2, address, -1, nil) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_ROW else { throw databaseError }
+            return sqlite3_column_int(statement, 0) != 0
+        }
     }
 
     func publish<Batch: MobileIngestBatch>(_ original: Batch, itemCount: Int, historical: Bool) throws {
@@ -390,6 +471,143 @@ private final class MobileLogDatabase {
         try publish(batch, itemCount: batch.points.count + batch.visits.count, historical: false)
         try execute("DELETE FROM location_observations WHERE id <= \(lastID)")
         return try next(historical: false)
+    }
+
+    func stageHealthExportBatch(
+        _ batch: Trawl_Health_HealthKitExportBatch,
+        historical: Bool,
+        archive: URL?,
+        readyForUpload: Bool
+    ) throws -> Int {
+        let items = MobileIngestLog.healthRecordCount(in: batch)
+        guard items > 0 || batch.hasStatisticsWindow else { return 0 }
+        var staged = batch
+        staged.clearLogPosition()
+        staged.clientBatchIdentifier = ""
+        let payload = try staged.serializedData()
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let insert = """
+            INSERT INTO staged_health_export_batches(historical, payload, items, archive, flush_through)
+            VALUES (?, ?, ?, nullif(?, ''), ?)
+            """
+        try (archive?.absoluteString ?? "").withCString { address in
+            try payload.withUnsafeBytes { bytes in
+                guard sqlite3_prepare_v2(connection, insert, -1, &statement, nil) == SQLITE_OK,
+                      sqlite3_bind_int(statement, 1, historical ? 1 : 0) == SQLITE_OK,
+                      sqlite3_bind_blob(statement, 2, bytes.baseAddress, Int32(bytes.count), nil) == SQLITE_OK,
+                      sqlite3_bind_int64(statement, 3, Int64(items)) == SQLITE_OK,
+                      sqlite3_bind_text(statement, 4, address, -1, nil) == SQLITE_OK,
+                      sqlite3_bind_int(statement, 5, readyForUpload ? 1 : 0) == SQLITE_OK,
+                      sqlite3_step(statement) == SQLITE_DONE else { throw databaseError }
+            }
+        }
+        return payload.count
+    }
+
+    func stagedHealthSummary() throws -> (batches: Int, items: Int, archive: String?) {
+        var batches = 0
+        var items = 0
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let query = """
+            SELECT count(*), coalesce(sum(items), 0), coalesce(sum(length(payload)), 0)
+            FROM staged_health_export_batches
+            GROUP BY historical
+            """
+        guard sqlite3_prepare_v2(connection, query, -1, &statement, nil) == SQLITE_OK else { throw databaseError }
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { break }
+            guard step == SQLITE_ROW else { throw databaseError }
+            let rowCount = Int(sqlite3_column_int64(statement, 0))
+            guard rowCount > 0 else { continue }
+            let laneItems = Int(sqlite3_column_int64(statement, 1))
+            let laneBytes = Int(sqlite3_column_int64(statement, 2))
+            let byItems = (laneItems + MobileIngestLog.maximumPackedHealthRecords - 1) / MobileIngestLog.maximumPackedHealthRecords
+            let byBytes = (laneBytes + MobileIngestLog.maximumPackedHealthBytes - 1) / MobileIngestLog.maximumPackedHealthBytes
+            batches += max(1, max(byItems, byBytes))
+            items += laneItems
+        }
+        let archive = try read(
+            "SELECT archive FROM staged_health_export_batches WHERE archive IS NOT NULL ORDER BY id LIMIT 1",
+            empty: .some(nil)
+        ) { row in
+            sqlite3_column_text(row, 0).map { String(cString: $0) }
+        }
+        return (batches, items, archive)
+    }
+
+    // Pack ready HealthKit deltas into one upload up to the batch record and
+    // byte caps so multi-type sweeps do not fragment into dozens of requests.
+    func publishStagedHealthExportBatches(historical: Bool, archive: URL) throws -> PendingMobileUpload? {
+        let lane = historical ? 1 : 0
+        var packed = Trawl_Health_HealthKitExportBatch()
+        var packedItems = 0
+        var packedBytes = 0
+        var lastID: Int64 = 0
+        var hasStatisticsPayload = false
+        do {
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            let select = """
+                SELECT id, payload, items, archive FROM staged_health_export_batches
+                WHERE historical = \(lane)
+                  AND id <= (
+                      SELECT max(id) FROM staged_health_export_batches
+                      WHERE historical = \(lane) AND flush_through = 1
+                  )
+                ORDER BY id
+                """
+            guard sqlite3_prepare_v2(connection, select, -1, &statement, nil) == SQLITE_OK else { throw databaseError }
+            while true {
+                let step = sqlite3_step(statement)
+                if step == SQLITE_DONE { break }
+                guard step == SQLITE_ROW, let bytes = sqlite3_column_blob(statement, 1) else { throw databaseError }
+                if let target = sqlite3_column_text(statement, 3), String(cString: target) != archive.absoluteString {
+                    if lastID == 0 { throw MobileLogError.differentArchive }
+                    break
+                }
+                let payloadLength = Int(sqlite3_column_bytes(statement, 1))
+                let rowItems = Int(sqlite3_column_int64(statement, 2))
+                if lastID != 0,
+                   packedItems + rowItems > MobileIngestLog.maximumPackedHealthRecords
+                    || packedBytes + payloadLength > MobileIngestLog.maximumPackedHealthBytes {
+                    break
+                }
+                let candidate = try Trawl_Health_HealthKitExportBatch(
+                    serializedBytes: Data(bytes: bytes, count: payloadLength)
+                )
+                if lastID != 0, packed.deviceName != candidate.deviceName { break }
+                let candidateHasStatistics = candidate.hasStatisticsWindow || !candidate.dailyMetrics.isEmpty
+                if lastID != 0, hasStatisticsPayload && candidateHasStatistics { break }
+
+                if lastID == 0 { packed.deviceName = candidate.deviceName }
+                packed.workouts.append(contentsOf: candidate.workouts)
+                packed.sleepSessions.append(contentsOf: candidate.sleepSessions)
+                packed.samples.append(contentsOf: candidate.samples)
+                packed.correlations.append(contentsOf: candidate.correlations)
+                packed.activitySummaries.append(contentsOf: candidate.activitySummaries)
+                packed.electrocardiograms.append(contentsOf: candidate.electrocardiograms)
+                packed.audiograms.append(contentsOf: candidate.audiograms)
+                packed.clinicalRecords.append(contentsOf: candidate.clinicalRecords)
+                packed.deletedHealthkitSampleUuids.append(contentsOf: candidate.deletedHealthkitSampleUuids)
+                if candidateHasStatistics {
+                    if candidate.hasStatisticsWindow { packed.statisticsWindow = candidate.statisticsWindow }
+                    packed.dailyMetrics.append(contentsOf: candidate.dailyMetrics)
+                    hasStatisticsPayload = true
+                }
+                lastID = sqlite3_column_int64(statement, 0)
+                packedItems += rowItems
+                packedBytes += payloadLength
+            }
+        }
+        guard lastID > 0 else { return nil }
+        packed.clientBatchIdentifier = "ios-" + UUID().uuidString.lowercased()
+        packed.exportedAt = Google_Protobuf_Timestamp(date: Date())
+        try publish(packed, itemCount: MobileIngestLog.healthRecordCount(in: packed), historical: historical)
+        try execute("DELETE FROM staged_health_export_batches WHERE historical = \(lane) AND id <= \(lastID)")
+        return try next(historical: historical)
     }
 
     func fileURL(writerID: String, historical: Bool, sequenceNumber: UInt64) -> URL {

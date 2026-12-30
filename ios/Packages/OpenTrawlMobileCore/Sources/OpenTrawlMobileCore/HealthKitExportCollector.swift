@@ -316,6 +316,53 @@ public struct HealthKitExportCollector: Sendable {
         try Task.checkCancellation()
         var schedule = try await anchorStore.readSchedule()
         var result = HealthKitCollectionPassResult()
+        var liveRecordsSinceFlush = 0
+        var liveBytesSinceFlush = 0
+        var historicalRecordsSinceFlush = 0
+        var historicalBytesSinceFlush = 0
+        var hasUnflushedLive = false
+        var hasUnflushedHistorical = false
+
+        func flushStagedLane(_ historical: Bool, notifyDrain: Bool) async throws {
+            if historical {
+                guard hasUnflushedHistorical else { return }
+                try await outbox.markReadyForUpload(historical: true)
+                historicalRecordsSinceFlush = 0
+                historicalBytesSinceFlush = 0
+                hasUnflushedHistorical = false
+            } else {
+                guard hasUnflushedLive else { return }
+                try await outbox.markReadyForUpload(historical: false)
+                liveRecordsSinceFlush = 0
+                liveBytesSinceFlush = 0
+                hasUnflushedLive = false
+            }
+            if notifyDrain { await onDrainCheckpoint?() }
+        }
+
+        func stageIntoOutbox(_ batch: Trawl_Health_HealthKitExportBatch, historical: Bool) async throws {
+            let records = MobileIngestLog.healthRecordCount(in: batch)
+            let bytes = try await outbox.stage(batch, historical: historical)
+            guard records > 0 || batch.hasStatisticsWindow else { return }
+            result.spooledBatchCount += 1
+            if historical {
+                historicalRecordsSinceFlush += records
+                historicalBytesSinceFlush += bytes
+                hasUnflushedHistorical = true
+                if historicalRecordsSinceFlush >= Self.maximumRecordsPerUploadedBatch
+                    || historicalBytesSinceFlush >= Self.maximumEstimatedBytesPerUploadedBatch {
+                    try await flushStagedLane(true, notifyDrain: true)
+                }
+            } else {
+                liveRecordsSinceFlush += records
+                liveBytesSinceFlush += bytes
+                hasUnflushedLive = true
+                if liveRecordsSinceFlush >= Self.maximumRecordsPerUploadedBatch
+                    || liveBytesSinceFlush >= Self.maximumEstimatedBytesPerUploadedBatch {
+                    try await flushStagedLane(false, notifyDrain: true)
+                }
+            }
+        }
 
         func recordReadFailure(_ error: Error, for identifier: String) async throws {
             try Task.checkCancellation()
@@ -337,11 +384,9 @@ public struct HealthKitExportCollector: Sendable {
             for var batch in snapshots where changed {
                 batch.exportedAt = Google_Protobuf_Timestamp(date: Date())
                 batch.deviceName = deviceName
-                try await outbox.enqueue(batch)
-                result.spooledBatchCount += 1
+                try await stageIntoOutbox(batch, historical: false)
                 result.readDailyMetricDayCount += batch.dailyMetrics.count
                 result.readActivitySummaryCount += batch.activitySummaries.count
-                await onDrainCheckpoint?()
             }
             if changed || fullHistory {
                 try await anchorStore.saveSnapshotDigest(digest, named: key)
@@ -403,15 +448,13 @@ public struct HealthKitExportCollector: Sendable {
                     deletedUUIDs: page.deletedObjects.map(\.uuid.uuidString)
                 )
                 for batch in batches {
-                    try await outbox.enqueue(batch, historical: historical)
-                    result.spooledBatchCount += 1
+                    try await stageIntoOutbox(batch, historical: historical)
                     result.readSampleCount += batch.samples.count
                     result.readWorkoutCount += batch.workouts.count
                     result.readSleepSessionCount += batch.sleepSessions.count
                     result.readElectrocardiogramCount += batch.electrocardiograms.count
                     result.deletedSampleCount += batch.deletedHealthkitSampleUuids.count
                 }
-                await onDrainCheckpoint?()
             }
 
             let encoded = try NSKeyedArchiver.archivedData(withRootObject: page.newAnchor, requiringSecureCoding: true)
@@ -426,83 +469,93 @@ public struct HealthKitExportCollector: Sendable {
             return page.addedSamples.count + page.deletedObjects.count >= Self.maximumRecordsPerUploadedBatch
         }
 
-        // Rotate interrupted sweeps and reserve some of each short wake for
-        // history. A busy sensor gets one page per round, like every other type.
-        let start = orderedTypes.firstIndex { $0.identifier == schedule.nextLiveTypeIdentifier } ?? 0
-        var liveQueue = Array(orderedTypes[start...] + orderedTypes[..<start])
-        let previousStart = schedule.nextLiveTypeIdentifier
-        schedule.nextLiveTypeIdentifier = nil
-        // On a fresh sweep, spool the workout and its first page of readings
-        // before statistics. Keep interrupted sweeps fair and snapshots current.
-        var snapshotsDue = true
-        while let type = liveQueue.first {
-            try Task.checkCancellation()
-            if snapshotsDue && (start != 0 || (type != HKObjectType.workoutType() && type != HKQuantityType(.heartRate))) {
-                snapshotsDue = false
-                try await collectSnapshots()
-            }
-            if result.waitingForDeviceUnlock || timeBudget.map({ clock.now - started >= $0 * 4 / 5 }) == true {
-                schedule.nextLiveTypeIdentifier = type.identifier
-                result.moreHistoryRemaining = true
-                break
-            }
-            liveQueue.removeFirst()
-            do {
-                if try await collectPage(for: type, historical: false) { liveQueue.append(type) }
-            } catch {
-                try await recordReadFailure(error, for: type.identifier)
-                if result.waitingForDeviceUnlock {
+        do {
+            // Rotate interrupted sweeps and reserve some of each short wake for
+            // history. A busy sensor gets one page per round, like every other type.
+            let start = orderedTypes.firstIndex { $0.identifier == schedule.nextLiveTypeIdentifier } ?? 0
+            var liveQueue = Array(orderedTypes[start...] + orderedTypes[..<start])
+            let previousStart = schedule.nextLiveTypeIdentifier
+            schedule.nextLiveTypeIdentifier = nil
+            // On a fresh sweep, spool the workout and its first page of readings
+            // before statistics. Keep interrupted sweeps fair and snapshots current.
+            var snapshotsDue = true
+            while let type = liveQueue.first {
+                try Task.checkCancellation()
+                if snapshotsDue && (start != 0 || (type != HKObjectType.workoutType() && type != HKQuantityType(.heartRate))) {
+                    snapshotsDue = false
+                    try await collectSnapshots()
+                }
+                if result.waitingForDeviceUnlock || timeBudget.map({ clock.now - started >= $0 * 4 / 5 }) == true {
                     schedule.nextLiveTypeIdentifier = type.identifier
+                    result.moreHistoryRemaining = true
                     break
                 }
+                liveQueue.removeFirst()
+                do {
+                    if try await collectPage(for: type, historical: false) { liveQueue.append(type) }
+                } catch {
+                    try await recordReadFailure(error, for: type.identifier)
+                    if result.waitingForDeviceUnlock {
+                        schedule.nextLiveTypeIdentifier = type.identifier
+                        break
+                    }
+                }
             }
-        }
-        if previousStart != schedule.nextLiveTypeIdentifier {
-            try await anchorStore.saveSchedule(schedule)
-        }
+            if previousStart != schedule.nextLiveTypeIdentifier {
+                try await anchorStore.saveSchedule(schedule)
+            }
 
-        if snapshotsDue && !result.waitingForDeviceUnlock {
-            try await collectSnapshots()
-        }
+            if snapshotsDue && !result.waitingForDeviceUnlock {
+                try await collectSnapshots()
+            }
 
-        // The ten-year statistics scan takes up to 20 seconds on device.
-        if !result.waitingForDeviceUnlock, await fullHistoryDue("daily-statistics-full") {
-            if timeBudget.map({ $0 - (clock.now - started) >= .seconds(20) }) ?? true {
-                try await collectDailyMetrics(fullHistory: true)
-            } else {
-                result.moreHistoryRemaining = true
+            // The ten-year statistics scan takes up to 20 seconds on device.
+            if !result.waitingForDeviceUnlock, await fullHistoryDue("daily-statistics-full") {
+                if timeBudget.map({ $0 - (clock.now - started) >= .seconds(20) }) ?? true {
+                    try await collectDailyMetrics(fullHistory: true)
+                } else {
+                    result.moreHistoryRemaining = true
+                }
             }
-        }
 
-        var deferredTypes = Set<String>()
-        while !result.waitingForDeviceUnlock,
-              let index = schedule.recentQueries.firstIndex(where: { !deferredTypes.contains($0.typeIdentifier) }) {
-            try Task.checkCancellation()
-            if await outbox.currentSummary().pendingBatchCount >= Self.maximumPendingBatchesForBackfill {
-                result.historyPausedForUpload = true
-                break
+            try await flushStagedLane(false, notifyDrain: false)
+
+            var deferredTypes = Set<String>()
+            while !result.waitingForDeviceUnlock,
+                  let index = schedule.recentQueries.firstIndex(where: { !deferredTypes.contains($0.typeIdentifier) }) {
+                try Task.checkCancellation()
+                if await outbox.currentSummary().pendingBatchCount >= Self.maximumPendingBatchesForBackfill {
+                    result.historyPausedForUpload = true
+                    break
+                }
+                if timeBudget.map({ clock.now - started >= $0 }) == true { break }
+                let query = schedule.recentQueries[index]
+                guard let type = orderedTypes.first(where: { $0.identifier == query.typeIdentifier }) else {
+                    deferredTypes.insert(query.typeIdentifier)
+                    continue
+                }
+                var more = true
+                do {
+                    more = try await collectPage(for: type, historical: true)
+                } catch {
+                    try await recordReadFailure(error, for: type.identifier)
+                    deferredTypes.insert(type.identifier)
+                }
+                schedule.recentQueries.remove(at: index)
+                if more { schedule.recentQueries.append(query) }
+                try await anchorStore.saveSchedule(schedule)
             }
-            if timeBudget.map({ clock.now - started >= $0 }) == true { break }
-            let query = schedule.recentQueries[index]
-            guard let type = orderedTypes.first(where: { $0.identifier == query.typeIdentifier }) else {
-                deferredTypes.insert(query.typeIdentifier)
-                continue
-            }
-            var more = true
-            do {
-                more = try await collectPage(for: type, historical: true)
-            } catch {
-                try await recordReadFailure(error, for: type.identifier)
-                deferredTypes.insert(type.identifier)
-            }
-            schedule.recentQueries.remove(at: index)
-            if more { schedule.recentQueries.append(query) }
-            try await anchorStore.saveSchedule(schedule)
+            try await flushStagedLane(true, notifyDrain: false)
+        } catch {
+            if hasUnflushedLive { try? await outbox.markReadyForUpload(historical: false) }
+            if hasUnflushedHistorical { try? await outbox.markReadyForUpload(historical: true) }
+            throw error
         }
         if !schedule.recentQueries.isEmpty { result.moreHistoryRemaining = true }
+        let summary = await outbox.currentSummary()
         await diagnosticLog?.record(
             category: "health",
-            message: "collection finished spooled=\(result.spooledBatchCount) samples=\(result.readSampleCount) deleted=\(result.deletedSampleCount) backfilling=\(schedule.recentQueries.count) locked=\(result.waitingForDeviceUnlock) pausedForUpload=\(result.historyPausedForUpload) more=\(result.moreHistoryRemaining)"
+            message: "collection finished staged=\(result.spooledBatchCount) pendingBatches=\(summary.pendingBatchCount) samples=\(result.readSampleCount) deleted=\(result.deletedSampleCount) backfilling=\(schedule.recentQueries.count) locked=\(result.waitingForDeviceUnlock) pausedForUpload=\(result.historyPausedForUpload) more=\(result.moreHistoryRemaining)"
         )
         return result
     }
