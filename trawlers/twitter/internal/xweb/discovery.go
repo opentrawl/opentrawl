@@ -117,7 +117,7 @@ func (c *Client) ensureWebMetadata(ctx context.Context, forceRefresh bool) (disc
 	}
 	c.metadata = discovered
 	c.metadataLoaded = true
-	if c.cachePath != "" {
+	if c.cachePath != "" && discovered.ViewerQueryID != "" {
 		_ = writeDiscoveryCache(c.cachePath, discovered)
 	}
 	return discovered, nil
@@ -217,7 +217,12 @@ func (c *Client) discoverInitialBundleQueue(ctx context.Context) []string {
 		if err != nil {
 			continue
 		}
-		for _, match := range absScriptURLPattern.FindAllString(html, -1) {
+		for _, bounds := range absScriptURLPattern.FindAllStringIndex(html, -1) {
+			// In X's import map only the values are downloadable scripts.
+			if strings.HasPrefix(html[bounds[1]:], `":`) {
+				continue
+			}
+			match := html[bounds[0]:bounds[1]]
 			if isAllowedAbsTwimgScript(match) {
 				bundleSet[match] = struct{}{}
 			}
@@ -342,7 +347,7 @@ func sortBundlesForDiscovery(bundles []string) {
 	score := func(s string) int {
 		lower := strings.ToLower(s)
 		switch {
-		case strings.Contains(lower, "main."):
+		case strings.Contains(lower, "/startup-"), strings.Contains(lower, "main."):
 			return 0
 		case strings.Contains(lower, "auth") || strings.Contains(lower, "token") || strings.Contains(lower, "viewer") || strings.Contains(lower, "headers"):
 			return 1
@@ -397,7 +402,7 @@ func readDiscoveryCache(path string) (discoveredWebClientMetadata, bool) {
 	if err := json.Unmarshal(raw, &cached); err != nil {
 		return discoveredWebClientMetadata{}, false
 	}
-	if cached.FetchedAt.IsZero() || len(cached.QueryIDs) == 0 {
+	if cached.FetchedAt.IsZero() || cached.ViewerQueryID == "" || len(cached.QueryIDs) == 0 {
 		return discoveredWebClientMetadata{}, false
 	}
 	return cached, true
